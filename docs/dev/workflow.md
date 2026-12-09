@@ -12,6 +12,8 @@
 
 ## 本地构建与测试
 
+默认无需任何 OAuth 凭据即可编译和运行全部测试（默认构建使用 Access Token 登录）。如需在 Debug 构建中调试账号密码与浏览器 OAuth 登录，可复制 `Config/OAuthApp.local.xcconfig.example` 为 Git 忽略的 `Config/OAuthApp.local.xcconfig`，填入 `OAUTH_CLIENT_ID` 与 `OAUTH_CLIENT_SECRET`（回调地址固定为 `chogumi://oauth/callback`）。
+
 Xcode 工程只能在 Mac 上编译——云端线程没有 Xcode，只能读写 Swift 源码与文档文字，不能验证它们能不能编译、测试过不过。
 碰到 `.swift`、`.xcodeproj`、`Package.swift` 的改动，编译与测试这一步交给 Mac 上的本地线程；云端线程改完代码后说明「没跑：待 Mac」，
 不要凭读代码推断编译结果。

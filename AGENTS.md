@@ -19,7 +19,7 @@ Chogumi iOS 是 bgm.tv（Bangumi）第三方客户端 Chogumi 的 iOS 版：原�
 | 实现交互状态机、排序锚定与已解边界 | **先核对并直接复用安卓仓库 `../Chogumi`**（对应 ViewModel / 纯函数与 `../Chogumi/LESSONS.md`）中已验证成熟的交互状态机与边界逻辑，**严禁自行重写简化版踩回已修旧坑**（详见 `.memories/feedback-reuse-android-interactions.md`） |
 | 设计新界面、新交互与动效 | 先出原型给负责人看，点头之后才写代码；**交互逻辑复用安卓成熟方案，但视觉与容器绝不照搬安卓版的页面结构或 Material 3 规则**——严格遵循 iOS 26 原生系统特性与质感标准（见 [iOS 26 界面与交互规范](docs/design/ios-ui-system.md) 与 [代码规范](docs/code-standards.md)） |
 | bgm.tv 接口、服务端的脾气（分页、鉴权、限流……） | [开发须知](docs/dev/guide.md) §1；未覆盖的新接口先核对安卓仓库 `../Chogumi/docs/dev/guide.md` §1 与 `.memories/` 实测记录后再补进本文件 |
-| 找该改哪个文件 | [README](README.md)「工程结构」 |
+| 找该改哪个文件 | [开发须知](docs/dev/guide.md) §0「工程结构与改什么去哪里」 |
 | 外部贡献者的 issue 与 PR | [CONTRIBUTING.md](CONTRIBUTING.md)、[SECURITY.md](SECURITY.md) |
 | 调查报告、原型草稿、录屏、flaky 日志 | 不进仓库：`.memories/` 或 `.devdoc/`（gitignore 本地私密目录）。仓库只放代码与规则 |
 
