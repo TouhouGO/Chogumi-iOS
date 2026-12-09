@@ -86,8 +86,8 @@ jobs:
             ${{ runner.temp }}/chogumi-release/*.sha256
             ${{ runner.temp }}/chogumi-release/release.json
           retention-days: 14
-      - name: 创建草稿 GitHub Release（仅标签触发）
-        if: startsWith(github.ref, 'refs/tags/v') && !github.event.repository.private
+      - name: 创建草稿 GitHub Release（仅标签推送触发）
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.repository.private
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

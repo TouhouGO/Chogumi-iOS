@@ -720,6 +720,10 @@ class FormalReleaseUnitTests(unittest.TestCase):
         self.assertNotIn("OAUTH_CLIENT_ID=", workflow)
         self.assertNotIn("OAUTH_CLIENT_SECRET=", workflow)
         self.assertIn('"$GITHUB_EVENT_NAME" = "workflow_dispatch"', workflow)
+        self.assertIn(
+            "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.repository.private",
+            workflow,
+        )
 
 
 if __name__ == "__main__":
