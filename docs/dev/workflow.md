@@ -95,12 +95,12 @@ python3 tools/entry-tests/circle.py --runtime com.apple.CoreSimulator.SimRuntime
 
 1. 模拟器上验证功能正常（Mac 本地跑，`xcodebuild ... -destination 'platform=iOS Simulator,...'`）。
 2. 在干净、已提交的工作区运行正式打包脚本 [tools/release/formal_release.py](../../tools/release/formal_release.py)（单测见 [tools/release/test_formal_release.py](../../tools/release/test_formal_release.py)，已纳入 [tools/ci/check.sh](../../tools/ci/check.sh)；不要为了「能发」去绕开苹果的签名机制）：
-   - 正式归档从已记录的 Git 提交导出源码。使用 `--source-repository <owner/repo>` 指定 iOS 公开源码仓库。`--release-repository <owner/repo>` 默认沿用源码仓库，可为更新附件指定独立仓库。开发包两项默认留空，应用内更新入口显示未配置。正式包使用 Access Token 登录，脚本在归档 `Info.plist` 核对公开链接和空的 OAuth 凭据。
+   - 正式归档从已记录的 Git 提交导出源码。使用 `--source-repository <owner/repo>` 指定 iOS 公开源码仓库。`--release-repository <owner/repo>` 默认沿用源码仓库，可为更新附件指定独立仓库。开发包两项默认留空，应用内更新入口显示未配置。正式发布默认要求通过环境变量 `CHOGUMI_OAUTH_CLIENT_ID` 与 `CHOGUMI_OAUTH_CLIENT_SECRET` 注入 bgm.tv OAuth 凭据（脚本写入 `0600` 临时 `.xcconfig` 经 `-xcconfig` 传给 `xcodebuild`，不进命令行参数与日志、归档后即删，并在 `Chogumi.app/Info.plist` 核对凭据与 `chogumi://oauth/callback` 回调地址，同时禁止小组件扩展包含任何 OAuth 键）；仅在无凭据本地试打仅 Access Token 包时显式传入 `--allow-empty-oauth`（脚本核对归档凭据必须为空）。
    - `--network-channel` 取 `full`、`proxy` 或 `system`，分别启用完整路由、仅应用内代理或仅系统网络。脚本将渠道传给 SwiftPM 并核对主程序是否包含 Go ECH 核心。IPA 内含 iOS 隐私说明和 GPL 许可，含 Go 核心时校验 Go 许可。
    - 默认归档至 `build/release/chogumi-<versionName>-<versionCode>/`（也可通过 `--output-dir <目录>` 指定输出目录），内部固定调用 `xcodebuild archive`（`Release` 配置、`generic/platform=iOS`、`CODE_SIGNING_ALLOWED=NO`、`CODE_SIGNING_REQUIRED=NO`、`CODE_SIGN_IDENTITY=""`）与非点号独立路径 `-derivedDataPath /tmp/chogumi-release-pkg-dd`（避免点号目录导致丢失 `Metadata.appintents/extract.actionsdata`，也避免与验证目录锁冲突；严禁用未剥离符号的 `xcodebuild build` 替代 `archive`）。
    - 归档后自动核验 `Chogumi.app/Info.plist` 版本号（`CFBundleShortVersionString` 与正整数 `CFBundleVersion`）、主程序符号已剥离且 `dSYMs/Chogumi.app.dSYM` 完整、`Metadata.appintents/extract.actionsdata` 非空，以及 `PlugIns/ChogumiWidgetsExtension.appex` 存在且未链接 Go ECH 符号。
    - 校验通过后原子产出确定性 `Payload/Chogumi.app` 结构的 `Chogumi-<versionName>-Release-unsigned.ipa`、与客户端检查更新契约对齐的 `release.json`（含 `versionName`、整型 `versionCode` 与唯一 `.ipa` 的 `sha256` 映射表）及 `Chogumi-<versionName>-Release-unsigned.ipa.sha256` 校验文件。
-3. 也可通过 GitHub Actions [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（在公开仓库推送 `v<versionName>` 标签，或手动触发 `workflow_dispatch`）在 `xcode-27` runner 上调用 `tools/release/formal_release.py` 自动构建未签名 IPA、校验契约并创建草稿 GitHub Release；草稿经负责人设备验收后再手动对外发布（脚本与 CI 均不直接发正式版）。
+3. 也可通过 GitHub Actions [`.github/workflows/release.yml`](../../.github/workflows/release.yml)（在公开仓库推送 `v<versionName>` 标签，或手动触发 `workflow_dispatch`）在 `xcode-27` runner 上读取仓库 Secrets 中的 `CHOGUMI_OAUTH_CLIENT_ID` / `CHOGUMI_OAUTH_CLIENT_SECRET` 并调用 `tools/release/formal_release.py` 自动构建未签名 IPA、校验契约并创建草稿 GitHub Release（标签发版强制要求 OAuth Secrets 就绪；草稿经负责人设备验收后再手动对外发布，脚本与 CI 均不直接发正式版）。
 4. 拿到开发者账号后，这一节改成走 TestFlight，旧的「附 IPA」流程留作记录。
 
 正式发布只有一条管线，签名密钥与账号凭证不写进仓库、不打印到终端——这一条和安卓版共通，拿到账号后照搬安卓仓库

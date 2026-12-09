@@ -24,6 +24,12 @@ EXPECTED_APP_BUNDLE_ID = "io.github.touhougo.chogumi"
 EXPECTED_WIDGET_BUNDLE_ID = "io.github.touhougo.chogumi.widgets"
 EXPECTED_WIDGET_EXTENSION_POINT = "com.apple.widgetkit-extension"
 EXPECTED_PLATFORM_NAME = "iphoneos"
+EXPECTED_OAUTH_REDIRECT_URI = "chogumi://oauth/callback"
+
+OAUTH_CLIENT_ID_ENV = "CHOGUMI_OAUTH_CLIENT_ID"
+OAUTH_CLIENT_SECRET_ENV = "CHOGUMI_OAUTH_CLIENT_SECRET"
+OAUTH_VALUE_RE = re.compile(r"[\x21-\x7e]+")
+OAUTH_FORBIDDEN_SUBSTRINGS: tuple[str, ...] = ("//", "/*", "$", '"', "'", "\\", ";")
 
 DEFAULT_DERIVED_DATA_PATH = Path("/tmp/chogumi-release-pkg-dd")
 CONFLICTING_DERIVED_DATA_PATHS: tuple[Path, ...] = (
@@ -88,6 +94,15 @@ class BundleVersion:
 
 
 @dataclass(frozen=True)
+class OAuthCredentials:
+    client_id: str
+    client_secret: str
+
+    def __repr__(self) -> str:
+        return "OAuthCredentials(configured=True)"
+
+
+@dataclass(frozen=True)
 class ReleaseArtifacts:
     output_dir: Path
     ipa_path: Path
@@ -100,7 +115,20 @@ class ReleaseArtifacts:
     source_commit: str
 
 
-def run_tool(args: Sequence[Any], label: str, env: Optional[Mapping[str, str]] = None) -> str:
+def _redact_text(text: str, redact_values: Sequence[str]) -> str:
+    redacted = text
+    for secret in redact_values:
+        if secret:
+            redacted = redacted.replace(secret, "<redacted>")
+    return redacted
+
+
+def run_tool(
+    args: Sequence[Any],
+    label: str,
+    env: Optional[Mapping[str, str]] = None,
+    redact_values: Sequence[str] = (),
+) -> str:
     try:
         result = subprocess.run(
             [str(arg) for arg in args],
@@ -112,7 +140,7 @@ def run_tool(args: Sequence[Any], label: str, env: Optional[Mapping[str, str]] =
         raise ReleaseError(f"{label}无法启动") from None
     if result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip().splitlines()
-        tail = f"（{detail[-1][:200]}）" if detail else ""
+        tail = f"（{_redact_text(detail[-1], redact_values)[:200]}）" if detail else ""
         raise ReleaseError(f"{label}失败，退出码 {result.returncode}{tail}")
     return result.stdout
 
@@ -149,6 +177,69 @@ def validate_derived_data_path(derived_data_path: Path) -> Path:
     return expanded
 
 
+def validate_oauth_value(raw: str, name: str) -> str:
+    if not isinstance(raw, str):
+        raise ReleaseError(f"{name} 必须是字符串")
+    value = raw.strip()
+    if not value or not OAUTH_VALUE_RE.fullmatch(value):
+        raise ReleaseError(f"{name} 必须是非空且不含空白的可打印 ASCII 字符串")
+    if any(token in value for token in OAUTH_FORBIDDEN_SUBSTRINGS):
+        raise ReleaseError(f"{name} 包含 .xcconfig 保留字符，禁止写入构建配置")
+    return value
+
+
+def validate_oauth_credentials(credentials: OAuthCredentials) -> OAuthCredentials:
+    return OAuthCredentials(
+        client_id=validate_oauth_value(credentials.client_id, OAUTH_CLIENT_ID_ENV),
+        client_secret=validate_oauth_value(credentials.client_secret, OAUTH_CLIENT_SECRET_ENV),
+    )
+
+
+def resolve_oauth_credentials(
+    environ: Mapping[str, str],
+    *,
+    allow_empty: bool = False,
+) -> Optional[OAuthCredentials]:
+    raw_id = environ.get(OAUTH_CLIENT_ID_ENV, "")
+    raw_secret = environ.get(OAUTH_CLIENT_SECRET_ENV, "")
+    has_id = bool(isinstance(raw_id, str) and raw_id.strip())
+    has_secret = bool(isinstance(raw_secret, str) and raw_secret.strip())
+    if not has_id and not has_secret:
+        if allow_empty:
+            return None
+        raise ReleaseError(
+            f"缺少 bgm.tv OAuth 凭据（{OAUTH_CLIENT_ID_ENV} / {OAUTH_CLIENT_SECRET_ENV}）："
+            "正式发布须提供 OAuth 凭据以启用账号密码与浏览器授权登录；"
+            "仅限无凭据测试归档时显式传入 --allow-empty-oauth"
+        )
+    if has_id != has_secret:
+        raise ReleaseError(
+            f"{OAUTH_CLIENT_ID_ENV} 与 {OAUTH_CLIENT_SECRET_ENV} 必须同时提供或同时留空"
+        )
+    return validate_oauth_credentials(
+        OAuthCredentials(client_id=raw_id, client_secret=raw_secret)
+    )
+
+
+def write_oauth_xcconfig(path: Path, credentials: OAuthCredentials) -> Path:
+    validated = validate_oauth_credentials(credentials)
+    expanded = path.expanduser()
+    if not expanded.is_absolute() or _has_dot_segment(expanded) or _has_dot_segment(expanded.parent.resolve()):
+        raise ReleaseError("OAuth 临时 xcconfig 路径必须为不含点号前缀目录的绝对路径")
+    fd = os.open(expanded, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(
+                f"OAUTH_CLIENT_ID = {validated.client_id}\n"
+                f"OAUTH_CLIENT_SECRET = {validated.client_secret}\n"
+            )
+    except Exception:
+        if expanded.exists():
+            expanded.unlink()
+        raise
+    return expanded
+
+
 def build_archive_command(
     project_path: Path,
     archive_path: Path,
@@ -156,12 +247,13 @@ def build_archive_command(
     *,
     source_repository: str = "",
     release_repository: str = "",
+    oauth_xcconfig_path: Optional[Path] = None,
 ) -> list[str]:
     validated_dd = validate_derived_data_path(derived_data_path)
     expanded_archive = archive_path.expanduser()
     if not expanded_archive.is_absolute() or _has_dot_segment(expanded_archive) or _has_dot_segment(expanded_archive.resolve()):
         raise ReleaseError("xcarchive 暂存路径必须为不含点号前缀目录的绝对路径")
-    return [
+    cmd = [
         "xcodebuild",
         "-project",
         str(project_path),
@@ -175,16 +267,39 @@ def build_archive_command(
         str(validated_dd),
         "-archivePath",
         str(expanded_archive),
-        "CODE_SIGNING_ALLOWED=NO",
-        "CODE_SIGNING_REQUIRED=NO",
-        "CODE_SIGN_IDENTITY=",
-        "OAUTH_CLIENT_ID=",
-        "OAUTH_CLIENT_SECRET=",
-        f"CHOGUMI_SOURCE_REPOSITORY={source_repository}",
-        f"CHOGUMI_RELEASE_REPOSITORY={release_repository}",
-        "-quiet",
-        "archive",
     ]
+    if oauth_xcconfig_path is not None:
+        expanded_xcconfig = oauth_xcconfig_path.expanduser()
+        if (
+            not expanded_xcconfig.is_absolute()
+            or _has_dot_segment(expanded_xcconfig)
+            or _has_dot_segment(expanded_xcconfig.resolve())
+        ):
+            raise ReleaseError("OAuth xcconfig 路径必须为不含点号前缀目录的绝对路径")
+        cmd.extend(["-xcconfig", str(expanded_xcconfig)])
+    cmd.extend(
+        [
+            "CODE_SIGNING_ALLOWED=NO",
+            "CODE_SIGNING_REQUIRED=NO",
+            "CODE_SIGN_IDENTITY=",
+        ]
+    )
+    if oauth_xcconfig_path is None:
+        cmd.extend(
+            [
+                "OAUTH_CLIENT_ID=",
+                "OAUTH_CLIENT_SECRET=",
+            ]
+        )
+    cmd.extend(
+        [
+            f"CHOGUMI_SOURCE_REPOSITORY={source_repository}",
+            f"CHOGUMI_RELEASE_REPOSITORY={release_repository}",
+            "-quiet",
+            "archive",
+        ]
+    )
+    return cmd
 
 
 def validate_version_name(value: Any, label: str = "CFBundleShortVersionString") -> str:
@@ -651,12 +766,52 @@ def release_repository_name(raw: str, option: str) -> str:
 
 
 def verify_delivery_configuration(
-    app_bundle: Path, source_repository: str, release_repository: str, network_channel: str
+    app_bundle: Path,
+    source_repository: str,
+    release_repository: str,
+    network_channel: str,
+    *,
+    oauth_credentials: Optional[OAuthCredentials] = None,
 ) -> None:
     info = read_plist_dict(app_bundle / "Info.plist", "Chogumi.app/Info.plist")
-    for key in ("ChogumiOAuthClientID", "ChogumiOAuthClientSecret"):
-        if info.get(key) != "":
-            raise ReleaseError(f"正式归档的 {key} 必须为空")
+    if oauth_credentials is None:
+        for key in ("ChogumiOAuthClientID", "ChogumiOAuthClientSecret"):
+            if info.get(key) != "":
+                raise ReleaseError(f"正式归档的 {key} 必须为空")
+    else:
+        validated_oauth = validate_oauth_credentials(oauth_credentials)
+        for key, expected in (
+            ("ChogumiOAuthClientID", validated_oauth.client_id),
+            ("ChogumiOAuthClientSecret", validated_oauth.client_secret),
+        ):
+            if info.get(key) != expected:
+                raise ReleaseError(f"正式归档的 {key} 与发布的 OAuth 凭据不一致")
+        if info.get("ChogumiOAuthRedirectURI") != EXPECTED_OAUTH_REDIRECT_URI:
+            raise ReleaseError(
+                f"正式归档的 ChogumiOAuthRedirectURI 必须为 {EXPECTED_OAUTH_REDIRECT_URI}"
+            )
+        url_types = info.get("CFBundleURLTypes")
+        registered_schemes = {
+            scheme
+            for entry in (url_types if isinstance(url_types, list) else [])
+            if isinstance(entry, Mapping)
+            for scheme in (
+                entry.get("CFBundleURLSchemes")
+                if isinstance(entry.get("CFBundleURLSchemes"), list)
+                else []
+            )
+            if isinstance(scheme, str)
+        }
+        if "chogumi" not in registered_schemes:
+            raise ReleaseError("正式归档的 CFBundleURLTypes 缺少 chogumi OAuth 回调 scheme")
+    widget_plist_path = app_bundle / "PlugIns" / "ChogumiWidgetsExtension.appex" / "Info.plist"
+    if widget_plist_path.exists() or widget_plist_path.is_symlink():
+        widget_info = read_plist_dict(
+            widget_plist_path, "ChogumiWidgetsExtension.appex/Info.plist"
+        )
+        for key in ("ChogumiOAuthClientID", "ChogumiOAuthClientSecret"):
+            if key in widget_info:
+                raise ReleaseError(f"小组件扩展 Info.plist 不得包含 {key}")
     for key, expected in (
         ("ChogumiSourceRepository", source_repository),
         ("ChogumiReleaseRepository", release_repository),
@@ -687,6 +842,9 @@ def run_release(
     source_repository: str = "",
     release_repository: Optional[str] = None,
     network_channel: str = "full",
+    oauth_credentials: Optional[OAuthCredentials] = None,
+    allow_empty_oauth: bool = False,
+    environ: Optional[Mapping[str, str]] = None,
 ) -> ReleaseArtifacts:
     validated_dd = validate_derived_data_path(derived_data_path)
     source_repository = release_repository_name(source_repository, "--source-repository")
@@ -696,6 +854,12 @@ def run_release(
     )
     if network_channel not in NETWORK_CHANNELS:
         raise ReleaseError("--network-channel 必须为 full、proxy 或 system")
+    effective_env = os.environ if environ is None else environ
+    resolved_oauth = (
+        validate_oauth_credentials(oauth_credentials)
+        if oauth_credentials is not None
+        else resolve_oauth_credentials(effective_env, allow_empty=allow_empty_oauth)
+    )
     revision = source_revision(repo_root, allow_dirty=allow_dirty)
 
     with tempfile.TemporaryDirectory(prefix="chogumi-xcarchive-", dir="/tmp") as temp_root_str:
@@ -704,16 +868,35 @@ def run_release(
         project_path = prepare_archive_source(repo_root, revision, temp_root) / "Chogumi.xcodeproj"
         if not project_path.is_dir():
             raise ReleaseError(f"未找到 Xcode 工程：{project_path}")
+        oauth_xcconfig_path: Optional[Path] = None
+        redact_values: tuple[str, ...] = ()
+        if resolved_oauth is not None:
+            oauth_xcconfig_path = write_oauth_xcconfig(
+                temp_root / "oauth.xcconfig", resolved_oauth
+            )
+            redact_values = (resolved_oauth.client_id, resolved_oauth.client_secret)
         cmd = build_archive_command(
             project_path=project_path,
             archive_path=archive_path,
             derived_data_path=validated_dd,
             source_repository=source_repository,
             release_repository=release_repository,
+            oauth_xcconfig_path=oauth_xcconfig_path,
         )
-        archive_env = dict(os.environ, CHOGUMI_NETWORK_CHANNEL=network_channel)
+        archive_env = dict(effective_env, CHOGUMI_NETWORK_CHANNEL=network_channel)
         archive_env.pop("XCODE_XCCONFIG_FILE", None)
-        run_tool(cmd, "xcodebuild archive 正式归档构建", env=archive_env)
+        archive_env.pop(OAUTH_CLIENT_ID_ENV, None)
+        archive_env.pop(OAUTH_CLIENT_SECRET_ENV, None)
+        try:
+            run_tool(
+                cmd,
+                "xcodebuild archive 正式归档构建",
+                env=archive_env,
+                redact_values=redact_values,
+            )
+        finally:
+            if oauth_xcconfig_path is not None and oauth_xcconfig_path.exists():
+                oauth_xcconfig_path.unlink()
 
         dsym_bundle = archive_path / "dSYMs" / "Chogumi.app.dSYM"
         if not dsym_bundle.is_dir():
@@ -721,7 +904,13 @@ def run_release(
 
         app_bundle = archive_path / "Products" / "Applications" / "Chogumi.app"
         version = verify_archived_app(app_bundle)
-        verify_delivery_configuration(app_bundle, source_repository, release_repository, network_channel)
+        verify_delivery_configuration(
+            app_bundle,
+            source_repository,
+            release_repository,
+            network_channel,
+            oauth_credentials=resolved_oauth,
+        )
 
         ipa_name = ipa_filename_for(version.version_name)
         sha256_name = f"{ipa_name}.sha256"
@@ -834,6 +1023,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="允许在未提交的工作区上运行本地试打验证（sourceCommit 标记 -dirty）。",
     )
+    parser.add_argument(
+        "--allow-empty-oauth",
+        action="store_true",
+        help="允许在未提供 CHOGUMI_OAUTH_CLIENT_ID / CHOGUMI_OAUTH_CLIENT_SECRET 时构建仅 Access Token 归档（正式发布勿用）。",
+    )
     return parser.parse_args(argv)
 
 
@@ -850,6 +1044,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             source_repository=args.source_repository,
             release_repository=args.release_repository,
             network_channel=args.network_channel,
+            allow_empty_oauth=args.allow_empty_oauth,
         )
         print(
             f"正式未签名归档已就绪：{artifacts.output_dir}\n"
