@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="docs/images/readme/banner.webp" width="100%" alt="Chogumi iOS">
+
 # Chogumi iOS
 
 **好看、流畅的 [Bangumi](https://bgm.tv) 原生 iOS 客户端**  
