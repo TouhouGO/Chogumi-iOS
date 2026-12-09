@@ -1,5 +1,6 @@
 // bgm.tv OAuth 应用默认构建配置。
-// 发布构建默认仅使用 Access Token。Debug.xcconfig 可为本机调试导入 OAuth 配置。
+// 默认源码编译留空凭据（仅启用 Access Token 登录）；正式归档经受控临时 xcconfig 注入 OAuth 凭据，
+// Debug.xcconfig 可为本机调试导入未入库的 OAuthApp.local.xcconfig。
 //
 // Xcode .xcconfig 会把双斜杠 // 解析为行注释，因此用 $() 拆开，构建后 Info.plist 中会展开为
 // 完整的 chogumi://oauth/callback。

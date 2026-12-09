@@ -16,6 +16,12 @@ Chogumi iOS 的代码由 agent 写、审、合。每批合入之后复盘一次�
 
 ## 在看的
 
+> **正式归档隔离本机调试文件时，不得把官方发布的 OAuth 凭据一并清空；官方发版须经受控临时 `.xcconfig` 注入并校验归档结果。** Chogumi 的账号密码登录与浏览器授权都依赖 `Info.plist` 中的 bgm.tv OAuth 凭据与 `chogumi://oauth/callback` 回调配置；若正式打包脚本强制清空 `OAUTH_CLIENT_ID / OAUTH_CLIENT_SECRET` 且 CI 未接入仓库 Secrets，打出的公开包会退化为仅 Access Token 登录。
+> - 出事：公开仓首个 `v0.1.0` Release IPA 因 `formal_release.py` 强制清空 OAuth 凭据且 `release.yml` 未接入 `CHOGUMI_OAUTH_CLIENT_ID / CHOGUMI_OAUTH_CLIENT_SECRET` Secrets，负责人真机安装验收时缺少账号密码与 OAuth 登录入口，被迫撤回重打。
+> - 修好：`formal_release.py` 默认要求通过环境变量注入 OAuth 凭据，写入 `0600` 临时 `.xcconfig` 经 `-xcconfig` 传给 `xcodebuild`（不进命令行参数与日志、归档后即删，并核对主程序 `Info.plist` 与小组件隔离）；无凭据测试须显式 `--allow-empty-oauth`，`release.yml` 仅允许 `push` 标签事件创建草稿 Release 且强制走 Secrets 注入，由单测锁定。
+> - Done right：`tools/release/formal_release.py`、`.github/workflows/release.yml`
+> - Seen 1×（2026-12-09）
+
 > **偏好回调里触发的自动补写必须独立单次封锁，禁止被落盘失败回滚循环重入。** `PreferencesMutationCoordinator` 写盘失败时会经 `onApplySnapshot` 回滚旧快照并再次回调 `applyPreferencesSnapshot`；若回调内根据旧字段值无条件重新入队写操作，磁盘满等持续失败会立刻演变为无限重试与连环报错横幅。
 > - 出事：#90 初版 `AppContainer.evaluateInitialProductIntroIfNeeded` 将已登录用户的 `productIntroSeenVersion` 自动补写放在 `hasEvaluatedLaunchProductIntro` 之前且无独立单次门控，Codex 审查指出持续落盘失败会触发无限回滚重试循环。
 > - 修好：抽离纯状态机 `ProductIntroLaunchGate` 独立门控自动补写与显式标记尝试，补齐回滚重入单测与 PI5 门禁校验。

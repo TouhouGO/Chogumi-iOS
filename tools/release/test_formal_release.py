@@ -195,8 +195,24 @@ class FormalReleaseUnitTests(unittest.TestCase):
         self.assertIn("CODE_SIGN_IDENTITY=", cmd)
         self.assertIn("OAUTH_CLIENT_ID=", cmd)
         self.assertIn("OAUTH_CLIENT_SECRET=", cmd)
+        self.assertNotIn("-xcconfig", cmd)
         self.assertIn("CHOGUMI_SOURCE_REPOSITORY=Fixture/Chogumi-iOS", cmd)
         self.assertIn("CHOGUMI_RELEASE_REPOSITORY=Fixture/Chogumi-iOS-Releases", cmd)
+
+        oauth_cmd = release.build_archive_command(
+            project_path=Path("/tmp/Chogumi.xcodeproj"),
+            archive_path=Path("/tmp/chogumi-stage/Chogumi.xcarchive"),
+            source_repository="Fixture/Chogumi-iOS",
+            release_repository="Fixture/Chogumi-iOS-Releases",
+            oauth_xcconfig_path=Path("/tmp/chogumi-stage/oauth.xcconfig"),
+        )
+        self.assertIn("-xcconfig", oauth_cmd)
+        self.assertEqual(
+            oauth_cmd[oauth_cmd.index("-xcconfig") + 1],
+            "/tmp/chogumi-stage/oauth.xcconfig",
+        )
+        self.assertNotIn("OAUTH_CLIENT_ID=", oauth_cmd)
+        self.assertNotIn("OAUTH_CLIENT_SECRET=", oauth_cmd)
 
         invalid_dd_paths = (
             Path("DerivedData"),
@@ -215,15 +231,106 @@ class FormalReleaseUnitTests(unittest.TestCase):
                 archive_path=Path("/tmp/.dot-stage/Chogumi.xcarchive"),
             )
 
+        for bad_cfg in (Path("oauth.xcconfig"), Path("/tmp/.dot-stage/oauth.xcconfig")):
+            with self.subTest(oauth_xcconfig_path=bad_cfg), self.assertRaises(release.ReleaseError):
+                release.build_archive_command(
+                    project_path=Path("/tmp/Chogumi.xcodeproj"),
+                    archive_path=Path("/tmp/chogumi-stage/Chogumi.xcarchive"),
+                    oauth_xcconfig_path=bad_cfg,
+                )
+
+    def test_oauth_credentials_resolution_private_xcconfig_and_redaction(self) -> None:
+        with self.assertRaisesRegex(release.ReleaseError, "CHOGUMI_OAUTH_CLIENT_ID"):
+            release.resolve_oauth_credentials({}, allow_empty=False)
+        self.assertIsNone(release.resolve_oauth_credentials({}, allow_empty=True))
+
+        for half_env in (
+            {"CHOGUMI_OAUTH_CLIENT_ID": "bgmfixtureid"},
+            {"CHOGUMI_OAUTH_CLIENT_SECRET": "fixturesecret"},
+            {"CHOGUMI_OAUTH_CLIENT_ID": "bgmfixtureid", "CHOGUMI_OAUTH_CLIENT_SECRET": "   "},
+        ):
+            for allow_empty in (False, True):
+                with self.subTest(env=half_env, allow_empty=allow_empty):
+                    with self.assertRaisesRegex(release.ReleaseError, "同时提供或同时留空"):
+                        release.resolve_oauth_credentials(half_env, allow_empty=allow_empty)
+
+        resolved = release.resolve_oauth_credentials(
+            {
+                "CHOGUMI_OAUTH_CLIENT_ID": " bgmFixture123 ",
+                "CHOGUMI_OAUTH_CLIENT_SECRET": " secretFixture456\n",
+            }
+        )
+        self.assertIsNotNone(resolved)
+        assert resolved is not None
+        self.assertEqual(resolved.client_id, "bgmFixture123")
+        self.assertEqual(resolved.client_secret, "secretFixture456")
+        self.assertNotIn("bgmFixture123", repr(resolved))
+        self.assertNotIn("secretFixture456", repr(resolved))
+
+        for bad_secret in (
+            "bad secret",
+            "bad//comment",
+            "bad/*comment*/",
+            "$(INJECTED)",
+            'bad"quote',
+            "bad;semi",
+            "bad\\slash",
+            "非ASCII",
+        ):
+            with self.subTest(bad_secret=bad_secret):
+                with self.assertRaises(release.ReleaseError) as ctx:
+                    release.resolve_oauth_credentials(
+                        {
+                            "CHOGUMI_OAUTH_CLIENT_ID": "bgmFixture123",
+                            "CHOGUMI_OAUTH_CLIENT_SECRET": bad_secret,
+                        }
+                    )
+                self.assertNotIn(bad_secret, str(ctx.exception))
+
+        with tempfile.TemporaryDirectory(prefix="chogumi-oauth-test-", dir="/tmp") as tmp:
+            cfg = release.write_oauth_xcconfig(Path(tmp) / "oauth.xcconfig", resolved)
+            mode = stat.S_IMODE(cfg.stat().st_mode)
+            self.assertEqual(mode, 0o600)
+            self.assertEqual(
+                cfg.read_text(encoding="utf-8"),
+                "OAUTH_CLIENT_ID = bgmFixture123\nOAUTH_CLIENT_SECRET = secretFixture456\n",
+            )
+            with self.assertRaises(FileExistsError):
+                release.write_oauth_xcconfig(cfg, resolved)
+
+        leaked_secret = "super-sensitive-token-value-1234567890"
+        with self.assertRaises(release.ReleaseError) as ctx:
+            release.run_tool(
+                [
+                    sys.executable,
+                    "-c",
+                    f"import sys; sys.stderr.write('prefix ' + 'x' * 180 + '{leaked_secret}\\n'); sys.exit(2)",
+                ],
+                "模拟失败工具",
+                redact_values=(leaked_secret,),
+            )
+        self.assertNotIn(leaked_secret[:10], str(ctx.exception))
+        self.assertIn("<redacted>", str(ctx.exception))
+
     def test_archived_delivery_configuration_blocks_local_auth_and_wrong_channel(self) -> None:
         sources = "Fixture/Chogumi-iOS"
         releases = "Fixture/Chogumi-iOS-Releases"
+        oauth = release.OAuthCredentials(
+            client_id="bgmFixtureId001",
+            client_secret="fixtureSecretValue001",
+        )
         with tempfile.TemporaryDirectory() as tmp:
             app = _create_compliant_app_bundle(Path(tmp))
             plist = app / "Info.plist"
             values = plistlib.loads(plist.read_bytes()) | {
                 "ChogumiOAuthClientID": "",
                 "ChogumiOAuthClientSecret": "",
+                "ChogumiOAuthRedirectURI": "chogumi://oauth/callback",
+                "CFBundleURLTypes": [
+                    {
+                        "CFBundleURLSchemes": ["chogumi"],
+                    }
+                ],
                 "ChogumiSourceRepository": sources,
                 "ChogumiReleaseRepository": releases,
             }
@@ -242,6 +349,54 @@ class FormalReleaseUnitTests(unittest.TestCase):
                 with self.subTest(key=key), self.assertRaisesRegex(release.ReleaseError, key):
                     _write_plist(plist, values | {key: bad_value})
                     release.verify_delivery_configuration(app, sources, releases, "proxy")
+            _write_plist(plist, values)
+
+            # 注入正式 OAuth 凭据时，必须核对 ID、Secret、回调 URI 与 URL scheme，且绝不泄露凭据值或混入小组件。
+            with self.assertRaisesRegex(release.ReleaseError, "ChogumiOAuthClientID") as ctx:
+                release.verify_delivery_configuration(
+                    app, sources, releases, "proxy", oauth_credentials=oauth
+                )
+            self.assertNotIn(oauth.client_id, str(ctx.exception))
+            self.assertNotIn(oauth.client_secret, str(ctx.exception))
+
+            oauth_values = values | {
+                "ChogumiOAuthClientID": oauth.client_id,
+                "ChogumiOAuthClientSecret": oauth.client_secret,
+            }
+            _write_plist(plist, oauth_values)
+            release.verify_delivery_configuration(
+                app, sources, releases, "proxy", oauth_credentials=oauth
+            )
+
+            with self.assertRaisesRegex(release.ReleaseError, "ChogumiOAuthClientSecret") as ctx:
+                _write_plist(plist, oauth_values | {"ChogumiOAuthClientSecret": "wrong-secret"})
+                release.verify_delivery_configuration(
+                    app, sources, releases, "proxy", oauth_credentials=oauth
+                )
+            self.assertNotIn(oauth.client_secret, str(ctx.exception))
+            self.assertNotIn("wrong-secret", str(ctx.exception))
+
+            with self.assertRaisesRegex(release.ReleaseError, "ChogumiOAuthRedirectURI"):
+                _write_plist(plist, oauth_values | {"ChogumiOAuthRedirectURI": ""})
+                release.verify_delivery_configuration(
+                    app, sources, releases, "proxy", oauth_credentials=oauth
+                )
+
+            with self.assertRaisesRegex(release.ReleaseError, "CFBundleURLTypes"):
+                _write_plist(plist, oauth_values | {"CFBundleURLTypes": []})
+                release.verify_delivery_configuration(
+                    app, sources, releases, "proxy", oauth_credentials=oauth
+                )
+
+            _write_plist(plist, oauth_values)
+            widget_plist = app / "PlugIns" / "ChogumiWidgetsExtension.appex" / "Info.plist"
+            original_widget_info = plistlib.loads(widget_plist.read_bytes())
+            _write_plist(widget_plist, original_widget_info | {"ChogumiOAuthClientSecret": ""})
+            with self.assertRaisesRegex(release.ReleaseError, "ChogumiOAuthClientSecret"):
+                release.verify_delivery_configuration(
+                    app, sources, releases, "proxy", oauth_credentials=oauth
+                )
+            _write_plist(widget_plist, original_widget_info)
             _write_plist(plist, values)
 
             with self.assertRaisesRegex(release.ReleaseError, "ECH"):
@@ -532,6 +687,43 @@ class FormalReleaseUnitTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 1)
         self.assertIn("DerivedData", proc.stderr)
+
+    def test_cli_requires_oauth_credentials_by_default(self) -> None:
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("CHOGUMI_OAUTH_CLIENT_ID", "CHOGUMI_OAUTH_CLIENT_SECRET")
+        }
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                str(SCRIPT_PATH),
+                "--source-repository",
+                "Fixture/Chogumi-iOS",
+            ],
+            capture_output=True,
+            text=True,
+            env=clean_env,
+        )
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("CHOGUMI_OAUTH_CLIENT_ID", proc.stderr)
+
+    def test_release_workflow_injects_oauth_secrets_and_guards_tag_releases(self) -> None:
+        workflow_path = SCRIPT_PATH.parents[2] / ".github" / "workflows" / "release.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
+        self.assertIn("CHOGUMI_OAUTH_CLIENT_ID: ${{ secrets.CHOGUMI_OAUTH_CLIENT_ID }}", workflow)
+        self.assertIn(
+            "CHOGUMI_OAUTH_CLIENT_SECRET: ${{ secrets.CHOGUMI_OAUTH_CLIENT_SECRET }}",
+            workflow,
+        )
+        self.assertNotIn("OAUTH_CLIENT_ID=", workflow)
+        self.assertNotIn("OAUTH_CLIENT_SECRET=", workflow)
+        self.assertIn('"$GITHUB_EVENT_NAME" = "workflow_dispatch"', workflow)
+        self.assertIn(
+            "if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !github.event.repository.private",
+            workflow,
+        )
 
 
 if __name__ == "__main__":
