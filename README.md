@@ -36,6 +36,23 @@
 - **专注模式与清净过滤**：一键隐藏社区、他人评分、全站排名与封面角标（保留自己的打分短评）；支持小组屏蔽、官方绝交名单与 NSFW 开关。
 - **个人生涯与实用细节**：故事式个人生涯回顾与分享卡；按需开启的社区与开播系统通知；内置直连与 HTTP / SOCKS5 应用内代理及连接诊断。
 
+<br>
+
+<p align="center">
+  <img src="docs/images/readme/overview.webp" alt="探索、作品详情、数据透视、追番进度、每日放送、深色模式" width="100%" />
+</p>
+
+<details>
+<summary><b>点击展开查看更多界面截图</b></summary>
+
+| 今日 | 多维筛选 | 筛选结果 | 整理模块 |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/images/readme/today.webp" alt="今日"> | <img src="docs/images/readme/filter.webp" alt="多维筛选"> | <img src="docs/images/readme/search-results.webp" alt="筛选结果"> | <img src="docs/images/readme/arrange.webp" alt="整理模块"> |
+| **系列与角色** | **全部章节** | **单集讨论** | **深色详情** |
+| <img src="docs/images/readme/subject-series.webp" alt="系列与角色"> | <img src="docs/images/readme/episodes.webp" alt="全部章节"> | <img src="docs/images/readme/discussion.webp" alt="单集讨论"> | <img src="docs/images/readme/subject-dark.webp" alt="深色详情"> |
+
+</details>
+
 ---
 
 ### 获取与安装
