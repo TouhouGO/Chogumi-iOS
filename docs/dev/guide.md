@@ -2,7 +2,22 @@
 
 本文记录仓库结构中各底层模块的唯一职责，以及已验证的服务端特性与数据层约束。工程规则与 Red Lines 见 [代码规范](../code-standards.md)，流程与发布见 [流程](workflow.md)。
 
-## 0. 改什么去哪里
+## 0. 工程结构与改什么去哪里
+
+### 目录总览
+
+- `Chogumi.xcodeproj`：iOS App 与小组件扩展工程（`Chogumi` + `ChogumiWidgetsExtension`），仅支持 iPhone，最低 iOS 26.0，Swift 6 严格并发、告警当错误；`ChogumiNetRoute` 仅链接至主 `Chogumi` 目标，绝不接入 `ChogumiWidgetsExtension`。
+- `Config/`：默认留空的 OAuth 与公开仓库构建配置、`chogumi://oauth/callback` 回调定义，以及仅供 Debug 导入的本机 OAuth 模板。
+- `.github/`：GitHub Actions 持续集成与发版流水线（`ci.yml`、`release.yml`）以及 PR / Issue 模板。
+- `tools/`：静态架构与 UI 契约门禁（`tools/guards/`，经 `tools/ci/check.sh` 统一执行）、`tools/netroute/build_ech_xcframework.sh`（构建三切片 `ChogumiECHCore.xcframework`）与 `tools/release/formal_release.py`（未签名正式 IPA 归档与契约校验）。
+- `Chogumi/`：App 壳层与全部业务页面（`App/` 运行时装配容器、认证/WebKit 桥接、系统通知与小组件协调器；`Navigation/` 单源路由器与目标注册表；`Shell/` 原生底栏、个人侧栏、搜索坞与版本更新面板；`Features/` 下含 `Auth/`（含 `ProductIntro/` 首次打开产品介绍与原墙登录）、`Today/`、`Explore/`、`Progress/`、`Search/`、`Calendar/`、`SubjectDetail/`、`Mono/`、`Reader/`、`Community/`、`Profile/`、`Career/Story/`、`Messages/`、`Settings/` 及 `Shared/`）。
+- `ChogumiWidgets/`：WidgetKit 小组件扩展（仅依赖 `ChogumiModel` 与 `ChogumiUI`，零网络、零数据库、零 `ChogumiNetRoute` 依赖；含「待看」「放送」「继续看」三类小组件）。
+- `Packages/ChogumiKit`：本地 Swift Package，拆分 `ChogumiModel`、`ChogumiNetwork`、`ChogumiData` 与 `ChogumiUI` 四层核心模块及完整单元测试。
+- `Packages/ChogumiNetRoute`：独立单向解耦网络线路包（仅依赖 `ChogumiModel` 与 `ChogumiNetwork`），内含纯标准库 Go 1.26 ECH 核心（`go/`）、三切片静态库 `ChogumiECHCore.xcframework`、原生 fail-closed 代理与连接诊断引擎。
+
+以下能力后续如规划将各自另起模块接入，当前不设占位代码：TMDB、播放器、漫画阅读器、epub 阅读器。
+
+### 模块职责清单
 
 | 模块 | 文件 | 唯一职责 |
 |---|---|---|
