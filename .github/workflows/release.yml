@@ -1,0 +1,97 @@
+# 正式未签名 IPA 归档与草稿 Release：
+# - 公开仓库推送 `v<versionName>` 标签时自动归档校验并创建草稿 GitHub Release（设备验收后由负责人手动发布）
+# - 支持手动 workflow_dispatch 试打指定渠道的未签名 IPA 并作为 Actions 产物下载
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      network_channel:
+        description: 网络编译渠道
+        type: choice
+        options: [full, proxy, system]
+        default: full
+      source_repository:
+        description: iOS 公开源码仓库（owner/repo；留空默认当前仓库）
+        type: string
+        default: ''
+      release_repository:
+        description: iOS 公开更新仓库（owner/repo；留空默认同源码仓库）
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  release:
+    if: >-
+      (github.event_name == 'push' && !github.event.repository.private)
+      || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: 打印构建工具链版本
+        run: xcodebuild -version
+      - name: 构建未签名正式 IPA 并核验契约
+        env:
+          INPUT_SOURCE_REPO: ${{ inputs.source_repository }}
+          INPUT_RELEASE_REPO: ${{ inputs.release_repository }}
+          INPUT_CHANNEL: ${{ inputs.network_channel }}
+          CURRENT_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          source_repo="${INPUT_SOURCE_REPO:-$CURRENT_REPO}"
+          channel="${INPUT_CHANNEL:-full}"
+          out_dir="$RUNNER_TEMP/chogumi-release"
+          args=(
+            --source-repository "$source_repo"
+            --network-channel "$channel"
+            --output-dir "$out_dir"
+            --derived-data-path /tmp/chogumi-release-pkg-dd
+            --overwrite
+          )
+          if [ -n "${INPUT_RELEASE_REPO:-}" ]; then
+            args+=(--release-repository "$INPUT_RELEASE_REPO")
+          fi
+          python3 -I tools/release/formal_release.py "${args[@]}"
+          ls -lh "$out_dir"
+      - name: 上传 IPA 与校验清单产物
+        uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: chogumi-ios-release-${{ inputs.network_channel || 'full' }}
+          path: |
+            ${{ runner.temp }}/chogumi-release/*.ipa
+            ${{ runner.temp }}/chogumi-release/*.sha256
+            ${{ runner.temp }}/chogumi-release/release.json
+          retention-days: 14
+      - name: 创建草稿 GitHub Release（仅标签触发）
+        if: startsWith(github.ref, 'refs/tags/v') && !github.event.repository.private
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out_dir="$RUNNER_TEMP/chogumi-release"
+          version=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["versionName"])' "$out_dir/release.json")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "标签 $GITHUB_REF_NAME 与归档版本 $version 不一致：标签应为 v$version" >&2
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --draft \
+            --verify-tag \
+            --generate-notes \
+            --title "Chogumi iOS $version" \
+            "$out_dir"/*.ipa \
+            "$out_dir"/*.sha256 \
+            "$out_dir/release.json"

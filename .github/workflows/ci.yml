@@ -1,0 +1,99 @@
+# 合并前与主干持续集成：
+# - guards（ubuntu-latest）：静态架构/UI 契约门禁、门禁单测与正式打包脚本单测（./tools/ci/check.sh）
+# - go-tests（ubuntu-latest）：独立网络路由 Go ECH 核心单测
+# - ios-build-and-tests（xcode-27）：ChogumiKit / ChogumiNetRoute 全量单测与 iOS Simulator 构建
+#
+# 私有仓库按分钟计费（macOS 为 10x）：草稿 PR 与私有仓 main 的 push 不自动触发，
+# 非草稿 PR 与手动 workflow_dispatch 正常触发；公开仓库合入 main 后自动补跑含 Release 构建的全量检查。
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: quick 仅 Debug 模拟器构建与全量单测；full 额外包含 Release 模拟器构建
+        type: choice
+        options: [quick, full]
+        default: full
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  guards:
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+      || (github.event_name == 'push' && !github.event.repository.private)
+      || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: 静态架构与 UI 契约门禁
+        run: ./tools/ci/check.sh
+
+  go-tests:
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+      || (github.event_name == 'push' && !github.event.repository.private)
+      || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: Packages/ChogumiNetRoute/go/go.mod
+          cache: false
+      - name: Go ECH 核心单元测试
+        working-directory: Packages/ChogumiNetRoute/go
+        run: go test -v ./...
+
+  ios-build-and-tests:
+    if: >-
+      (github.event_name == 'pull_request' && !github.event.pull_request.draft)
+      || (github.event_name == 'push' && !github.event.repository.private)
+      || github.event_name == 'workflow_dispatch'
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: 打印构建工具链版本
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: ChogumiKit 单元测试
+        run: swift test --package-path Packages/ChogumiKit
+      - name: ChogumiNetRoute 单元测试
+        run: swift test --package-path Packages/ChogumiNetRoute
+      - name: iOS Simulator Debug 构建
+        run: >-
+          xcodebuild -scheme Chogumi -configuration Debug
+          -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath /tmp/chogumi-ci-dd
+          ONLY_ACTIVE_ARCH=YES
+          CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: iOS Simulator Release 构建
+        if: >-
+          github.event_name == 'push'
+          || (github.event_name == 'workflow_dispatch' && inputs.mode == 'full')
+        run: >-
+          xcodebuild -scheme Chogumi -configuration Release
+          -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath /tmp/chogumi-ci-dd
+          CODE_SIGNING_ALLOWED=NO -quiet build

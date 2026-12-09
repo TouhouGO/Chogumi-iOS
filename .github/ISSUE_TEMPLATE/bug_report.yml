@@ -1,0 +1,64 @@
+name: 问题反馈
+description: 闪退、显示不对、交互异常或功能用不了
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先在已有 issue 里搜一下，同样的问题在原 issue 下补充就行。安全漏洞请走仓库 Security 页的私密报告。
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开…
+        2. 点…
+        3. 看到…
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+  - type: textarea
+    id: media
+    attributes:
+      label: 截图或录屏
+      description: 直接拖进来，注意遮住不想公开的账号或敏感信息
+  - type: input
+    id: version
+    attributes:
+      label: App 版本
+      description: 设置 › 关于 Chogumi
+      placeholder: 0.1.0 (1)
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: 设备与系统
+      description: iPhone 机型、iOS 版本与安装方式（自签 / Xcode 等）
+      placeholder: iPhone 16 Pro，iOS 26.2，自签安装
+    validations:
+      required: true
+  - type: dropdown
+    id: login
+    attributes:
+      label: 登录方式
+      options:
+        - 账号密码
+        - 浏览器授权
+        - Access Token
+        - 没有登录
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 网络诊断或崩溃信息（可选）
+      description: 涉及网络问题时可从「设置 › 网络 › 连接诊断」复制脱敏诊断结果贴在这里
+      render: text

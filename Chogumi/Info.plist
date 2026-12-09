@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>io.github.touhougo.chogumi.notifications.refresh</string>
+		<string>io.github.touhougo.chogumi.widgets.refresh</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>io.github.touhougo.chogumi.oauth</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>chogumi</string>
+			</array>
+		</dict>
+	</array>
+	<key>ChogumiOAuthClientID</key>
+	<string>$(OAUTH_CLIENT_ID)</string>
+	<key>ChogumiOAuthClientSecret</key>
+	<string>$(OAUTH_CLIENT_SECRET)</string>
+	<key>ChogumiOAuthRedirectURI</key>
+	<string>$(OAUTH_REDIRECT_URI)</string>
+	<key>ChogumiReleaseRepository</key>
+	<string>$(CHOGUMI_RELEASE_REPOSITORY)</string>
+	<key>ChogumiSourceRepository</key>
+	<string>$(CHOGUMI_SOURCE_REPOSITORY)</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于连接你在网络设置中配置的局域网代理服务器。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>保存查看的原图到你的相册。</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+	</array>
+</dict>
+</plist>

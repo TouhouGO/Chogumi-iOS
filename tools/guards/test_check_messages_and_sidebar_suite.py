@@ -1,0 +1,191 @@
+"""Unit tests for tools/guards/check_messages_and_sidebar_suite.py."""
+
+from __future__ import annotations
+
+import unittest
+
+from tools.guards.check_messages_and_sidebar_suite import check_file_content
+
+
+class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
+    def test_message_routes_keep_the_tab_and_writes_capture_the_tap_session(self) -> None:
+        registry = "Chogumi/Navigation/AppDestinationRegistry.swift"
+        bad = 'func sessionScopedViewId() -> String { "uid-\\(container.accountSession?.generation)" }'
+        self.assertTrue(any("credential renewal" in hit for hit in check_file_content(registry, bad)))
+        for name in ("InboxViewModel", "PmConversationViewModel"):
+            rel = f"Chogumi/Features/Messages/{name}.swift"
+            hits = check_file_content(rel, "Task { let expectedSession = try? await tokenStore.session() }")
+            self.assertTrue(any("before scheduling" in hit for hit in hits), hits)
+
+    def test_sidebar_forbids_theme_switcher_section_headers_and_separate_pm_entry(self) -> None:
+        bad = """
+        struct PersonalSidebarView {
+            @ScaledMetric private var menuTitleFontSize: CGFloat = 18.5
+            func demo() {
+                let _ = ThemeMode.allCases
+                container.updateThemeMode(.dark)
+                let _ = ChogumiTypography.sectionTitle.bold()
+                let _ = ChogumiTypography.actionPrimary
+                let a = "站内短信"
+                let b = "个人归档"
+                let c = "快捷直达"
+            }
+            private func sidebarMenuRow(_ item: SidebarMenuItem) -> some View {
+                let countText = ProfileShortcutKind.collections.count(in: user).map(String.init)
+                let _ = item.trailingCount
+                HStack {
+                    Image(systemName: item.systemImage)
+                        .font(.system(size: menuIconFontSize, weight: .medium, design: .default))
+                        .foregroundStyle(ChogumiColors.inkPrimary)
+                    Text(verbatim: item.title)
+                        .font(ChogumiTypography.actionPrimary)
+                    if let countText {
+                        Text(verbatim: countText).font(ChogumiTypography.meta.monospacedDigit())
+                    }
+                }
+            }
+        }
+        """
+        hits = check_file_content("Chogumi/Shell/PersonalSidebarView.swift", bad)
+        self.assertTrue(any("updateThemeMode" in h for h in hits), hits)
+        self.assertTrue(any("ThemeMode" in h for h in hits), hits)
+        self.assertTrue(any("menuTitleFontSize" in h for h in hits), hits)
+        self.assertTrue(any("sectionTitle" in h and "bold" in h for h in hits), hits)
+        self.assertTrue(any("actionPrimary" in h for h in hits), hits)
+        self.assertTrue(any("站内短信" in h for h in hits), hits)
+        self.assertTrue(any("个人归档" in h for h in hits), hits)
+        self.assertTrue(any("快捷直达" in h for h in hits), hits)
+        self.assertTrue(any("trailingCount" in h for h in hits), hits)
+        self.assertTrue(any("ProfileShortcutKind" in h for h in hits), hits)
+        self.assertTrue(any("countText" in h for h in hits), hits)
+        self.assertTrue(any("icon + title only without trailing numeric counts" in h for h in hits), hits)
+        self.assertTrue(any("ChogumiSidebarAmbientBackdrop(" in h for h in hits), hits)
+        self.assertTrue(any("ChogumiTypography.bodyReading" in h for h in hits), hits)
+        self.assertTrue(any("SidebarLayoutMetrics.menuIconBaseFontSize" in h for h in hits), hits)
+        self.assertTrue(any("SidebarLayoutMetrics.headerTitleSubtitleSpacing" in h for h in hits), hits)
+        self.assertTrue(any("SidebarLayoutMetrics.headerBottomSpacing" in h for h in hits), hits)
+        self.assertTrue(any("weight: .regular" in h or "`.regular` weight" in h for h in hits), hits)
+        self.assertTrue(any("ChogumiColors.inkSecondary" in h for h in hits), hits)
+        self.assertTrue(any("InboxTab.initialTab(" in h for h in hits), hits)
+        self.assertTrue(any("ChogumiFeatheredDivider(" in h for h in hits), hits)
+        self.assertTrue(any("userArchives(.collections)" in h for h in hits), hits)
+
+    def test_inbox_forbids_toolbar_removing_title_and_requires_segmented_picker(self) -> None:
+        bad = """
+        struct InboxScreen {
+            var body: some View {
+                Group {
+                    ChogumiBinarySlidingSwitch()
+                }
+                .toolbar(removing: .title)
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        Picker("消息分类", selection: $model.activeTab) { EmptyView() }
+                    }
+                }
+            }
+        }
+        """
+        hits = check_file_content("Chogumi/Features/Messages/InboxScreen.swift", bad)
+        self.assertTrue(any("removing" in h for h in hits), hits)
+        self.assertTrue(any("ChogumiBinarySlidingSwitch" in h for h in hits), hits)
+        self.assertTrue(any("placement: .principal" in h for h in hits), hits)
+        self.assertTrue(any(".pickerStyle(.segmented)" in h for h in hits), hits)
+        self.assertTrue(any(".chogumiNavigationSegmentedPicker(width:" in h for h in hits), hits)
+        self.assertTrue(any(".sharedBackgroundVisibility(.hidden)" in h for h in hits), hits)
+        self.assertTrue(any("accessibilityReduceMotion" in h for h in hits), hits)
+        self.assertTrue(any("ChogumiMotion.indicator" in h for h in hits), hits)
+        self.assertTrue(any("ZStack" in h for h in hits), hits)
+        self.assertTrue(any("PageStateScrollStage(" in h for h in hits), hits)
+        self.assertTrue(any("PmRecipientPickerSheet(" in h for h in hits), hits)
+        self.assertTrue(any(".webLoginRequired" in h for h in hits), hits)
+
+    def test_pm_conversation_and_profile_dm_contracts(self) -> None:
+        bad_pm = """
+        struct PmConversationScreen {
+            var body: some View {
+                Text("x")
+                    .frame(maxWidth: maxBubbleWidth, alignment: .leading)
+                    .toolbar(removing: .title)
+            }
+        }
+        """
+        pm_hits = check_file_content("Chogumi/Features/Messages/PmConversationScreen.swift", bad_pm)
+        self.assertTrue(any("removing" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("maxBubbleWidth" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("BBCodeView(" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("expandsToFullWidth: false" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("measuredWidth:" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("PmBubbleMaxWidthLayout(" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("ChogumiColors.accent" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("ChogumiColors.onAccent" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("PmBubbleCornerRadii.resolve(" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any(".safeAreaBar(edge: .bottom)" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("ChogumiPmReadOnlyNoticeBar(" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("model.isReadOnlyConversation" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("model.canCompose" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any(".disabled(model.isSending)" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("confirmationDialog(" in h for h in pm_hits), pm_hits)
+
+        vm_hits = check_file_content(
+            "Chogumi/Features/Messages/PmConversationViewModel.swift",
+            """
+            final class Dummy {
+                var key: String { userKeyOf(username: "", uid: 0) }
+                private func stageCurrentDraftIfPossible() {
+                    guard let owner = draftOwner, let key = activeDraftKey else { return }
+                }
+            }
+            """,
+        )
+        self.assertTrue(any("userKeyOf" in h for h in vm_hits), vm_hits)
+        self.assertTrue(any("userKeyOrNull(" in h for h in vm_hits), vm_hits)
+        self.assertTrue(any("PmReplyTarget.resolveForChat(" in h for h in vm_hits), vm_hits)
+        self.assertTrue(any("var isReadOnlyConversation: Bool" in h for h in vm_hits), vm_hits)
+        self.assertTrue(any("composerEditGeneration" in h for h in vm_hits), vm_hits)
+        self.assertTrue(any("hasUserEditedCurrentTarget" in h for h in vm_hits), vm_hits)
+        self.assertTrue(any("if selectedThreadId == threadId" in h for h in vm_hits), vm_hits)
+        self.assertTrue(any("reconcileSelectedThread(" in h for h in vm_hits), vm_hits)
+        self.assertTrue(any("transitionToSelectedThread(" in h for h in vm_hits), vm_hits)
+        self.assertTrue(any("stageCurrentDraftIfPossible()" in h for h in vm_hits), vm_hits)
+
+        parser_hits = check_file_content(
+            "Packages/ChogumiKit/Sources/ChogumiNetwork/PmPageParsers.swift",
+            """
+            enum PmPageParsers {
+                static func demo(peerKey: String) throws {
+                    guard let peerId = Int(peerKey) else { throw Failure.badResponse }
+                    _ = peerId
+                }
+            }
+            """,
+        )
+        self.assertTrue(any("guard" in h and "peerId" in h for h in parser_hits), parser_hits)
+        self.assertTrue(any("pmReplyForm" in h for h in parser_hits), parser_hits)
+        self.assertTrue(any("replyReceiver" in h for h in parser_hits), parser_hits)
+        self.assertTrue(any("removingPercentEncoding" in h for h in parser_hits), parser_hits)
+
+        model_hits = check_file_content(
+            "Packages/ChogumiKit/Sources/ChogumiModel/PmAndNoticeModels.swift",
+            "enum Dummy {}",
+        )
+        self.assertTrue(any("public func userKeyOrNull(" in h for h in model_hits), model_hits)
+        self.assertTrue(any("public let replyReceiver: String?" in h for h in model_hits), model_hits)
+        self.assertTrue(any("public var canReply: Bool" in h for h in model_hits), model_hits)
+        self.assertTrue(any("public var isReadOnly: Bool" in h for h in model_hits), model_hits)
+        self.assertTrue(any("public static func resolveForChat(" in h for h in model_hits), model_hits)
+
+        bad_profile = """
+        struct UserProfileScreen {
+            func openDirectMessage() {
+                openExternal(BgmWeb.pmComposeURL(userId: 1))
+            }
+        }
+        """
+        prof_hits = check_file_content("Chogumi/Features/Profile/UserProfileScreen.swift", bad_profile)
+        self.assertTrue(any("pmComposeURL" in h for h in prof_hits), prof_hits)
+        self.assertTrue(any("navigation.onOpenDirectMessage(" in h for h in prof_hits), prof_hits)
+
+
+if __name__ == "__main__":
+    unittest.main()

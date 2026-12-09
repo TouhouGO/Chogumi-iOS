@@ -1,0 +1,12 @@
+// bgm.tv OAuth 应用默认构建配置。
+// 发布构建默认仅使用 Access Token。Debug.xcconfig 可为本机调试导入 OAuth 配置。
+//
+// Xcode .xcconfig 会把双斜杠 // 解析为行注释，因此用 $() 拆开，构建后 Info.plist 中会展开为
+// 完整的 chogumi://oauth/callback。
+OAUTH_CLIENT_ID =
+OAUTH_CLIENT_SECRET =
+OAUTH_REDIRECT_URI = chogumi:/$()/oauth/callback
+
+// 由正式归档的发布参数提供。开发包可在没有公开仓库的情况下运行。
+CHOGUMI_RELEASE_REPOSITORY =
+CHOGUMI_SOURCE_REPOSITORY =

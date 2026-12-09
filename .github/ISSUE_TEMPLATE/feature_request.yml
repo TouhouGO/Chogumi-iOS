@@ -1,0 +1,24 @@
+name: 功能建议
+description: 想要的新功能或交互改进
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        先在已有 issue 里搜一下，有同样的建议直接在原 issue 下补充。
+  - type: textarea
+    id: what
+    attributes:
+      label: 想要什么
+    validations:
+      required: true
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 使用场景
+      description: 什么时候会用到，现在是怎么做的
+  - type: textarea
+    id: media
+    attributes:
+      label: 截图或示意图
+      description: 草图或截图可直接拖进来

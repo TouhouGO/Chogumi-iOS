@@ -1,0 +1,683 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A1B2C3D40001000200000001 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40001000200000003 /* LICENSE */; };
+		A1B2C3D40001000200000002 /* PRIVACY.md in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40001000200000004 /* PRIVACY.md */; };
+		0DC3188130BEC891002430F7 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0DC3188030BEC891002430F7 /* WidgetKit.framework */; };
+		0DC3188330BEC891002430F7 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 0DC3188230BEC891002430F7 /* SwiftUI.framework */; };
+		0DC3188E30BEC892002430F7 /* ChogumiWidgetsExtension.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 0DC3187E30BEC891002430F7 /* ChogumiWidgetsExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		40E8C50AFFA5EDC46CF06C8D /* ChogumiUI in Frameworks */ = {isa = PBXBuildFile; productRef = 4E50969205B871B54214AC1B /* ChogumiUI */; };
+		5D6DA49B239FAA37BE0732A7 /* ChogumiModel in Frameworks */ = {isa = PBXBuildFile; productRef = 744CEC9C567F4AEC548D1D43 /* ChogumiModel */; };
+		6FC2C33B1947B4687E4C08FB /* ChogumiNetwork in Frameworks */ = {isa = PBXBuildFile; productRef = DC240A23F994FA3BC3E19233 /* ChogumiNetwork */; };
+		97FFA4801E9CB9A49DC05050 /* ChogumiData in Frameworks */ = {isa = PBXBuildFile; productRef = 80969E979AA84DA63C69EFBF /* ChogumiData */; };
+		A1B2C3D40002000200000001 /* ChogumiModel in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D40002000100000001 /* ChogumiModel */; };
+		A1B2C3D40002000200000002 /* ChogumiUI in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D40002000100000002 /* ChogumiUI */; };
+		A1B2C3D40003000200000002 /* ChogumiNetRoute in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3D40003000200000001 /* ChogumiNetRoute */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		0DC3188C30BEC892002430F7 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = D67D9F2E502BAE3C5819496D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0DC3187D30BEC891002430F7;
+			remoteInfo = ChogumiWidgetsExtension;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		0DC3188F30BEC892002430F7 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				0DC3188E30BEC892002430F7 /* ChogumiWidgetsExtension.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		A1B2C3D40001000200000003 /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = SOURCE_ROOT; };
+		A1B2C3D40001000200000004 /* PRIVACY.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = PRIVACY.md; sourceTree = SOURCE_ROOT; };
+		0DC3187E30BEC891002430F7 /* ChogumiWidgetsExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ChogumiWidgetsExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		0DC3188030BEC891002430F7 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
+		0DC3188230BEC891002430F7 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		86C9C2BDB47B980C25129BA1 /* Chogumi.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Chogumi.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1B2C3D40001000100000001 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
+		A1B2C3D40001000100000002 /* OAuthApp.local.xcconfig.example */ = {isa = PBXFileReference; lastKnownFileType = text; path = OAuthApp.local.xcconfig.example; sourceTree = "<group>"; };
+		A1B2C3D40001000100000005 /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
+		A1B2C3D40003000100000002 /* ChogumiNetRoute */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ChogumiNetRoute; path = Packages/ChogumiNetRoute; sourceTree = SOURCE_ROOT; };
+		D17C985BAE23B61916EB4B5C /* ChogumiKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = ChogumiKit; path = Packages/ChogumiKit; sourceTree = SOURCE_ROOT; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		0DC3189330BEC892002430F7 /* Exceptions for "ChogumiWidgets" folder in "ChogumiWidgetsExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 0DC3187D30BEC891002430F7 /* ChogumiWidgetsExtension */;
+		};
+		A1B2C3D40001000100000004 /* Exceptions for "Chogumi" folder in "Chogumi" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = 4B1634B060356AE7D026DCDC /* Chogumi */;
+		};
+		A1B2C3D40002000300000001 /* Exceptions for "Chogumi" folder in "ChogumiWidgetsExtension" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Widgets/Shared/ContinueWatchingIntents.swift,
+				Widgets/Shared/MarkEpisodeWatchedIntent.swift,
+			);
+			target = 0DC3187D30BEC891002430F7 /* ChogumiWidgetsExtension */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		0DC3188430BEC891002430F7 /* ChogumiWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				0DC3189330BEC892002430F7 /* Exceptions for "ChogumiWidgets" folder in "ChogumiWidgetsExtension" target */,
+			);
+			path = ChogumiWidgets;
+			sourceTree = "<group>";
+		};
+		86DFC999AC0CCCB646B02228 /* Chogumi */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A1B2C3D40001000100000004 /* Exceptions for "Chogumi" folder in "Chogumi" target */,
+				A1B2C3D40002000300000001 /* Exceptions for "Chogumi" folder in "ChogumiWidgetsExtension" target */,
+			);
+			path = Chogumi;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		0DC3187B30BEC891002430F7 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D40002000200000001 /* ChogumiModel in Frameworks */,
+				A1B2C3D40002000200000002 /* ChogumiUI in Frameworks */,
+				0DC3188330BEC891002430F7 /* SwiftUI.framework in Frameworks */,
+				0DC3188130BEC891002430F7 /* WidgetKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		866A4D554A344687A8ECC6BB /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5D6DA49B239FAA37BE0732A7 /* ChogumiModel in Frameworks */,
+				6FC2C33B1947B4687E4C08FB /* ChogumiNetwork in Frameworks */,
+				97FFA4801E9CB9A49DC05050 /* ChogumiData in Frameworks */,
+				40E8C50AFFA5EDC46CF06C8D /* ChogumiUI in Frameworks */,
+				A1B2C3D40003000200000002 /* ChogumiNetRoute in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0DC3187F30BEC891002430F7 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				0DC3188030BEC891002430F7 /* WidgetKit.framework */,
+				0DC3188230BEC891002430F7 /* SwiftUI.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		3AAC4056B03763968A102D97 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				86C9C2BDB47B980C25129BA1 /* Chogumi.app */,
+				0DC3187E30BEC891002430F7 /* ChogumiWidgetsExtension.appex */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		6E8B3DE5CF7659FF59F63AF5 = {
+			isa = PBXGroup;
+			children = (
+				86DFC999AC0CCCB646B02228 /* Chogumi */,
+				A1B2C3D40001000100000003 /* Config */,
+				DF952DD6A41C018F3FB82C6B /* Packages */,
+				0DC3188430BEC891002430F7 /* ChogumiWidgets */,
+				0DC3187F30BEC891002430F7 /* Frameworks */,
+				3AAC4056B03763968A102D97 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A1B2C3D40001000100000003 /* Config */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D40001000100000001 /* Base.xcconfig */,
+				A1B2C3D40001000100000005 /* Debug.xcconfig */,
+				A1B2C3D40001000100000002 /* OAuthApp.local.xcconfig.example */,
+			);
+			path = Config;
+			sourceTree = "<group>";
+		};
+		DF952DD6A41C018F3FB82C6B /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				D17C985BAE23B61916EB4B5C /* ChogumiKit */,
+				A1B2C3D40003000100000002 /* ChogumiNetRoute */,
+			);
+			path = Packages;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		0DC3187D30BEC891002430F7 /* ChogumiWidgetsExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0DC3189230BEC892002430F7 /* Build configuration list for PBXNativeTarget "ChogumiWidgetsExtension" */;
+			buildPhases = (
+				0DC3187A30BEC891002430F7 /* Sources */,
+				0DC3187B30BEC891002430F7 /* Frameworks */,
+				0DC3187C30BEC891002430F7 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				0DC3188430BEC891002430F7 /* ChogumiWidgets */,
+			);
+			name = ChogumiWidgetsExtension;
+			packageProductDependencies = (
+				A1B2C3D40002000100000001 /* ChogumiModel */,
+				A1B2C3D40002000100000002 /* ChogumiUI */,
+			);
+			productName = ChogumiWidgetsExtension;
+			productReference = 0DC3187E30BEC891002430F7 /* ChogumiWidgetsExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		4B1634B060356AE7D026DCDC /* Chogumi */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = EABDCDC8C29A8AB8B46A256C /* Build configuration list for PBXNativeTarget "Chogumi" */;
+			buildPhases = (
+				F9E349C67753D5CD8166F1AF /* Sources */,
+				7EA279EE9211A6F8332D4FB5 /* Resources */,
+				866A4D554A344687A8ECC6BB /* Frameworks */,
+				0DC3188F30BEC892002430F7 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				0DC3188D30BEC892002430F7 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				86DFC999AC0CCCB646B02228 /* Chogumi */,
+			);
+			name = Chogumi;
+			packageProductDependencies = (
+				744CEC9C567F4AEC548D1D43 /* ChogumiModel */,
+				DC240A23F994FA3BC3E19233 /* ChogumiNetwork */,
+				80969E979AA84DA63C69EFBF /* ChogumiData */,
+				4E50969205B871B54214AC1B /* ChogumiUI */,
+				A1B2C3D40003000200000001 /* ChogumiNetRoute */,
+			);
+			productName = Chogumi;
+			productReference = 86C9C2BDB47B980C25129BA1 /* Chogumi.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		D67D9F2E502BAE3C5819496D /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastSwiftUpdateCheck = 2720;
+				LastUpgradeCheck = 2720;
+				TargetAttributes = {
+					0DC3187D30BEC891002430F7 = {
+						CreatedOnToolsVersion = 27.2;
+					};
+				};
+			};
+			buildConfigurationList = 2BBED0FBA1570C725FF38599 /* Build configuration list for PBXProject "Chogumi" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 6E8B3DE5CF7659FF59F63AF5;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				9454833EDAA1B3EF87788EC2 /* XCLocalSwiftPackageReference "Packages/ChogumiKit" */,
+				A1B2C3D40003000100000001 /* XCLocalSwiftPackageReference "Packages/ChogumiNetRoute" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 3AAC4056B03763968A102D97 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4B1634B060356AE7D026DCDC /* Chogumi */,
+				0DC3187D30BEC891002430F7 /* ChogumiWidgetsExtension */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		0DC3187C30BEC891002430F7 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		7EA279EE9211A6F8332D4FB5 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1B2C3D40001000200000001 /* LICENSE in Resources */,
+				A1B2C3D40001000200000002 /* PRIVACY.md in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		0DC3187A30BEC891002430F7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F9E349C67753D5CD8166F1AF /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0DC3188D30BEC892002430F7 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0DC3187D30BEC891002430F7 /* ChogumiWidgetsExtension */;
+			targetProxy = 0DC3188C30BEC892002430F7 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		0DC3189030BEC892002430F7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_ENTITLEMENTS = ChogumiWidgets/ChogumiWidgetsExtension.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ChogumiWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Chogumi;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.touhougo.chogumi.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		0DC3189130BEC892002430F7 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CODE_SIGN_ENTITLEMENTS = ChogumiWidgets/ChogumiWidgetsExtension.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = ChogumiWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Chogumi;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.touhougo.chogumi.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				REGISTER_APP_GROUPS = YES;
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		4904C0AD0F35FE8714B62548 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1B2C3D40001000100000001 /* Base.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconSakuraRainbow AppIconTvNavy AppIconTvPink AppIconTvOnPink";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Chogumi/Chogumi.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Chogumi/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Chogumi;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.touhougo.chogumi;
+				PRODUCT_NAME = Chogumi;
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		72B087DEED0741825612F9B7 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		E96C21B15AFE26E0B08F0893 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = A1B2C3D40001000100000005 /* Debug.xcconfig */;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES = "AppIconSakuraRainbow AppIconTvNavy AppIconTvPink AppIconTvOnPink";
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = Chogumi/Chogumi.entitlements;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Chogumi/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Chogumi;
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.github.touhougo.chogumi;
+				PRODUCT_NAME = Chogumi;
+				REGISTER_APP_GROUPS = YES;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		FC8911EF68768487F004378C /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_TREAT_WARNINGS_AS_ERRORS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		0DC3189230BEC892002430F7 /* Build configuration list for PBXNativeTarget "ChogumiWidgetsExtension" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0DC3189030BEC892002430F7 /* Debug */,
+				0DC3189130BEC892002430F7 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		2BBED0FBA1570C725FF38599 /* Build configuration list for PBXProject "Chogumi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				72B087DEED0741825612F9B7 /* Debug */,
+				FC8911EF68768487F004378C /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		EABDCDC8C29A8AB8B46A256C /* Build configuration list for PBXNativeTarget "Chogumi" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E96C21B15AFE26E0B08F0893 /* Debug */,
+				4904C0AD0F35FE8714B62548 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		9454833EDAA1B3EF87788EC2 /* XCLocalSwiftPackageReference "Packages/ChogumiKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/ChogumiKit;
+		};
+		A1B2C3D40003000100000001 /* XCLocalSwiftPackageReference "Packages/ChogumiNetRoute" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/ChogumiNetRoute;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4E50969205B871B54214AC1B /* ChogumiUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ChogumiUI;
+		};
+		744CEC9C567F4AEC548D1D43 /* ChogumiModel */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ChogumiModel;
+		};
+		80969E979AA84DA63C69EFBF /* ChogumiData */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ChogumiData;
+		};
+		A1B2C3D40002000100000001 /* ChogumiModel */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ChogumiModel;
+		};
+		A1B2C3D40002000100000002 /* ChogumiUI */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ChogumiUI;
+		};
+		A1B2C3D40003000200000001 /* ChogumiNetRoute */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ChogumiNetRoute;
+		};
+		DC240A23F994FA3BC3E19233 /* ChogumiNetwork */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = ChogumiNetwork;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = D67D9F2E502BAE3C5819496D /* Project object */;
+}

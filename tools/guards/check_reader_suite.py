@@ -1,0 +1,330 @@
+"""Static contract guards for the reader suite (Topic, Blog, Index) and shared collapsed reply dock."""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+from tools.guards.sources import (
+    REPO_ROOT,
+    format_violations,
+    mask_swift,
+    strip_debug_blocks,
+)
+
+REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
+    "Chogumi/Features/Shared/ReplyThumbDockView.swift": [
+        ("struct ChogumiReplyThumbDock", "shared collapsed-by-default reply thumb dock must live in ReplyThumbDockView.swift"),
+        ("GlassEffectContainer", "expanded reply dock must coordinate Liquid Glass surfaces via GlassEffectContainer"),
+        ("makeLoginGate()", "collapsed reply button must route unauthenticated taps through LoginGate"),
+    ],
+    "Chogumi/Features/Reader/TopicScreen.swift": [
+        ("ChogumiCommentFloorView", "TopicScreen must reuse ChogumiCommentFloorView"),
+        ("CommentFloorExpansionStore", "TopicScreen must lift floor expansion state via CommentFloorExpansionStore"),
+        ("ChogumiReplyThumbDock", "TopicScreen must use collapsed-by-default ChogumiReplyThumbDock"),
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "TopicScreen must enable soft feathered top scroll edge blur"),
+        (".scrollEdgeEffectHidden(true, for: .bottom)", "TopicScreen must hide bottom scroll edge blur behind thumb dock"),
+        ("ChogumiTypography.navigationTitle", "TopicScreen principal jump title must use canonical ChogumiTypography.navigationTitle"),
+        ("ownFloorActionsOf(", "TopicScreen must compute own-post edit/delete actions via ownFloorActionsOf"),
+        (".commentModerationHost(", "TopicScreen must host screen-level comment moderation via .commentModerationHost"),
+        ("surface: model.surface", "TopicScreen comment floors must pass surface: model.surface for report target resolution"),
+        ("onModerate:", "TopicScreen comment floors must wire onModerate: to the shared CommentModerationController"),
+        (".commentReactionUsersHost(", "TopicScreen must host screen-level ReactionUsersSheet via .commentReactionUsersHost"),
+        ("onShowReactionUsers:", "TopicScreen comment floors must wire onShowReactionUsers: to ReactionUsersState"),
+    ],
+    "Chogumi/Features/Reader/BlogScreen.swift": [
+        ("ChogumiCommentFloorView", "BlogScreen must reuse ChogumiCommentFloorView"),
+        ("CommentFloorExpansionStore", "BlogScreen must lift floor expansion state via CommentFloorExpansionStore"),
+        ("ChogumiReplyThumbDock", "BlogScreen must use collapsed-by-default ChogumiReplyThumbDock"),
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "BlogScreen must enable soft feathered top scroll edge blur"),
+        (".scrollEdgeEffectHidden(true, for: .bottom)", "BlogScreen must hide bottom scroll edge blur behind thumb dock"),
+        ("reactionsOf(surface:", "BlogScreen must derive allowedReactions from reactionsOf(surface:) (empty)"),
+        ("selectReadingTextSize(", "BlogScreen must host reading text size selector inside the trailing more menu"),
+        (".scrollClipDisabled()", "BlogScreen horizontal subject reference strip must disable clip"),
+        (".commentModerationHost(", "BlogScreen must host screen-level comment moderation via .commentModerationHost"),
+        ("surface: model.surface", "BlogScreen comment floors must pass surface: model.surface"),
+        ("onModerate:", "BlogScreen comment floors must wire onModerate: to the shared CommentModerationController"),
+        ("ChogumiScrollTuckModel", "BlogScreen must track article masthead collapse with ChogumiScrollTuckModel"),
+        (".chogumiScrollTuckTitle(", "BlogScreen principal title must use 28pt scroll-linked .chogumiScrollTuckTitle"),
+        ("ChogumiTypography.navigationTitle", "BlogScreen collapsed navigation title must use canonical ChogumiTypography.navigationTitle"),
+        (".commentReactionUsersHost(", "BlogScreen must host screen-level ReactionUsersSheet via .commentReactionUsersHost"),
+        ("onShowReactionUsers:", "BlogScreen comment floors must wire onShowReactionUsers: to ReactionUsersState"),
+    ],
+    "Chogumi/Features/Reader/IndexScreen.swift": [
+        ("ChogumiBinarySlidingSwitch", "IndexScreen must use native 2-segment ChogumiBinarySlidingSwitch for 收录 / 留言"),
+        ("ChogumiCommentFloorView", "IndexScreen comments must reuse ChogumiCommentFloorView"),
+        ("CommentFloorExpansionStore", "IndexScreen comments must lift floor expansion state via CommentFloorExpansionStore"),
+        ("ChogumiReplyThumbDock", "IndexScreen comments must use collapsed-by-default ChogumiReplyThumbDock"),
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "IndexScreen must enable soft feathered top scroll edge blur"),
+        ("ChogumiTypography.navigationTitle", "IndexScreen collapsed navigation title must use canonical ChogumiTypography.navigationTitle"),
+        ("reactionsOf(surface:", "IndexScreen comments must derive allowedReactions from reactionsOf(surface:) (empty)"),
+        ("IndexDetailsPresentation", "IndexScreen must project 7-category morphology and tabs via IndexDetailsPresentation"),
+        ("IndexEditorSheet", "IndexScreen must present IndexEditorSheet for own-index editing"),
+        ("IndexEntryCommentSheet", "IndexScreen must present IndexEntryCommentSheet for entry note editing"),
+        ("IndexLinkSheet", "IndexScreen must present IndexLinkSheet for 7-category link collection"),
+        (".onMove(", "IndexScreen must support native List drag-to-reorder on own indexes"),
+        (".interactiveDismissDisabled(", "IndexScreen editor sheets must lock interactive dismissal while saving/adding"),
+        (".commentModerationHost(", "IndexScreen must host screen-level comment moderation via .commentModerationHost"),
+        ("surface: model.surface", "IndexScreen comment floors must pass surface: model.surface"),
+        ("onModerate:", "IndexScreen comment floors must wire onModerate: to the shared CommentModerationController"),
+        (".commentReactionUsersHost(", "IndexScreen must host screen-level ReactionUsersSheet via .commentReactionUsersHost"),
+        ("onShowReactionUsers:", "IndexScreen comment floors must wire onShowReactionUsers: to ReactionUsersState"),
+        ("model.canToggleCollection", "IndexScreen must gate top-bar collect button on model.canToggleCollection so own indexes hide the collect button"),
+    ],
+    "Chogumi/Features/Reader/TopicViewModel.swift": [
+        ("ReaderDraftPersistenceGate", "TopicViewModel must guard target-switch draft writes with ReaderDraftPersistenceGate"),
+        ("editPostGeneration", "TopicViewModel must associate own-post edit requests with editPostGeneration"),
+        ("stageTopicReplyDraft(", "TopicViewModel must stage topic reply drafts via DraftRepository.stageTopicReplyDraft"),
+        ("unboundTopicDrafts", "TopicViewModel must buffer topic reply edits typed before draftOwner resolves"),
+        ("owner.session.sessionState == container.sessionState", "TopicViewModel must verify bound owner session matches container.sessionState before restoring"),
+    ],
+    "Chogumi/Features/Reader/BlogViewModel.swift": [
+        ("ReaderDraftPersistenceGate", "BlogViewModel must guard target-switch draft writes with ReaderDraftPersistenceGate"),
+        ("commentsLoadGeneration", "BlogViewModel must share commentsLoadGeneration across loadAll and refreshCommentsOnly"),
+        ("draftHelper.recordEdit(", "BlogViewModel must route edits through debounced, unbound-safe CommentReplyDraftHelper.recordEdit"),
+        ("owner.session.sessionState == container.sessionState", "BlogViewModel must verify bound owner session matches container.sessionState before restoring"),
+    ],
+    "Chogumi/Features/Reader/IndexViewModel.swift": [
+        ("ReaderDraftPersistenceGate", "IndexViewModel must guard target-switch draft writes with ReaderDraftPersistenceGate"),
+        ("retryFailedPage: true", "IndexViewModel retryLoadAllEntries must clear loadMoreError by issuing loadMore before resuming loop"),
+        ("IndexDetailsPresentation.reconciledCategory(", "IndexViewModel must reconcile selectedCategory when refreshed details empty the active category"),
+        ("editorGeneration", "IndexViewModel must isolate editor save completions via editorGeneration"),
+        ("draftHelper.recordEdit(", "IndexViewModel must route edits through debounced, unbound-safe CommentReplyDraftHelper.recordEdit"),
+        ("owner.session.sessionState == container.sessionState", "IndexViewModel must verify bound owner session matches container.sessionState before restoring"),
+        ("IndexDetailsPresentation.showsCollectControl(", "IndexViewModel must derive canToggleCollection via IndexDetailsPresentation.showsCollectControl"),
+        ("canToggleCollection", "IndexViewModel.toggleCollect must guard canToggleCollection before and after LoginGate"),
+    ],
+    "Chogumi/Features/SubjectDetail/EpisodeDiscussionScreen.swift": [
+        ("ChogumiScrollTuckModel", "EpisodeDiscussionScreen must track episode summary card collapse with ChogumiScrollTuckModel"),
+        (".chogumiScrollTuckTitle(", "EpisodeDiscussionScreen principal title must use 28pt scroll-linked .chogumiScrollTuckTitle"),
+        ("ChogumiTypography.navigationTitle", "EpisodeDiscussionScreen collapsed navigation title must use canonical ChogumiTypography.navigationTitle"),
+    ],
+    "Chogumi/Features/SubjectDetail/EpisodeDiscussionSheet.swift": [
+        ("ChogumiReplyThumbDock", "EpisodeDiscussionSheet must reuse collapsed-by-default ChogumiReplyThumbDock"),
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "EpisodeThreadContentView must enable soft feathered top scroll edge blur"),
+        (".scrollEdgeEffectHidden(true, for: .bottom)", "EpisodeThreadContentView must hide bottom scroll edge blur behind thumb dock"),
+        (".onScrollGeometryChange(", "EpisodeThreadContentView must report scroll offset for EpisodeDiscussionScreen title tuck"),
+        ("ReaderDraftPersistenceGate", "EpisodeDiscussionModel must guard target-switch draft writes with ReaderDraftPersistenceGate"),
+        ("draftHelper.recordEdit(", "EpisodeDiscussionModel must route edits through debounced, unbound-safe CommentReplyDraftHelper.recordEdit"),
+        ("owner.session.sessionState == container.sessionState", "EpisodeDiscussionModel must verify bound owner session matches container.sessionState before restoring"),
+        (".commentModerationHost(", "EpisodeThreadContentView must host screen-level comment moderation via .commentModerationHost"),
+        ("surface: .episode(", "EpisodeThreadContentView floors must pass surface: .episode(...)"),
+        ("onModerate:", "EpisodeThreadContentView floors must wire onModerate: to the shared CommentModerationController"),
+        (".commentReactionUsersHost(", "EpisodeThreadContentView must host screen-level ReactionUsersSheet via .commentReactionUsersHost"),
+        ("onShowReactionUsers:", "EpisodeThreadContentView floors must wire onShowReactionUsers: to ReactionUsersState"),
+    ],
+    "Chogumi/Features/SubjectDetail/SubjectDetailScreen.swift": [
+        ("ChogumiTypography.navigationTitle", "SubjectDetailScreen principal title must use canonical ChogumiTypography.navigationTitle"),
+        ("navigation.onOpenEpisode(", "SubjectDetailScreen must push EpisodeDiscussionScreen as a subpage instead of presenting a bottom sheet"),
+        (".commentModerationHost(", "SubjectDetailScreen must host screen-level comment moderation via .commentModerationHost"),
+        (".commentReactionUsersHost(", "SubjectDetailScreen must host screen-level ReactionUsersSheet via .commentReactionUsersHost"),
+        ("onShowReactionUsers:", "SubjectDetailScreen must wire onShowReactionUsers: into SubjectCommunitySectionView"),
+    ],
+    "Chogumi/Features/SubjectDetail/SubjectCommunitySectionView.swift": [
+        ("surface: .subjectComments(", "SubjectCommunitySectionView floors must pass surface: .subjectComments(...) (Block only, no Report)"),
+        ("onModerate:", "SubjectCommunitySectionView floors must wire onModerate: to the shared CommentModerationController"),
+        ("onShowReactionUsers:", "SubjectCommunitySectionView floors must forward onShowReactionUsers:"),
+    ],
+    "Chogumi/Features/SubjectDetail/SubjectEpisodesScreen.swift": [
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "SubjectEpisodesScreen must enable soft feathered top scroll edge blur"),
+        ("navigation.onOpenEpisode(", "SubjectEpisodesScreen must push EpisodeDiscussionScreen as a subpage instead of presenting a bottom sheet"),
+    ],
+    "Chogumi/Features/SubjectDetail/SubjectSecondaryCommunityScreens.swift": [
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "SubjectSecondaryCommunityScreens must enable soft feathered top scroll edge blur"),
+    ],
+    "Chogumi/Features/SubjectDetail/SubjectRelationsScreen.swift": [
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "SubjectRelationsScreen must enable soft feathered top scroll edge blur"),
+    ],
+    "Chogumi/Features/SubjectDetail/SubjectPeopleScreen.swift": [
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "SubjectPeopleScreen must enable soft feathered top scroll edge blur"),
+    ],
+    "Chogumi/Features/SubjectDetail/SubjectStatsScreen.swift": [
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "SubjectStatsScreen must enable soft feathered top scroll edge blur"),
+    ],
+    "Chogumi/Features/Mono/MonoScreen.swift": [
+        ("ChogumiTypography.navigationTitle", "MonoScreen principal title must use canonical ChogumiTypography.navigationTitle"),
+        (".commentModerationHost(", "MonoScreen must host screen-level comment moderation via .commentModerationHost"),
+        (".commentReactionUsersHost(", "MonoScreen must host screen-level ReactionUsersSheet via .commentReactionUsersHost"),
+        ("onShowReactionUsers:", "MonoScreen must wire onShowReactionUsers: into MonoCommentsSectionView"),
+    ],
+    "Chogumi/Features/Mono/MonoSecondaryViewsAndSheets.swift": [
+        ("surface: .mono(", "MonoCommentsSectionView floors must pass surface: .mono(...)"),
+        ("onModerate:", "MonoCommentsSectionView floors must wire onModerate: to the shared CommentModerationController"),
+        ("onShowReactionUsers:", "MonoCommentsSectionView floors must forward onShowReactionUsers:"),
+    ],
+    "Chogumi/Features/Community/TimelineDetailSheetView.swift": [
+        (".commentModerationHost(", "TimelineDetailSheetView must host comment moderation via .commentModerationHost"),
+        ("surface: .timeline(", "TimelineDetailSheetView floors must pass surface: .timeline(...)"),
+        ("onModerate:", "TimelineDetailSheetView floors must wire onModerate: to the shared CommentModerationController"),
+        (".commentReactionUsersHost(", "TimelineDetailSheetView must host ReactionUsersSheet for both timeline item and reply floors"),
+        ("openTimeline(", "TimelineDetailSheetView main reaction bar must open ReactionUsersSheet on long-press"),
+        ("onShowReactionUsers:", "TimelineDetailSheetView must wire onShowReactionUsers: on both main item and reply floors"),
+    ],
+    "Chogumi/Features/Profile/UserProfileScreen.swift": [
+        (".moderationReportSheet(", "UserProfileScreen must reuse shared ModerationReportSheet via .moderationReportSheet"),
+    ],
+    "Chogumi/Features/Shared/CommentModerationHost.swift": [
+        ("final class CommentModerationController", "shared comment/user moderation controller must live in CommentModerationHost.swift"),
+        ("struct ModerationReportSheet", "single shared report sheet must live in CommentModerationHost.swift"),
+        ("func commentModerationHost(", "CommentModerationHost.swift must provide .commentModerationHost modifier"),
+        ("func moderationReportSheet(", "CommentModerationHost.swift must provide .moderationReportSheet modifier for UserProfileScreen reuse"),
+        ("expectedSession:", "CommentModerationController must pass expectedSession to report and blocklist writes"),
+        ("reportRound", "CommentModerationController must invalidate stale in-flight report submissions via reportRound"),
+        ("addUserToBlocklist(", "CommentModerationController must invoke userRepository.addUserToBlocklist"),
+        (".interactiveDismissDisabled(", "ModerationReportSheet must lock interactive dismiss while submitting"),
+        (".failureNoticeHost(", "ModerationReportSheet must mount an in-sheet FailureNoticeHost so submission errors stay visible"),
+    ],
+    "Chogumi/Features/Shared/CommentFloorView.swift": [
+        ("CommentFloorModerationPresentation(", "CommentFloorView must compute moderation popover gating via shared CommentFloorModerationPresentation"),
+        ("surface:", "ChogumiCommentFloorView must accept optional CommentSurface for floor report target resolution"),
+        ("onModerate:", "ChogumiCommentFloorView must expose onModerate callback for popover report/block actions"),
+        ("onShowReactionUsers:", "ChogumiCommentFloorView must expose onShowReactionUsers callback for long-press reaction users drawer"),
+        ("ChogumiReactionTouchOverlay(", "CommentFloorReactionsRowView chips must use ChogumiReactionTouchOverlay to isolate long-press from floor popover"),
+        ("ChogumiLongPressInterceptingTouchView", "CommentFloorView must ignore touches inside ChogumiLongPressInterceptingTouchView"),
+        ("chogumiScrollSafeLongPress", "CommentFloorView must use shared .chogumiScrollSafeLongPress so right-edge scrollbar scrubbing and active UIScrollView scrolling never misfire the reaction popover"),
+        ("ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress(", "CommentFloorGestureModifier must gate post-long-press reply taps via ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress("),
+        (".chogumiZoomSource(", "CommentFloorReactionChipView must bind chogumiZoomSource for anchored reaction users sheet zoom"),
+    ],
+    "Chogumi/Features/Shared/ReactionUsersSheet.swift": [
+        ("struct ReactionUsersSheet:", "shared reaction users sheet must live in ReactionUsersSheet.swift"),
+        ("ChogumiPersonGridItem(", "ReactionUsersSheet must reuse shared ChogumiPersonGridItem avatar grid"),
+        ("BgmWeb.userAvatarURL(", "ReactionUsersSheet must resolve member avatars via BgmWeb.userAvatarURL"),
+        ("func commentReactionUsersHost(", "ReactionUsersSheet.swift must expose .commentReactionUsersHost modifier"),
+        (".chogumiAnchoredSheetTransition(", "ReactionUsersSheet must mount unified chogumiAnchoredSheetTransition"),
+        (".matchedGeometryEffect(", "ReactionUsersSheet filter bar must animate active smiley pill with matchedGeometryEffect"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiUI/ReactionUsersPresentation.swift": [
+        ("public final class ReactionUsersState", "screen-level ReactionUsersState must live in ReactionUsersPresentation.swift"),
+        ("public struct ReactionUsersSheetProjection:", "pure ReactionUsersSheetProjection must live in ReactionUsersPresentation.swift"),
+        ("public struct ReactionUsersZoomAnchor:", "zoom source anchor for reaction users sheet must live in ReactionUsersPresentation.swift"),
+        ("public final class ChogumiLongPressInterceptingTouchView:", "long-press touch interceptor UIView must live in ReactionUsersPresentation.swift"),
+        ("public struct ChogumiReactionTouchOverlay:", "shared reaction chip/poll long-press overlay must live in ReactionUsersPresentation.swift"),
+        ("ChogumiScrollGuardedLongPressRecognizer", "ChogumiLongPressInterceptingTouchView must use ChogumiScrollGuardedLongPressRecognizer to avoid right-edge scrollbar and active scroll conflicts"),
+        ("ChogumiScrollSafeLongPressInspector", "ChogumiLongPressInterceptingTouchView must delegate touch/scroll/simultaneity checks to ChogumiScrollSafeLongPressInspector"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiUI/ReactionPoll/ReactionPollPlugin.swift": [
+        (".chogumiZoomSource(", "ReactionPollOptionRow must bind chogumiZoomSource for anchored reaction users sheet zoom"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiUI/CommentFloorPresentation.swift": [
+        ("public enum CommentFloorModerationAction:", "ChogumiUI must expose CommentFloorModerationAction"),
+        ("public struct CommentFloorModerationPresentation:", "ChogumiUI must expose pure testable CommentFloorModerationPresentation"),
+        ("public struct ModerationReportDraft:", "ChogumiUI must expose pure testable ModerationReportDraft with 2000-char cap and dynamic titles"),
+        ("public struct ModerationBlockConfirm:", "ChogumiUI must expose ModerationBlockConfirm"),
+        ("floorReportTargetOf(", "CommentFloorModerationPresentation must delegate report target mapping to ChogumiModel.floorReportTargetOf"),
+        ("public enum ChogumiScrollSafeLongPressPolicy", "ChogumiUI must centralize pure testable scrollbar grab-zone and active-scroll exclusion policy in ChogumiScrollSafeLongPressPolicy"),
+        ("public final class ChogumiScrollGuardedLongPressRecognizer:", "ChogumiUI must provide shared UIKit ChogumiScrollGuardedLongPressRecognizer with in-flight scroll cancellation"),
+        ("public enum ChogumiScrollSafeLongPressInspector", "ChogumiUI must provide shared UIKit ChogumiScrollSafeLongPressInspector for UIScrollView & ScrollIndicator inspection"),
+        ("func chogumiScrollSafeLongPress(", "ChogumiUI must expose shared .chogumiScrollSafeLongPress( View modifier"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiUI/DesignTokens.swift": [
+        ("static let navigationTitle:", "ChogumiTypography must expose canonical navigationTitle constant for top-bar text"),
+    ],
+    "Chogumi/Navigation/AppDestinationRegistry.swift": [
+        ("TopicScreen(", "AppDestinationRegistry must wire .topic to TopicScreen"),
+        ("BlogScreen(", "AppDestinationRegistry must wire .blog to BlogScreen"),
+        ("IndexScreen(", "AppDestinationRegistry must wire .index to IndexScreen"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiUI/ReaderPresentation.swift": [
+        ("isExpanded: Bool = false", "ReaderReplyComposerState must default to collapsed (isExpanded = false)"),
+        ("struct ReaderDraftPersistenceGate", "ChogumiUI must expose ReaderDraftPersistenceGate for target-switch draft safety"),
+        ("enum IndexEntryPictureMode", "IndexDetailsPresentation must explicitly differentiate poster/avatar/none morphologies"),
+        ("struct ChogumiBinarySlidingSwitch", "ChogumiUI must provide native 2-segment ChogumiBinarySlidingSwitch"),
+        ("func showsCollectControl(", "IndexDetailsPresentation must expose showsCollectControl(for:) delegating to IndexDetailsBo.canToggleCollection"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiModel/IndexModels.swift": [
+        ("var canToggleCollection: Bool", "IndexDetailsBo must expose single-source-of-truth canToggleCollection (!isOwn)"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiData/IndexRepository.swift": [
+        (".onWebIfServerError(reason: .indexUncollectUnavailable)", "IndexRepository.setCollected must fall back to web session erase_collect with read-back verification on 5xx uncollect"),
+        ("BgmWeb.indexUncollectPath(", "IndexRepository.setCollected web fallback must route through BgmWeb.indexUncollectPath"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiData/CommunityMonoIndexAndNoticeMappers.swift": [
+        ("isCollected: (collectedAt ?? 0) > 0", "P1IndexDTO.toDetailsBo must treat collectedAt <= 0 as uncollected"),
+    ],
+}
+
+FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
+    "Chogumi/Features/Reader/TopicScreen.swift": [
+        (re.compile(r"\.safeAreaBar\(\s*edge\s*:\s*\.bottom\b"), "TopicScreen must not use full-width bottom safeAreaBar curtain"),
+        (re.compile(r"\bMetaText\s*\("), "TopicScreen header must not repeat group/time/reply-count MetaText already shown in nav bar, #1 floor, and replies divider"),
+    ],
+    "Chogumi/Features/Reader/BlogScreen.swift": [
+        (re.compile(r"\.safeAreaBar\(\s*edge\s*:\s*\.bottom\b"), "BlogScreen must not use full-width bottom safeAreaBar curtain"),
+        (re.compile(r"\b(?:commonReactions|subjectCollectReactions)\b"), "Blog comments have zero server reactions; never pass commonReactions/subjectCollectReactions"),
+        (re.compile(r"\bcompactTextSizeBadge\b"), "BlogScreen must place reading text size inside the trailing more menu instead of a standalone Aa toolbar button"),
+    ],
+    "Chogumi/Features/Reader/IndexScreen.swift": [
+        (re.compile(r"\.safeAreaBar\(\s*edge\s*:\s*\.bottom\b"), "IndexScreen must not use full-width bottom safeAreaBar curtain"),
+        (re.compile(r"\b(?:WheelCapsulePicker|ChogumiWheelPagerStage)\b"), "IndexScreen binary pane switcher must never use 3-slot cyclic wheel controls"),
+        (re.compile(r"\b(?:commonReactions|subjectCollectReactions)\b"), "Index comments have zero server reactions; never pass commonReactions/subjectCollectReactions"),
+        (re.compile(r"\bif\s+model\.details\s*!=\s*nil\b"), "IndexScreen must never gate collect toolbar button on `model.details != nil`; use `model.canToggleCollection`"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiData/CommunityMonoIndexAndNoticeMappers.swift": [
+        (re.compile(r"isCollected\s*:\s*collectedAt\s*!=\s*nil"), "P1IndexDTO.toDetailsBo must not use `collectedAt != nil` (collectedAt == 0 is uncollected)"),
+    ],
+    "Chogumi/Features/SubjectDetail/EpisodeDiscussionScreen.swift": [
+        (re.compile(r"\.safeAreaBar\(\s*edge\s*:\s*\.bottom\b"), "EpisodeDiscussionScreen must not use full-width bottom safeAreaBar curtain"),
+        (re.compile(r"\bEpisodeReplyComposerBar\b"), "EpisodeDiscussionScreen must not mount permanently expanded EpisodeReplyComposerBar"),
+    ],
+    "Chogumi/Features/SubjectDetail/EpisodeDiscussionSheet.swift": [
+        (re.compile(r"\.safeAreaBar\(\s*edge\s*:\s*\.bottom\b"), "EpisodeDiscussionSheet must not use full-width bottom safeAreaBar curtain"),
+        (re.compile(r"\bEpisodeReplyComposerBar\b"), "EpisodeDiscussionSheet must delete and never mount EpisodeReplyComposerBar"),
+        (re.compile(r"\bstruct\s+EpisodeDiscussionSheet\b"), "Episode discussion must be pushed as EpisodeDiscussionScreen subpage, never presented as EpisodeDiscussionSheet"),
+    ],
+    "Chogumi/Features/SubjectDetail/SubjectDetailScreen.swift": [
+        (re.compile(r"\bEpisodeDiscussionSheet\("), "SubjectDetailScreen must push EpisodeDiscussionScreen instead of presenting EpisodeDiscussionSheet"),
+    ],
+    "Chogumi/Features/SubjectDetail/SubjectEpisodesScreen.swift": [
+        (re.compile(r"\bEpisodeDiscussionSheet\("), "SubjectEpisodesScreen must push EpisodeDiscussionScreen instead of presenting EpisodeDiscussionSheet"),
+    ],
+    "Chogumi/Features/Shared/CommentFloorView.swift": [
+        (re.compile(r"\.contextMenu\b"), "CommentFloorView must keep LongPressGesture -> .popover and never attach .contextMenu (prevents gesture conflict)"),
+        (re.compile(r"\bstruct\s+CommentReactionVotersSheet\b"), "CommentReactionVotersSheet must stay deleted; reuse screen-level ReactionUsersSheet"),
+        (re.compile(r"\bUILongPressGestureRecognizer\s*\("), "CommentFloorView must not instantiate raw UILongPressGestureRecognizer; reuse shared .chogumiScrollSafeLongPress("),
+        (re.compile(r"shouldRecognizeSimultaneouslyWith[\s\S]{0,160}\{\s*(?:return\s+)?true\s*\}"), "CommentFloorView must never unconditionally return true from shouldRecognizeSimultaneouslyWith"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiUI/ReactionUsersPresentation.swift": [
+        (re.compile(r"\bUILongPressGestureRecognizer\s*\("), "ChogumiLongPressInterceptingTouchView must instantiate ChogumiScrollGuardedLongPressRecognizer instead of raw UILongPressGestureRecognizer"),
+        (re.compile(r"otherGestureRecognizer\s+is\s+UIPanGestureRecognizer"), "ChogumiLongPressInterceptingTouchView must not allow simultaneous recognition with UIPanGestureRecognizer"),
+    ],
+    "Chogumi/Features/Profile/UserProfileSheetsView.swift": [
+        (re.compile(r"\bstruct\s+UserReportSheet\b"), "UserReportSheet must stay deleted; reuse shared ModerationReportSheet in CommentModerationHost.swift"),
+    ],
+}
+
+
+def check_file_content(rel: str, text: str) -> list[str]:
+    violations: list[str] = []
+    prod_code = mask_swift(strip_debug_blocks(text), keep_strings=True)
+    code_only = mask_swift(strip_debug_blocks(text), keep_strings=False)
+
+    for token, reason in REQUIRED_TOKENS_BY_FILE.get(rel, []):
+        if token not in prod_code:
+            violations.append(f"{rel}: missing required `{token}` ({reason})")
+
+    for pattern, reason in FORBIDDEN_PATTERNS_BY_FILE.get(rel, []):
+        if pattern.search(code_only):
+            violations.append(f"{rel}: forbidden pattern `{pattern.pattern}` ({reason})")
+
+    return violations
+
+
+def run(repo_root: Path = REPO_ROOT) -> list[str]:
+    violations: list[str] = []
+    targets = sorted(set(REQUIRED_TOKENS_BY_FILE) | set(FORBIDDEN_PATTERNS_BY_FILE))
+    for rel in targets:
+        path = repo_root / rel
+        if not path.exists():
+            violations.append(f"{rel}: required reader suite contract file is missing")
+            continue
+        violations.extend(check_file_content(rel, path.read_text(encoding="utf-8")))
+    return violations
+
+
+def main() -> int:
+    return format_violations("reader_suite", run())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

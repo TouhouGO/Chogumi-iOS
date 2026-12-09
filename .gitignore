@@ -1,0 +1,59 @@
+# macOS
+.DS_Store
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.xcarchive
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# CocoaPods / Carthage
+Pods/
+Carthage/Build/
+
+# fastlane
+fastlane/report.xml
+fastlane/Preview.html
+fastlane/screenshots/**/*.png
+fastlane/test_output
+
+# Python 门禁与脚本运行时缓存
+__pycache__/
+*.pyc
+/*.log
+/*.status
+
+# 本机配置与密钥，不入库
+*.p8
+*.p12
+*.mobileprovision
+*.cer
+.env
+.env.*
+Config/OAuthApp.local.xcconfig
+Config/*.local.xcconfig
+
+# 本机私密目录（记忆、草稿、参考与 worktree），不带结尾 / 以兼容软链接，不入库
+.memories
+.devdoc
+.reference
+.worktrees
+
+# Agent 与工具的本机目录，不带结尾 / 以兼容软链接，不入库
+.agents
+.agent-skills
+.claude
+.codex
+.cursor
+.superpowers

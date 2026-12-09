@@ -1,0 +1,267 @@
+"""Static contract guards for the Circle & Community suite (Circle, Timeline, Group, AllGroups, MyTopics, Turnstile)."""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+from tools.guards.sources import (
+    REPO_ROOT,
+    format_violations,
+    mask_swift,
+    strip_debug_blocks,
+)
+
+REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
+    "Packages/ChogumiKit/Sources/ChogumiUI/AmbientCoverPalette.swift": [
+        ("public struct CoverAmbientPalette", "shared cover/icon ambient color extraction algorithm must be decoupled into AmbientCoverPalette.swift"),
+        ("public final class CoverAmbientPaletteCache", "shared ambient palette cache must live in AmbientCoverPalette.swift"),
+        ("public struct ChogumiAmbientTopWashView", "shared y=0 viewport ambient top wash view must live in AmbientCoverPalette.swift"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiUI/TextAndDateFormatting.swift": [
+        ("if dayDiff == 1", "relativeTimeText must map dayDiff == 1 to yesterday matching Android RelativeTime.kt"),
+        ('"昨天"', "relativeTimeText must return '昨天' for yesterday"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiUI/CommunityPresentation.swift": [
+        ("public struct ChogumiGroupIconView", "shared continuous-corner group icon primitive must live in CommunityPresentation.swift"),
+        ("CoverAmbientPalette.extractAsync(", "ChogumiGroupIconView must reuse shared CoverAmbientPalette extraction"),
+        ("CoverAmbientPaletteCache.shared", "ChogumiGroupIconView must preheat shared CoverAmbientPaletteCache"),
+        ("public struct ChogumiUnderlineTabStrip", "shared frameless underline tab strip must live in CommunityPresentation.swift"),
+        (".scrollEdgeEffectHidden(true, for: .all)", "ChogumiUnderlineTabStrip horizontal ScrollView must hide scroll edge effects so iOS 26 nav bar never draws a partial white backdrop"),
+        ("public struct ChogumiFeatheredDivider", "shared feathered gradient hairline divider must live in CommunityPresentation.swift"),
+        ("public struct ChogumiOpposingMetaRow", "shared zero-GeometryReader opposing author/source meta row must live in CommunityPresentation.swift"),
+        ("public struct ChogumiPostReplyCountLabel", "shared right-edge aligned reply count label (showing 0) must live in CommunityPresentation.swift"),
+        ("ChogumiTextFormatting.relativeTimeText(", "CommunityPresentation.projectTopicRow must use minute-level relativeTimeText"),
+        ("public enum TurnstileChallengeMessage", "Turnstile main-frame & origin parser must be testable in ChogumiUI"),
+        ("pin.fill", "ChogumiGroupIconView must use semantic pin.fill badge for pinned groups"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiUI/TimelinePresentation.swift": [
+        ("public func mergeConsecutiveTimelineItems", "consecutive single-episode merge pure function must live in TimelinePresentation.swift"),
+        ("public func groupConsecutiveTimelineByUser", "consecutive user grouping pure function must live in TimelinePresentation.swift"),
+        ("public enum TimelineScanBudget", "400-item scan budget state machine must live in TimelinePresentation.swift"),
+        ("public nonisolated static func shouldInvokeLoadMore(", "scan loop loadMore retry gate must live in TimelineScanBudget"),
+        ("public struct TimelineDetailState", "optimistic idempotent timeline detail reaction state must live in TimelinePresentation.swift"),
+    ],
+    "Chogumi/Navigation/AppRouter.swift": [
+        ("enum AppTabDetachedAction", "AppRouter must declare detached right-side tab bar action enum"),
+        ("case circleCompose", "Circle tab must use detached right-side compose orb action"),
+        ("func openCircle(channel: CircleChannel)", "AppRouter must support jumping directly to a specific Circle channel"),
+    ],
+    "Chogumi/Shell/NativeTabBarController.swift": [
+        ("detachedAction: AppTabDetachedAction", "NativeTabBarController must render conditional detached search/compose orb"),
+        ("square.and.pencil", "Circle detached tab orb must use semantic square.and.pencil icon"),
+        ("requestCircleCompose()", "tapping Circle detached compose orb must trigger AppRouter.requestCircleCompose()"),
+    ],
+    "Chogumi/Features/Shared/CommentFloorView.swift": [
+        ("struct ChogumiReactionPickerGridView", "shared 2-row Bangumi reaction grid must be extracted in CommentFloorView.swift"),
+        ("struct CommentFloorReactionsRowView", "shared reaction chips row must be internal for reuse by TimelineDetailSheetView"),
+        ("struct CommentSmileyGraphicView", "shared Bangumi smiley graphic renderer must be internal for reuse across Timeline and Floors"),
+    ],
+    "Chogumi/Features/Shared/TurnstileChallengeSheet.swift": [
+        ("webSessionBridge.makeDataStore()", "TurnstileChallengeSheet must obtain WKWebsiteDataStore via WebSessionBridge"),
+        ("NetworkConstants.webUserAgent", "TurnstileChallengeSheet must set NetworkConstants.webUserAgent"),
+        ("TurnstileChallengeMessage.parse(", "TurnstileChallengeSheet must validate main-frame and origin via TurnstileChallengeMessage.parse"),
+    ],
+    "Chogumi/Features/Community/CircleScreen.swift": [
+        ("WheelCapsulePicker", "CircleScreen must mount centered 3-slot cyclic WheelCapsulePicker"),
+        ("ChogumiWheelPagerStage", "CircleScreen must mount shared ChogumiWheelPagerStage"),
+        ("ChogumiWheelPagerScrollStore", "CircleScreen must keep per-channel scroll memory in ChogumiWheelPagerScrollStore"),
+        (".chogumiWheelPagerScrollPosition(", "CircleScreen channels must bind scroll memory via chogumiWheelPagerScrollPosition"),
+        ("TimelineFeedView(", "CircleScreen timeline channel must reuse shared TimelineFeedView"),
+        ("ChogumiGroupIconView", "CircleScreen MyGroupsDock must reuse ChogumiGroupIconView"),
+        ("GroupTopicComposerSheet(", "CircleScreen detached compose orb on Groups/Rakuen must open shared GroupTopicComposerSheet"),
+        ("line.3.horizontal.decrease", "CircleScreen Timeline & Rakuen filters must live in top-left semantic icon Menu"),
+        ("doc.plaintext", "CircleScreen top-right toolbar must mount MyTopics doc.plaintext icon when authenticated"),
+        ("navigation.onOpenMyTopics()", "CircleScreen top-right MyTopics button must invoke navigation.onOpenMyTopics()"),
+        (".scrollClipDisabled()", "CircleScreen MyGroupsDock horizontal rail must disable clip for pin badge overhang"),
+        (".scrollEdgeEffectHidden(true, for: .all)", "CircleScreen MyGroupsDock horizontal rail must hide scroll edge effects"),
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "CircleScreen channel scrolls must enable soft feathered top blur"),
+    ],
+    "Chogumi/Features/Community/TimelineFeedView.swift": [
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "TimelineFeedView must enable soft feathered top blur"),
+        ("ChogumiFeatheredDivider(", "TimelineFeedView must separate frameless author groups with ChogumiFeatheredDivider"),
+        ("TimelinePaginationFooter(", "TimelineFeedView must use the shared continuation and retry UI"),
+        ("handleStatusComposerDismissed()", "TimelineFeedView status composer sheet must flush drafts on interactive dismissal"),
+    ],
+    "Chogumi/Features/Community/TimelineStatusComposerSheet.swift": [
+        ("dismissStatusComposer()", "TimelineStatusComposerSheet cancel button must flush status drafts via dismissStatusComposer()"),
+    ],
+    "Chogumi/Features/Profile/UserTimelineScreen.swift": [
+        ("TimelinePaginationFooter(", "UserTimelineScreen must use the shared continuation and retry UI"),
+        ("handleStatusComposerDismissed()", "UserTimelineScreen status composer sheet must flush drafts on interactive dismissal"),
+    ],
+    "Chogumi/Features/Shared/TimelinePaginationFooter.swift": [
+        ("TimelineScanBudget.defaultBudget", "the shared timeline footer must expose explicit continuation at the scan budget"),
+        ("ChogumiPaginationFooter(", "the timeline footer must delegate paging progress and retry to the shared footer"),
+    ],
+    "Chogumi/Features/Community/TimelineRowView.swift": [
+        ("ChogumiFeatheredDivider(", "TimelineRowView must separate multi-item sub-entries and skeleton rows with ChogumiFeatheredDivider"),
+        ("TimelineLayoutMetrics.quoteBarWidth", "TimelineRowView subject quotes must render flush-left vertical bar below cover"),
+        ("ringColor: ChogumiColors.canvas", "TimelineRowView frameless friend avatar cluster must use canvas ring color"),
+        ("StackedAvatarCluster", "TimelineRowView friend-addition shape must reuse StackedAvatarCluster"),
+        ("ChogumiGroupIconView", "TimelineRowView group targets must reuse ChogumiGroupIconView"),
+        ("CommentSmileyGraphicView", "TimelineRowView inline reaction signals must reuse CommentSmileyGraphicView"),
+        ("SubjectPoster", "TimelineRowView subject and strip shapes must reuse SubjectPoster"),
+        (".scrollClipDisabled()", "TimelineRowView batch poster strip must disable clip"),
+    ],
+    "Chogumi/Features/Community/TimelineDetailSheetView.swift": [
+        ("ChogumiCommentFloorView", "TimelineDetailSheetView replies must reuse ChogumiCommentFloorView"),
+        ("CommentFloorReactionsRowView", "TimelineDetailSheetView must reuse CommentFloorReactionsRowView"),
+        ("ChogumiReactionPickerGridView", "TimelineDetailSheetView must reuse ChogumiReactionPickerGridView"),
+        ("ChogumiReplyThumbDock", "TimelineDetailSheetView must reuse collapsed-by-default ChogumiReplyThumbDock"),
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "TimelineDetailSheetView must enable soft feathered top blur"),
+        (".scrollEdgeEffectHidden(true, for: .bottom)", "TimelineDetailSheetView must hide bottom scroll blur behind thumb dock"),
+        (".interactiveDismissDisabled(model.detailReplyComposer.isSending)", "TimelineDetailSheetView must disable interactive dismiss while sending a reply"),
+        ("isTurnstilePresented: $model.isDetailReplyTurnstilePresented", "TimelineDetailSheetView replies must present visible TurnstileChallengeSheet inside ChogumiReplyThumbDock composer sheet"),
+    ],
+    "Chogumi/Features/Community/TimelineViewModel.swift": [
+        ("TimelineQuery(mode: .friends)", "TimelineViewModel must lock to Friends-only timeline stream"),
+        ("TimelineScanBudget.shouldInvokeLoadMore(", "TimelineViewModel scan loop must use TimelineScanBudget.shouldInvokeLoadMore so explicit retries clear loadMoreError"),
+        ("detailSessionGeneration", "TimelineViewModel must isolate async detail reply and reaction completions via detailSessionGeneration"),
+        ("replyDraftGate.reset()", "TimelineViewModel must reset replyDraftGate after targeted reply submit before restoring main draft"),
+        ("restoreReplyDraft(", "TimelineViewModel must restore the main direct-reply draft after targeted reply submit"),
+        ("DraftRepository.timelineReplyDraftKey(", "TimelineViewModel must key reply drafts by per-postId DraftRepository.timelineReplyDraftKey"),
+        ("func dismissStatusComposer()", "TimelineViewModel must flush status drafts when cancelling the status composer"),
+        ("func handleStatusComposerDismissed()", "TimelineViewModel must flush status drafts when the status composer sheet dismisses"),
+        ("owner.session.sessionState == self.container.sessionState", "TimelineViewModel must verify bound owner session matches container.sessionState before restoring drafts"),
+    ],
+    "Chogumi/Features/Community/GroupTopicComposerSheet.swift": [
+        ("struct GroupTopicComposerSheet", "shared group topic composer must be decoupled in GroupTopicComposerSheet.swift"),
+        ("TurnstileChallengeSheet", "GroupTopicComposerSheet must complete visible TurnstileChallengeSheet"),
+        ("ReaderDraftPersistenceGate", "GroupTopicComposerSheet must serialize draft persistence via ReaderDraftPersistenceGate"),
+        ("openSelectable(", "GroupTopicComposerSheet must support selecting a target joined group from CircleScreen"),
+        ("mayHaveReachedServer", "GroupTopicComposerSheet must reconcile caller feeds on ambiguous publish failures"),
+        ("groupsLoadFailure", "GroupTopicComposerSheet must distinguish joined-groups load failure from confirmed-empty membership"),
+        ("GroupTopicTargetPickerPolicy.", "GroupTopicComposerSheet must delegate group picker transitions and filtering to shared GroupTopicTargetPickerPolicy"),
+        ("isGroupPickerPresented", "GroupTopicComposerSheet must drive target group selection via in-sheet modal state"),
+        ("GroupTopicTargetPickerSheet(", "GroupTopicComposerSheet must present target group selection directly over the composer sheet"),
+        ("ownerGeneration", "GroupTopicComposerModel must guard async draft owner binds against session resets via ownerGeneration"),
+        ("editingSession", "GroupTopicComposerModel must bind draft flushes to editingSession to prevent cross-account writes"),
+    ],
+    "Chogumi/Features/Community/GroupDetailScreen.swift": [
+        ("ChogumiGroupIconView", "GroupDetailScreen header must reuse ChogumiGroupIconView"),
+        ("ChogumiAmbientTopWashView", "GroupDetailScreen must wrap status bar & nav bar from y=0 with shared ChogumiAmbientTopWashView"),
+        ("CoverAmbientPalette", "GroupDetailScreen ambient wash must use CoverAmbientPalette extracted from group icon"),
+        ("GroupTopicComposerSheet(", "GroupDetailScreen must reuse shared GroupTopicComposerSheet"),
+        ("person.crop.circle.badge.checkmark", "GroupDetailScreen joined membership toolbar button must use semantic icon"),
+        ("person.crop.circle.badge.plus", "GroupDetailScreen join membership toolbar button must use semantic icon"),
+        ("CollapsibleTextBlock", "GroupDetailScreen intro must reuse CollapsibleTextBlock"),
+        ("MetaText(", "GroupDetailScreen header metadata must reuse MetaText with zero middle dots"),
+        ("ChogumiTypography.navigationTitle", "GroupDetailScreen collapsed nav title must use ChogumiTypography.navigationTitle"),
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "GroupDetailScreen must enable soft feathered top blur"),
+        (".scrollEdgeEffectHidden(true, for: .bottom)", "GroupDetailScreen must hide bottom scroll blur behind floating compose orb"),
+        (".chogumiNoticeBottomInset(", "GroupDetailScreen must report notice bottom inset above floating compose orb"),
+    ],
+    "Chogumi/Features/Community/AllGroupsScreen.swift": [
+        ("ChogumiGroupIconView", "AllGroupsScreen rows must reuse ChogumiGroupIconView"),
+        ("ChogumiPagedListPage(", "AllGroupsScreen must inherit the shared page stages and scroll edges"),
+    ],
+    "Chogumi/Features/Community/MyTopicsScreen.swift": [
+        ("ChogumiUnderlineTabStrip", "MyTopicsScreen must reuse ChogumiUnderlineTabStrip"),
+        ("CommunityTopicRowView", "MyTopicsScreen remote tabs must reuse CommunityTopicRowView"),
+        ("ChogumiEditorialCornerRow", "MyTopicsScreen draft rows must reuse ChogumiEditorialCornerRow"),
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "MyTopicsScreen must enable soft feathered top blur"),
+    ],
+    "Chogumi/Features/Community/CommunityTopicRowView.swift": [
+        ("ChogumiFeatheredDivider(", "CommunityHairlineDivider must wrap shared ChogumiFeatheredDivider"),
+        ("ChogumiOpposingMetaRow(", "CommunityTopicRowView must align author left and source right via ChogumiOpposingMetaRow"),
+        ("ChogumiPostReplyCountLabel(", "CommunityTopicRowView must show 0-inclusive right-edge aligned reply counts via ChogumiPostReplyCountLabel"),
+        ("SubjectPoster(", "CommunityTopicRowView must render SubjectPoster for authorless subject/episode topics even in mixed Rakuen all feed"),
+        ("case .mono(", "CommunityTopicRowView must render mono portraits for authorless character/person topics even in mixed Rakuen all feed"),
+    ],
+    "Chogumi/Navigation/AppDestinationRegistry.swift": [
+        ("CircleScreen(", "AppDestinationRegistry must wire .circle tab to CircleScreen"),
+        ("GroupDetailScreen(", "AppDestinationRegistry must wire .group to GroupDetailScreen"),
+        ("AllGroupsScreen(", "AppDestinationRegistry must wire .allGroups to AllGroupsScreen"),
+        ("MyTopicsScreen(", "AppDestinationRegistry must wire .myTopics to MyTopicsScreen"),
+    ],
+}
+
+FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
+    "Packages/ChogumiKit/Sources/ChogumiUI/CommunityPresentation.swift": [
+        (re.compile(r'"star\.fill"'), "pinned group icon badge must use semantic pin.fill, never star.fill"),
+        (re.compile(r"\bformatTabularPastDate\b"), "CommunityPresentation.projectTopicRow must use relativeTimeText instead of date-only formatTabularPastDate"),
+    ],
+    "Chogumi/Navigation/AppRouter.swift": [
+        (re.compile(r"\bcase\s+friendsFeed\b"), "Friends feed must jump to Circle .timeline instead of a standalone .friendsFeed route"),
+    ],
+    "Chogumi/Features/Community/CircleScreen.swift": [
+        (re.compile(r"\.toolbar\(\s*removing\s*:\s*\.title\s*\)"), "CircleScreen must never combine .toolbar(removing: .title) with .principal WheelCapsulePicker"),
+        (re.compile(r"\.safeAreaBar\(\s*edge\s*:\s*\.bottom\b"), "CircleScreen must never mount full-width bottom safeAreaBar curtain"),
+        (re.compile(r"\bChogumiUnderlineTabStrip\b"), "CircleScreen Rakuen filter belongs in top-left icon Menu so root ScrollView gets soft top feathered bleed"),
+        (re.compile(r'"(?:我的小组新帖|全站小组新帖)"'), "CircleScreen Groups channel must not render redundant section header text below the group dock"),
+        (re.compile(r"case\s+\.timeline\s*:\s*EmptyView\s*\(\s*\)"), "CircleScreen trailingActionButton must keep MyTopics icon across all 3 channels (.timeline, .groups, .rakuen) when authenticated"),
+    ],
+    "Chogumi/Features/Community/TimelineFeedView.swift": [
+        (re.compile(r"\bChogumiUnderlineTabStrip\b"), "TimelineFeedView is Friends-only with top-left filter Menu so root ScrollView gets soft top feathered bleed"),
+    ],
+    "Chogumi/Features/Community/TimelineRowView.swift": [
+        (re.compile(r"\bTimelineLayoutMetrics\.groupCardRadius\b"), "TimelineRowView must stay frameless on canvas without floating white boxed cards"),
+        (re.compile(r"\bTimelineLayoutMetrics\.quoteWellRadius\b"), "TimelineRowView must use flush-left vertical bar quotes instead of recessed gray boxes"),
+    ],
+    "Chogumi/Features/Community/TimelineViewModel.swift": [
+        (re.compile(r"\ballFeed\b"), "TimelineViewModel must remain Friends-only without all-site feed state"),
+    ],
+    "Chogumi/Features/Community/GroupDetailScreen.swift": [
+        (re.compile(r"\.safeAreaBar\(\s*edge\s*:\s*\.bottom\b"), "GroupDetailScreen floating compose orb must use safeAreaInset, never full-width safeAreaBar"),
+        (re.compile(r'Text\(\s*verbatim\s*:\s*"(?:已加入|加入)"\s*\)'), "GroupDetailScreen membership toolbar button must use semantic icon instead of bare text"),
+    ],
+    "Chogumi/Features/Community/GroupTopicComposerSheet.swift": [
+        (re.compile(r"\bMenu\s*\{"), "GroupTopicComposerSheet must not use inline Menu inside a modal sheet (presents over CircleScreen and dismisses composer); use nested GroupTopicTargetPickerSheet instead"),
+    ],
+    "Chogumi/Features/Community/TimelineDetailSheetView.swift": [
+        (re.compile(r"\.safeAreaBar\(\s*edge\s*:\s*\.bottom\b"), "TimelineDetailSheetView reply dock must use safeAreaInset, never full-width safeAreaBar"),
+    ],
+    "Chogumi/Navigation/AppDestinationRegistry.swift": [
+        (re.compile(r"\bCircleShellPlaceholderRoot\b"), "dead CircleShellPlaceholderRoot must be removed once CircleScreen is wired"),
+        (re.compile(r"\bFriendsFeedScreen\b"), "FriendsFeedScreen must stay removed; Today & Sidebar jump directly to Circle .timeline"),
+    ],
+}
+
+FORBIDDEN_FILES = (
+    "Chogumi/Features/Community/FriendsFeedScreen.swift",
+)
+
+
+def check_file_content(rel: str, text: str) -> list[str]:
+    violations: list[str] = []
+    prod_code = mask_swift(strip_debug_blocks(text), keep_strings=True)
+    code_only = mask_swift(strip_debug_blocks(text), keep_strings=False)
+
+    for token, reason in REQUIRED_TOKENS_BY_FILE.get(rel, []):
+        if token not in prod_code:
+            violations.append(f"{rel}: missing required `{token}` ({reason})")
+
+    for pattern, reason in FORBIDDEN_PATTERNS_BY_FILE.get(rel, []):
+        # Allow string-literal checks like `"star.fill"` to inspect prod_code while syntax checks inspect code_only.
+        haystack = prod_code if '"' in pattern.pattern else code_only
+        if pattern.search(haystack):
+            violations.append(f"{rel}: forbidden pattern `{pattern.pattern}` ({reason})")
+
+    return violations
+
+
+def run(repo_root: Path = REPO_ROOT) -> list[str]:
+    violations: list[str] = []
+    for forbidden_rel in FORBIDDEN_FILES:
+        if (repo_root / forbidden_rel).exists():
+            violations.append(
+                f"{forbidden_rel}: removed screen must not be reintroduced (route directly to Circle .timeline)"
+            )
+    targets = sorted(set(REQUIRED_TOKENS_BY_FILE) | set(FORBIDDEN_PATTERNS_BY_FILE))
+    for rel in targets:
+        path = repo_root / rel
+        if not path.exists():
+            violations.append(f"{rel}: required community suite contract file is missing")
+            continue
+        violations.extend(check_file_content(rel, path.read_text(encoding="utf-8")))
+    return violations
+
+
+def main() -> int:
+    return format_violations("community_suite", run())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

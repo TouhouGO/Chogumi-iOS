@@ -1,0 +1,4 @@
+module ChogumiECHCore {
+    header "chogumi_ech.h"
+    export *
+}
