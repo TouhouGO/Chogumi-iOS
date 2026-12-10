@@ -184,6 +184,9 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("ChogumiLongPressInterceptingTouchView", "CommentFloorView must ignore touches inside ChogumiLongPressInterceptingTouchView"),
         ("chogumiScrollSafeLongPress", "CommentFloorView must use shared .chogumiScrollSafeLongPress so right-edge scrollbar scrubbing and active UIScrollView scrolling never misfire the reaction popover"),
         ("ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress(", "CommentFloorGestureModifier must gate post-long-press reply taps via ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress("),
+        ("floorTouchGate.shouldSuppressFloorTap(", "CommentFloorGestureModifier must suppress floor reply taps when a child reaction chip or poll option handled the touch"),
+        (".environment(\\.chogumiFloorTouchGate, floorTouchGate)", "CommentFloorItemView must inject floor-scoped ChogumiFloorTouchGate to isolate reaction and poll touches from reply taps"),
+        ("CommentFloorMetrics.reactionChipHitExpansion", "CommentFloorReactionChipView must expand ChogumiReactionTouchOverlay hit zone via CommentFloorMetrics.reactionChipHitExpansion to eliminate inter-chip tap-through"),
         (".chogumiZoomSource(", "CommentFloorReactionChipView must bind chogumiZoomSource for anchored reaction users sheet zoom"),
     ],
     "Chogumi/Features/Shared/ReactionUsersSheet.swift": [
@@ -202,6 +205,10 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("public struct ChogumiReactionTouchOverlay:", "shared reaction chip/poll long-press overlay must live in ReactionUsersPresentation.swift"),
         ("ChogumiScrollGuardedLongPressRecognizer", "ChogumiLongPressInterceptingTouchView must use ChogumiScrollGuardedLongPressRecognizer to avoid right-edge scrollbar and active scroll conflicts"),
         ("ChogumiScrollSafeLongPressInspector", "ChogumiLongPressInterceptingTouchView must delegate touch/scroll/simultaneity checks to ChogumiScrollSafeLongPressInspector"),
+        ("shouldReactionTouchRecognizeSimultaneously(", "ChogumiLongPressInterceptingTouchView must use dedicated reaction simultaneity policy that forbids recognizing simultaneously with parent tap gestures"),
+        ("shouldReactionTouchBeRequiredToFail(", "ChogumiLongPressInterceptingTouchView must require ancestor non-scroll gestures to fail before recognizing"),
+        ("chogumiFloorTouchGate", "ChogumiReactionTouchOverlay must bind ChogumiFloorTouchGate from environment so child touches always suppress parent floor reply taps"),
+        ("absorbsTapWhenDisabled", "ChogumiLongPressInterceptingTouchView must keep tap absorption active while disabled/mutating to prevent tap-through"),
     ],
     "Packages/ChogumiKit/Sources/ChogumiUI/ReactionPoll/ReactionPollPlugin.swift": [
         (".chogumiZoomSource(", "ReactionPollOptionRow must bind chogumiZoomSource for anchored reaction users sheet zoom"),
@@ -215,6 +222,7 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("public enum ChogumiScrollSafeLongPressPolicy", "ChogumiUI must centralize pure testable scrollbar grab-zone and active-scroll exclusion policy in ChogumiScrollSafeLongPressPolicy"),
         ("public final class ChogumiScrollGuardedLongPressRecognizer:", "ChogumiUI must provide shared UIKit ChogumiScrollGuardedLongPressRecognizer with in-flight scroll cancellation"),
         ("public enum ChogumiScrollSafeLongPressInspector", "ChogumiUI must provide shared UIKit ChogumiScrollSafeLongPressInspector for UIScrollView & ScrollIndicator inspection"),
+        ("public final class ChogumiFloorTouchGate", "ChogumiUI must expose per-floor ChogumiFloorTouchGate for isolating child reaction/poll touches from floor reply taps"),
         ("func chogumiScrollSafeLongPress(", "ChogumiUI must expose shared .chogumiScrollSafeLongPress( View modifier"),
     ],
     "Packages/ChogumiKit/Sources/ChogumiUI/DesignTokens.swift": [
@@ -287,6 +295,7 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
     "Packages/ChogumiKit/Sources/ChogumiUI/ReactionUsersPresentation.swift": [
         (re.compile(r"\bUILongPressGestureRecognizer\s*\("), "ChogumiLongPressInterceptingTouchView must instantiate ChogumiScrollGuardedLongPressRecognizer instead of raw UILongPressGestureRecognizer"),
         (re.compile(r"otherGestureRecognizer\s+is\s+UIPanGestureRecognizer"), "ChogumiLongPressInterceptingTouchView must not allow simultaneous recognition with UIPanGestureRecognizer"),
+        (re.compile(r"ChogumiScrollSafeLongPressInspector\.shouldRecognizeSimultaneously\s*\("), "ChogumiLongPressInterceptingTouchView must not call floor-level shouldRecognizeSimultaneously( (which allows simultaneous UITapGestureRecognizer and causes reply tap-through)"),
     ],
     "Chogumi/Features/Profile/UserProfileSheetsView.swift": [
         (re.compile(r"\bstruct\s+UserReportSheet\b"), "UserReportSheet must stay deleted; reuse shared ModerationReportSheet in CommentModerationHost.swift"),

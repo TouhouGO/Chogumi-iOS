@@ -382,23 +382,21 @@ private struct ReactionPollOptionRow: View {
         return rowContent
             .opacity(isPressed ? ChogumiControlMetrics.pressedButtonOpacity : 1.0)
             .overlay {
-                if hasInteraction {
-                    #if canImport(UIKit)
-                    ChogumiReactionTouchOverlay(
-                        onTap: primaryTapAction,
-                        onLongPress: longPressAction,
-                        onPressingChanged: { pressing in
-                            isPressed = pressing
-                        }
-                    )
-                    #else
-                    Color.clear
-                        .contentShape(shape)
-                        .onTapGesture {
-                            primaryTapAction?()
-                        }
-                    #endif
-                }
+                #if canImport(UIKit)
+                ChogumiReactionTouchOverlay(
+                    onTap: primaryTapAction,
+                    onLongPress: longPressAction,
+                    onPressingChanged: { pressing in
+                        isPressed = pressing
+                    }
+                )
+                #else
+                Color.clear
+                    .contentShape(shape)
+                    .onTapGesture {
+                        primaryTapAction?()
+                    }
+                #endif
             }
             .sensoryFeedback(.selection, trigger: longPressHapticTrigger)
             .accessibilityElement(children: .combine)

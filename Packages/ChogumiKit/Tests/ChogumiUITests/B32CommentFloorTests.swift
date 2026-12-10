@@ -1132,13 +1132,77 @@ final class B32CommentFloorTests: XCTestCase {
         guarded.cancelOrFailForActiveScroll()
         XCTAssertEqual(cancelCallbackCount, 1)
 
-        // 4. ChogumiLongPressInterceptingTouchView 同样与 UIScrollView 滚动/快拖互斥且内部点按与长按互斥。
+        // 4. ChogumiLongPressInterceptingTouchView 同样与 UIScrollView 滚动/快拖互斥、内部点按与长按互斥，
+        //    且严禁与父楼层点击识别器同时识别，同时要求父楼层点击等待贴贴手势失败，并在禁用态继续保持吸点。
         let reactionOverlay = ChogumiLongPressInterceptingTouchView(
             frame: CGRect(x: 16, y: 120, width: 64, height: 28)
         )
         floorView.addSubview(reactionOverlay)
+        let parentTap = UITapGestureRecognizer(target: nil, action: nil)
+        floorView.addGestureRecognizer(parentTap)
+
         let internalRecognizers = reactionOverlay.gestureRecognizers ?? []
         XCTAssertEqual(internalRecognizers.count, 2)
+        let tapRecognizer = internalRecognizers.first { $0 is UITapGestureRecognizer }
+        let longPressRecognizer = internalRecognizers.first { $0 is ChogumiScrollGuardedLongPressRecognizer }
+        XCTAssertNotNil(tapRecognizer)
+        XCTAssertNotNil(longPressRecognizer)
+        if let tapRecognizer {
+            XCTAssertTrue(tapRecognizer.isEnabled, "absorbsTapWhenDisabled defaults true so mutating chips never leak taps")
+            XCTAssertFalse(
+                reactionOverlay.gestureRecognizer(
+                    tapRecognizer,
+                    shouldRecognizeSimultaneouslyWith: parentTap
+                )
+            )
+            XCTAssertTrue(
+                reactionOverlay.gestureRecognizer(
+                    tapRecognizer,
+                    shouldBeRequiredToFailBy: parentTap
+                )
+            )
+            XCTAssertFalse(
+                reactionOverlay.gestureRecognizer(
+                    tapRecognizer,
+                    shouldBeRequiredToFailBy: scrollView.panGestureRecognizer
+                )
+            )
+        }
+        if let longPressRecognizer {
+            reactionOverlay.onLongPress = {}
+            XCTAssertFalse(
+                reactionOverlay.gestureRecognizer(
+                    longPressRecognizer,
+                    shouldRecognizeSimultaneouslyWith: parentTap
+                )
+            )
+            XCTAssertTrue(
+                reactionOverlay.gestureRecognizer(
+                    longPressRecognizer,
+                    shouldBeRequiredToFailBy: parentTap
+                )
+            )
+            XCTAssertFalse(
+                reactionOverlay.gestureRecognizer(
+                    longPressRecognizer,
+                    shouldBeRequiredToFailBy: scrollView.panGestureRecognizer
+                )
+            )
+            for delayed in delayedBeganRecognizers {
+                XCTAssertTrue(
+                    reactionOverlay.gestureRecognizer(
+                        longPressRecognizer,
+                        shouldRecognizeSimultaneouslyWith: delayed
+                    )
+                )
+                XCTAssertFalse(
+                    reactionOverlay.gestureRecognizer(
+                        longPressRecognizer,
+                        shouldBeRequiredToFailBy: delayed
+                    )
+                )
+            }
+        }
         for r in internalRecognizers {
             XCTAssertFalse(
                 reactionOverlay.gestureRecognizer(
@@ -1163,6 +1227,149 @@ final class B32CommentFloorTests: XCTestCase {
         )
     }
     #endif
+
+    // MARK: - 14. 贴贴芯片与投票选项防穿透（手势互斥、失败依赖与楼层级 ChogumiFloorTouchGate）
+
+    func testReactionOverlaySimultaneityAndFailureRequirementPreventFloorTapThrough() {
+        // 1. 贴贴短按（isLongPress: false）严禁与任何外层识别器同时识别（含父楼层点击、SwiftUI 宿主手势与延迟触摸）。
+        for otherClass in [
+            "UITapGestureRecognizer",
+            "SwiftUIGestureRecognizer",
+            "_UIHostingViewGestureRecognizer",
+            "UIKitGestureRecognizer",
+            "UIScrollViewDelayedTouchesBeganGestureRecognizer",
+            "UIScrollViewPanGestureRecognizer",
+        ] {
+            XCTAssertFalse(
+                ChogumiScrollSafeLongPressPolicy.shouldReactionOverlayRecognizeSimultaneously(
+                    isLongPress: false,
+                    otherIsPanOrPinch: otherClass.contains("Pan"),
+                    otherGestureClassName: otherClass
+                ),
+                "Reaction tap must never recognize simultaneously with \(otherClass)"
+            )
+        }
+
+        // 2. 贴贴长按（isLongPress: true）仅允许与 UIScrollViewDelayedTouchesBeganGestureRecognizer 共存，
+        //    严禁与父楼层点击、SwiftUI 宿主手势、拖拽或滚动条快拖共存。
+        XCTAssertTrue(
+            ChogumiScrollSafeLongPressPolicy.shouldReactionOverlayRecognizeSimultaneously(
+                isLongPress: true,
+                otherIsPanOrPinch: false,
+                otherGestureClassName: "UIScrollViewDelayedTouchesBeganGestureRecognizer"
+            )
+        )
+        for blockedForLongPress in [
+            ("UITapGestureRecognizer", false),
+            ("SwiftUIGestureRecognizer", false),
+            ("UIKitGestureRecognizer", false),
+            ("UIScrollViewPanGestureRecognizer", true),
+            ("UIScrollViewKnobLongPressGestureRecognizer", false),
+        ] {
+            XCTAssertFalse(
+                ChogumiScrollSafeLongPressPolicy.shouldReactionOverlayRecognizeSimultaneously(
+                    isLongPress: true,
+                    otherIsPanOrPinch: blockedForLongPress.1,
+                    otherGestureClassName: blockedForLongPress.0
+                ),
+                "Reaction long-press must not recognize simultaneously with \(blockedForLongPress.0)"
+            )
+        }
+
+        // 3. 失败依赖：外层非滚动点击/宿主识别器须等待贴贴手势失败，滚动/缩放/滚条/延迟触摸绝不等待。
+        for mustWait in ["UITapGestureRecognizer", "SwiftUIGestureRecognizer", "UIKitGestureRecognizer"] {
+            XCTAssertTrue(
+                ChogumiScrollSafeLongPressPolicy.shouldReactionOverlayRequireFailure(
+                    otherIsPanOrPinch: false,
+                    otherGestureClassName: mustWait
+                ),
+                "Expected \(mustWait) to wait for reaction overlay failure"
+            )
+        }
+        for mustNotWait in [
+            ("UIScrollViewPanGestureRecognizer", true, nil),
+            ("UIPinchGestureRecognizer", true, nil),
+            ("UIScrollViewKnobLongPressGestureRecognizer", false, nil),
+            ("UIScrollViewDelayedTouchesBeganGestureRecognizer", false, nil),
+            ("_UIPointerInteractionPressGestureRecognizer", false, "_UIScrollViewScrollIndicator"),
+        ] as [(String, Bool, String?)] {
+            XCTAssertFalse(
+                ChogumiScrollSafeLongPressPolicy.shouldReactionOverlayRequireFailure(
+                    otherIsPanOrPinch: mustNotWait.1,
+                    otherGestureClassName: mustNotWait.0,
+                    otherViewClassName: mustNotWait.2
+                ),
+                "Expected scroll gesture \(mustNotWait.0) not to wait on reaction overlay"
+            )
+        }
+    }
+
+    @MainActor
+    func testFloorTouchGateSuppressesQuickTapSlowHoldLongPressAndReleasesOnDetach() {
+        let gate = ChogumiFloorTouchGate()
+        let t0: UInt64 = 10_000_000_000
+
+        // 初始状态允许正常点击楼层回复。
+        XCTAssertFalse(gate.shouldSuppressFloorTap(nowNanos: t0))
+
+        // 1. UIScrollView delaysContentTouches 场景：快点 60ms 尚未进入 touchesBegan，仅触发 shouldReceive 即可拦住穿透。
+        gate.recordChildTouchReceived(nowNanos: t0)
+        XCTAssertTrue(gate.shouldSuppressFloorTap(nowNanos: t0 + 60_000_000))
+        XCTAssertFalse(
+            gate.shouldSuppressFloorTap(
+                nowNanos: t0 + ChogumiScrollSafeLongPressPolicy.postChildTapCooldownNanos
+            )
+        )
+
+        // 2. 较慢短按（420ms）：按住期间 activeTouchIDs 持续拦截，松手后冷却窗口内继续拦截，过期后恢复。
+        let touchToken = NSObject()
+        let touchID = ObjectIdentifier(touchToken)
+        let slowStart = t0 + 1_000_000_000
+        gate.beginChildTouch(id: touchID, nowNanos: slowStart)
+        XCTAssertTrue(gate.hasActiveChildTouch)
+        XCTAssertTrue(gate.shouldSuppressFloorTap(nowNanos: slowStart + 420_000_000))
+
+        let releaseTime = slowStart + 420_000_000
+        gate.endChildTouch(id: touchID, nowNanos: releaseTime)
+        gate.recordChildTapFired(nowNanos: releaseTime)
+        XCTAssertFalse(gate.hasActiveChildTouch)
+        XCTAssertTrue(gate.shouldSuppressFloorTap(nowNanos: releaseTime + 10_000_000))
+        XCTAssertFalse(
+            gate.shouldSuppressFloorTap(
+                nowNanos: releaseTime + ChogumiScrollSafeLongPressPolicy.postChildTapCooldownNanos
+            )
+        )
+
+        // 3. 长按贴贴看名单：松手后复用 500ms 冷却窗阻止误弹回复框。
+        let lpTime = releaseTime + 2_000_000_000
+        gate.recordChildLongPress(nowNanos: lpTime)
+        XCTAssertTrue(gate.shouldSuppressFloorTap(nowNanos: lpTime + 350_000_000))
+        XCTAssertFalse(
+            gate.shouldSuppressFloorTap(
+                nowNanos: lpTime + ChogumiScrollSafeLongPressPolicy.postLongPressTapCooldownNanos
+            )
+        )
+
+        // 4. 视图中途卸载（cancelChildTouches）：清理残留触点，楼层回复绝不会被永久锁死。
+        let detachedToken = NSObject()
+        let detachedID = ObjectIdentifier(detachedToken)
+        let detachStart = lpTime + 2_000_000_000
+        gate.beginChildTouch(id: detachedID, nowNanos: detachStart)
+        XCTAssertTrue(gate.hasActiveChildTouch)
+        gate.cancelChildTouches(ids: [detachedID])
+        XCTAssertFalse(gate.hasActiveChildTouch)
+        XCTAssertFalse(
+            gate.shouldSuppressFloorTap(
+                nowNanos: detachStart + ChogumiScrollSafeLongPressPolicy.postChildTapCooldownNanos
+            )
+        )
+
+        // 5. 贴贴芯片命中扩展量恰好为间距一半，消除芯片间死区且零重叠。
+        XCTAssertEqual(
+            CommentFloorMetrics.reactionChipHitExpansion * 2,
+            CommentFloorMetrics.reactionChipSpacing
+        )
+    }
 
     // MARK: - 13. 楼层绝交二次确认按精确楼层锚点隔离（同用户多楼层仅触发被长按的那一层）
 
