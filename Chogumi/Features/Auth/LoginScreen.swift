@@ -1099,6 +1099,9 @@ struct LoginScreen: View {
     }
 
     private func enqueueKeyboardOverlap(from notification: Notification) {
+        guard model.isPanelExpanded || focusGroup.hasActiveResponder else {
+            return
+        }
         if isNetworkSettingsPresented, !focusGroup.hasActiveResponder {
             return
         }

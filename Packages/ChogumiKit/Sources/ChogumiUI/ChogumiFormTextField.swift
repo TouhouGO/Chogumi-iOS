@@ -14,71 +14,95 @@ public struct ChogumiFormFieldConfiguration: Equatable, Sendable {
     }
 
     public let isSecureTextEntry: Bool
-    public let prefersASCIIInputMode: Bool
     public let disablesPredictiveTraits: Bool
     public let usesMonospacedDigits: Bool
 
     public init(
         isSecureTextEntry: Bool,
-        prefersASCIIInputMode: Bool,
         disablesPredictiveTraits: Bool,
         usesMonospacedDigits: Bool = false
     ) {
         self.isSecureTextEntry = isSecureTextEntry
-        self.prefersASCIIInputMode = prefersASCIIInputMode
         self.disablesPredictiveTraits = disablesPredictiveTraits
         self.usesMonospacedDigits = usesMonospacedDigits
     }
 
     /// 统一收口登录与代理表单全部单行凭据输入框的键盘与预测属性：
-    /// - 验证码与凭据字段禁用自动大写、自动纠错、拼写检查与行内预测，**绝不使用 `.asciiCapable`**（规避第三方中文输入法从 `isSecureTextEntry` 切入 `asciiCapable` 时的 XPC 状态机死锁）；
+    /// - 验证码与凭据字段禁用自动大写、自动纠错、拼写检查与行内预测，**绝不使用 `.asciiCapable` 也绝不重写 `textInputMode` 强切输入法**
+    ///   （规避第三方中文输入法与 iOS 27+ 输入法控制器在 `becomeFirstResponder` / `isSecureTextEntry` 切换时的 `UIKeyboardTaskQueue` XPC 死锁）；
     /// - 密码框始终由单一 `UITextField` 原地切换 `isSecureTextEntry`，严禁双框 `ZStack` 并存。
     public static func resolve(_ kind: Kind) -> Self {
         switch kind {
         case .email:
             Self(
                 isSecureTextEntry: false,
-                prefersASCIIInputMode: true,
                 disablesPredictiveTraits: true
             )
         case .password(let isRevealed):
             Self(
                 isSecureTextEntry: !isRevealed,
-                prefersASCIIInputMode: true,
                 disablesPredictiveTraits: true
             )
         case .captcha:
             Self(
                 isSecureTextEntry: false,
-                prefersASCIIInputMode: true,
                 disablesPredictiveTraits: true
             )
         case .accessToken:
             Self(
                 isSecureTextEntry: true,
-                prefersASCIIInputMode: true,
                 disablesPredictiveTraits: true
             )
         case .proxyHost:
             Self(
                 isSecureTextEntry: false,
-                prefersASCIIInputMode: true,
                 disablesPredictiveTraits: true
             )
         case .proxyPort:
             Self(
                 isSecureTextEntry: false,
-                prefersASCIIInputMode: true,
                 disablesPredictiveTraits: true,
                 usesMonospacedDigits: true
             )
         case .proxyUsername:
             Self(
                 isSecureTextEntry: false,
-                prefersASCIIInputMode: true,
                 disablesPredictiveTraits: true
             )
         }
+    }
+}
+
+/// 单行原生表单输入框的跨平台尺寸解析：
+/// - 水平方向保留有限宽度或 `.infinity` 贪婪扩张（保持 `HStack` 内输入框占满剩余宽度）；
+/// - 竖直方向严格过滤 `.infinity` / `NaN` 等非有限提案，避免 SwiftUI 弹性探测时单行 `UITextField` 回传无限高引发容器异常或重排。
+public enum ChogumiFormTextFieldLayout {
+    public static func resolvedSize(
+        proposedWidth: CGFloat?,
+        proposedHeight: CGFloat?,
+        intrinsicSize: CGSize,
+        minHeight: CGFloat
+    ) -> CGSize {
+        let safeMinHeight = minHeight.isFinite ? max(0, minHeight) : 0
+        let intrinsicWidth = intrinsicSize.width.isFinite ? max(0, intrinsicSize.width) : 0
+        let intrinsicHeight = intrinsicSize.height.isFinite ? max(0, intrinsicSize.height) : 0
+        let naturalHeight = max(safeMinHeight, ceil(intrinsicHeight))
+
+        let resolvedWidth: CGFloat = if let proposedWidth, proposedWidth.isFinite {
+            max(0, proposedWidth)
+        } else if proposedWidth == .infinity {
+            .infinity
+        } else {
+            intrinsicWidth
+        }
+
+        let resolvedHeight: CGFloat = if let proposedHeight, proposedHeight.isFinite {
+            max(safeMinHeight, proposedHeight)
+        } else {
+            naturalHeight
+        }
+
+        return CGSize(width: resolvedWidth, height: resolvedHeight)
     }
 }
 
@@ -230,7 +254,7 @@ public final class ChogumiFormFocusGroup<FieldID: Hashable> {
     }
 }
 
-/// 支持全高触控内边距、原地无损明密文切换与可选优先英文系统键盘上下文的原生 `UITextField`。
+/// 支持全高触控内边距与原地无损明密文切换的原生 `UITextField`（严禁重写 `textInputMode` 或同步查询 `activeInputModes` 强切输入法）。
 public final class ChogumiPassthroughTextField: UITextField {
     var horizontalInsets: UIEdgeInsets = .zero {
         didSet {
@@ -238,19 +262,6 @@ public final class ChogumiPassthroughTextField: UITextField {
                 setNeedsLayout()
             }
         }
-    }
-
-    var prefersASCIIInputMode: Bool = false
-
-    override public var textInputMode: UITextInputMode? {
-        if prefersASCIIInputMode,
-           let englishMode = UITextInputMode.activeInputModes.first(where: { mode in
-               guard let language = mode.primaryLanguage else { return false }
-               return language == "en" || language.hasPrefix("en-") || language.hasPrefix("en_")
-           }) {
-            return englishMode
-        }
-        return super.textInputMode
     }
 
     override public func textRect(forBounds bounds: CGRect) -> CGRect {
@@ -386,6 +397,7 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
     }
 
     public static func dismantleUIView(_ uiView: ChogumiPassthroughTextField, coordinator: Coordinator) {
+        coordinator.invalidateDeferredCallbacks()
         coordinator.parent.focusGroup.unregister(uiView, for: coordinator.parent.fieldID)
     }
 
@@ -394,11 +406,12 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
         uiView: ChogumiPassthroughTextField,
         context: Context
     ) -> CGSize? {
-        let intrinsic = uiView.intrinsicContentSize
-        let resolvedWidth = proposal.width ?? max(0, intrinsic.width)
-        let naturalHeight = max(minHeight, ceil(max(0, intrinsic.height)))
-        let resolvedHeight = proposal.height.map { max(minHeight, $0) } ?? naturalHeight
-        return CGSize(width: max(0, resolvedWidth), height: resolvedHeight)
+        ChogumiFormTextFieldLayout.resolvedSize(
+            proposedWidth: proposal.width,
+            proposedHeight: proposal.height,
+            intrinsicSize: uiView.intrinsicContentSize,
+            minHeight: minHeight
+        )
     }
 
     private func applyProperties(
@@ -418,7 +431,6 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
             bottom: 0,
             right: trailingInset
         )
-        textField.prefersASCIIInputMode = configuration.prefersASCIIInputMode
         if textField.font != resolvedFont {
             textField.font = resolvedFont
         }
@@ -447,10 +459,9 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
             )
         }
 
-        if let accessibilityLabelText {
-            textField.accessibilityLabel = accessibilityLabelText
-        } else {
-            textField.accessibilityLabel = prompt
+        let resolvedAccessibilityLabel = accessibilityLabelText ?? prompt
+        if textField.accessibilityLabel != resolvedAccessibilityLabel {
+            textField.accessibilityLabel = resolvedAccessibilityLabel
         }
 
         var needsInputReload = false
@@ -547,7 +558,7 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
         }
 
         if !isInitialMount, needsInputReload, textField.isFirstResponder {
-            textField.reloadInputViews()
+            context.coordinator.scheduleDeferredInputViewReload(on: textField)
         }
     }
 
@@ -583,9 +594,32 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
         var lastPlaceholderFont: UIFont?
         var pendingCompositionCommit: ChogumiFormPendingCompositionCommit?
         private var isProgrammaticMutation = false
+        private var isDismantled = false
+        private var isInputReloadScheduled = false
 
         init(parent: ChogumiFormTextField) {
             self.parent = parent
+        }
+
+        func invalidateDeferredCallbacks() {
+            isDismantled = true
+            isInputReloadScheduled = false
+        }
+
+        func scheduleDeferredInputViewReload(on textField: UITextField) {
+            guard !isDismantled, !isInputReloadScheduled else { return }
+            isInputReloadScheduled = true
+            DispatchQueue.main.async { [weak self, weak textField] in
+                guard let self else { return }
+                self.isInputReloadScheduled = false
+                guard !self.isDismantled,
+                      let textField,
+                      textField.isFirstResponder,
+                      textField.window != nil else {
+                    return
+                }
+                textField.reloadInputViews()
+            }
         }
 
         func performProgrammaticMutation(_ body: () -> Void) {
@@ -617,7 +651,7 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
         }
 
         private func flushPendingCompositionCommit(on textField: UITextField?) {
-            guard let pending = pendingCompositionCommit else { return }
+            guard !isDismantled, let pending = pendingCompositionCommit else { return }
             pendingCompositionCommit = nil
             guard parent.text == pending.staleBindingText else { return }
             parent.text = pending.committedText
