@@ -910,33 +910,79 @@ final class ShellPrimitivesTests: XCTestCase {
     }
 
     func testFormFieldConfigurationKeyboardBottomOverlapAndResponderHandoff() {
-        // 1. 单实例原生表单输入框配置：密码框通过单一实例切换 isSecureTextEntry，全部凭据字段关闭预测且不使用 asciiCapable。
+        // 1. 单实例原生表单输入框配置：密码框通过单一实例切换 isSecureTextEntry，全部凭据字段关闭预测且不使用 asciiCapable / textInputMode 强切。
         let emailCfg = ChogumiFormFieldConfiguration.resolve(.email)
         XCTAssertFalse(emailCfg.isSecureTextEntry)
-        XCTAssertTrue(emailCfg.prefersASCIIInputMode)
         XCTAssertTrue(emailCfg.disablesPredictiveTraits)
         XCTAssertFalse(emailCfg.usesMonospacedDigits)
 
         let hiddenPwdCfg = ChogumiFormFieldConfiguration.resolve(.password(isRevealed: false))
         XCTAssertTrue(hiddenPwdCfg.isSecureTextEntry)
-        XCTAssertTrue(hiddenPwdCfg.prefersASCIIInputMode)
         XCTAssertTrue(hiddenPwdCfg.disablesPredictiveTraits)
+        XCTAssertFalse(hiddenPwdCfg.usesMonospacedDigits)
 
         let revealedPwdCfg = ChogumiFormFieldConfiguration.resolve(.password(isRevealed: true))
         XCTAssertFalse(revealedPwdCfg.isSecureTextEntry)
-        XCTAssertTrue(revealedPwdCfg.prefersASCIIInputMode)
+        XCTAssertTrue(revealedPwdCfg.disablesPredictiveTraits)
 
         let captchaCfg = ChogumiFormFieldConfiguration.resolve(.captcha)
         XCTAssertFalse(captchaCfg.isSecureTextEntry)
-        XCTAssertTrue(captchaCfg.prefersASCIIInputMode)
         XCTAssertTrue(captchaCfg.disablesPredictiveTraits)
 
         let tokenCfg = ChogumiFormFieldConfiguration.resolve(.accessToken)
         XCTAssertTrue(tokenCfg.isSecureTextEntry)
+        XCTAssertTrue(tokenCfg.disablesPredictiveTraits)
+
+        let hostCfg = ChogumiFormFieldConfiguration.resolve(.proxyHost)
+        XCTAssertFalse(hostCfg.isSecureTextEntry)
+        XCTAssertTrue(hostCfg.disablesPredictiveTraits)
+        XCTAssertFalse(hostCfg.usesMonospacedDigits)
 
         let portCfg = ChogumiFormFieldConfiguration.resolve(.proxyPort)
         XCTAssertFalse(portCfg.isSecureTextEntry)
+        XCTAssertTrue(portCfg.disablesPredictiveTraits)
         XCTAssertTrue(portCfg.usesMonospacedDigits)
+
+        let usernameCfg = ChogumiFormFieldConfiguration.resolve(.proxyUsername)
+        XCTAssertFalse(usernameCfg.isSecureTextEntry)
+        XCTAssertTrue(usernameCfg.disablesPredictiveTraits)
+
+        // 1b. 单行原生表单输入框尺寸解析：竖直方向过滤 .infinity / NaN，水平方向保留有限与 .infinity 提案。
+        let infiniteProbe = ChogumiFormTextFieldLayout.resolvedSize(
+            proposedWidth: .infinity,
+            proposedHeight: .infinity,
+            intrinsicSize: CGSize(width: 96, height: 21.4),
+            minHeight: 44
+        )
+        XCTAssertEqual(infiniteProbe.width, .infinity)
+        XCTAssertEqual(infiniteProbe.height, 44, accuracy: 0.001, "单行输入框竖直方向严禁回传 .infinity")
+
+        let tallIntrinsic = ChogumiFormTextFieldLayout.resolvedSize(
+            proposedWidth: 280,
+            proposedHeight: nil,
+            intrinsicSize: CGSize(width: 120, height: 52.2),
+            minHeight: 44
+        )
+        XCTAssertEqual(tallIntrinsic.width, 280, accuracy: 0.001)
+        XCTAssertEqual(tallIntrinsic.height, 53, accuracy: 0.001)
+
+        let finiteHeight = ChogumiFormTextFieldLayout.resolvedSize(
+            proposedWidth: nil,
+            proposedHeight: 48,
+            intrinsicSize: CGSize(width: 110, height: 22),
+            minHeight: 44
+        )
+        XCTAssertEqual(finiteHeight.width, 110, accuracy: 0.001)
+        XCTAssertEqual(finiteHeight.height, 48, accuracy: 0.001)
+
+        let nanProbe = ChogumiFormTextFieldLayout.resolvedSize(
+            proposedWidth: .nan,
+            proposedHeight: .nan,
+            intrinsicSize: CGSize(width: CGFloat(-10), height: CGFloat.nan),
+            minHeight: 44
+        )
+        XCTAssertEqual(nanProbe.width, 0, accuracy: 0.001)
+        XCTAssertEqual(nanProbe.height, 44, accuracy: 0.001)
 
         // 2. 脱离 SwiftUI .keyboard 安全区布局探针的键盘底缘遮挡纯计算：
         let viewport = CGRect(x: 0, y: 0, width: 440, height: 956)

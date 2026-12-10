@@ -16,6 +16,12 @@ Chogumi iOS 的代码由 agent 写、审、合。每批合入之后复盘一次�
 
 ## 在看的
 
+> **单实例原生 `UITextField` 严禁重写 `UIResponder.textInputMode` 或在 getter 内同步查询 `UITextInputMode.activeInputModes` 强切输入法，且单行 `sizeThatFits` 必须过滤竖直非有限提案、`reloadInputViews()` 须异步退栈执行。** `UIResponder.h` 要求 `textInputMode` 仅返回预先缓存的输入模式，在 UIKit `becomeFirstResponder` 内部实时反调 `activeInputModes` 并把中文/第三方输入法强切至首个 `en-*` 模式，不仅违反 API 契约并引入未声明隐私清单的 `ActiveKeyboards` 必填理由接口，还会重入 `UIKeyboardInputModeController` 并在中文/第三方输入法环境下触发与 `.asciiCapable` 同源的 `UIKeyboardTaskQueue` 跨进程超时死锁；同时 `sizeThatFits` 对 `ProposedViewSize.infinity` 原样回传无限高度或在 `updateUIView` 内同步调用 `reloadInputViews()` 也会带来布局探测与键盘队列重入隐患。
+> - 出事：社区用户反馈 `v0.1.0` 在 `iOS 27.3 RC` 点击登录页「邮箱地址」栏直接卡死无法操作；本地在简体中文拼音 + 英文双键盘配置的 `iOS 27.2` 模拟器复现首击邮箱栏时，日志直接检出 `ChogumiPassthroughTextField.textInputMode` 强切输入法伴随 `[com.apple.UIKit:KeyboardTaskQueue] -[UIKeyboardTaskQueue _lockWhenReadyForMainThread] Keyboard queue task timeout detected` 故障，且清查发现 `SettingsNetworkView` 4 个代理输入框共用同一 `ChogumiFormTextField`。
+> - 修好：从 `ChogumiFormTextField` 与 `ChogumiFormFieldConfiguration` 彻底移除 `prefersASCIIInputMode`、`override var textInputMode` 与 `UITextInputMode.activeInputModes`（依赖原生 `keyboardType: .emailAddress` / `.URL` / `.numberPad` 与 `isSecureTextEntry`），新增纯跨平台 `ChogumiFormTextFieldLayout.resolvedSize` 过滤竖直非有限提案、将 `reloadInputViews()` 收口到防卸载退栈异步 `scheduleDeferredInputViewReload(on:)`、为 `accessibilityLabel` 补判等，并在 `LoginScreen.enqueueKeyboardOverlap` 忽略折叠态杂散键盘通知；复测双键盘 `iOS 27.2` 模拟器登录三框来回切换零 `KeyboardTaskQueue` 故障，由 `ShellPrimitivesTests` 与 `check_auth_suite.py`（A9）门禁锁死。
+> - Done right：`ChogumiFormTextField`、`ChogumiFormTextFieldLayout`、`LoginScreen.enqueueKeyboardOverlap`
+> - Seen 1×（2026-12-10）
+
 > **紧邻可交互眉栏的禁用输入框不得裸露成无热区死区；预览或提交冻结态必须挂载全行触控拦截层并显式分流行为。** SwiftUI 中整行 `.disabled(true)` 的 `TextField` 若无全行启用态覆盖层，整条区域会退化为非交互死区；真机手指点击时 UIKit 模糊命中会向上把事件吸附到紧邻的启用按钮（如 `targetGroupPickerRow`），引发跨行误触。
 > - 出事：负责人真机验收 `v0.1.0` 草稿包时，在「发起新话题」开启「实时预览」后点击「标题（必填）」，直接弹出上方「选择发布小组」面板；关闭预览则正常。
 > - 修好：`ChogumiComposerSheet.titleFieldRow` 经纯函数 `ChogumiComposerValidation.previewTitleTapAction(isPreviewing:isSending:)` 分流——正常编辑透传原生 `TextField`（`.contentShape(.rect)` 覆盖全行）；预览态挂载全行透明启用按钮，点击直接 `exitPreview(focus: .title)` 并在视图提交启用后安全拉起标题焦点；提交态保持全行吸点不漏事件，同时覆盖 `GroupTopicComposerSheet` 与 `PmConversationScreen` 两个带标题入口，由 `check_composer_and_typography` 门禁、`ReadingTypographyAndComposerTests` 单测及 iPhone 18 Pro Max 模拟器复验锁定。

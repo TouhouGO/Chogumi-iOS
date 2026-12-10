@@ -222,6 +222,21 @@ class CheckAuthSuiteTests(unittest.TestCase):
         container_hits = check_auth_suite.check_file_content(check_auth_suite.LAUNCH_FLOW_REL, container_only_ignore)
         self.assertTrue(any("third-party IME XPC handshakes" in h for h in container_hits), container_hits)
 
+    def test_form_text_field_rejects_text_input_mode_override_and_active_input_modes(self) -> None:
+        bad_field = """
+        public final class ChogumiPassthroughTextField: UITextField {
+            override public var textInputMode: UITextInputMode? {
+                UITextInputMode.activeInputModes.first
+            }
+            func applySecureTextEntry(_ secure: Bool) {}
+        }
+        """
+        hits = check_auth_suite.check_file_content(check_auth_suite.FORM_TEXT_FIELD_REL, bad_field)
+        self.assertTrue(any("activeInputModes" in h for h in hits), hits)
+        self.assertTrue(any("textInputMode" in h and "override" in h for h in hits), hits)
+        self.assertTrue(any("ChogumiFormTextFieldLayout.resolvedSize(" in h for h in hits), hits)
+        self.assertTrue(any("scheduleDeferredInputViewReload(" in h for h in hits), hits)
+
     def test_synthetic_compliant_repo_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -408,10 +423,14 @@ class CheckAuthSuiteTests(unittest.TestCase):
                 public struct ChogumiFormFieldConfiguration: Equatable {}
                 public final class ChogumiFormFocusGroup<FieldID: Hashable> {}
                 public struct ChogumiFormTextField<FieldID: Hashable> {
+                    func size() {
+                        _ = ChogumiFormTextFieldLayout.resolvedSize(proposedWidth: nil, proposedHeight: nil, intrinsicSize: .zero, minHeight: 44)
+                    }
                     func sync() {
                         textField.unmarkText()
                         _ = ChogumiFormTextSyncPolicy.resolveDownwardSync()
                         if markedTextRange == nil {}
+                        scheduleDeferredInputViewReload(on: textField)
                     }
                 }
                 final class ChogumiPassthroughTextField {

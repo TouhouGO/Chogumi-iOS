@@ -260,6 +260,14 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
             "func applySecureTextEntry(",
             "[A9] ChogumiPassthroughTextField must toggle `isSecureTextEntry` in-place on a single UITextField without swapping responders",
         ),
+        (
+            "ChogumiFormTextFieldLayout.resolvedSize(",
+            "[A9] ChogumiFormTextField.sizeThatFits must sanitize infinite/non-finite vertical proposals via ChogumiFormTextFieldLayout.resolvedSize",
+        ),
+        (
+            "scheduleDeferredInputViewReload(",
+            "[A9] ChogumiFormTextField must defer `reloadInputViews()` off `updateUIView` layout passes via `scheduleDeferredInputViewReload`",
+        ),
     ],
 }
 
@@ -322,6 +330,14 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (
             re.compile(r"@Observable\b|ObservableObject\b"),
             "[A9] ChogumiFormFocusGroup must stay non-observable so responder transitions never synchronously invalidate parent SwiftUI view bodies mid-XPC-handshake",
+        ),
+        (
+            re.compile(r"\bUITextInputMode\s*\.\s*activeInputModes\b"),
+            "[A9] ChogumiFormTextField must never query `UITextInputMode.activeInputModes` (causes re-entrant UIKeyboardInputModeController stalls, cross-IME XPC deadlocks on iOS 27+, and undeclared ActiveKeyboards Required Reason API usage)",
+        ),
+        (
+            re.compile(r"\boverride\b[^\n{]*\bvar\s+textInputMode\b"),
+            "[A9] ChogumiPassthroughTextField must never override `UIResponder.textInputMode` to force cross-IME mode switches mid-becomeFirstResponder",
         ),
     ],
     LOGIN_COVER_WALL_REL: [
