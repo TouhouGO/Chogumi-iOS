@@ -16,6 +16,12 @@ Chogumi iOS 的代码由 agent 写、审、合。每批合入之后复盘一次�
 
 ## 在看的
 
+> **紧邻可交互眉栏的禁用输入框不得裸露成无热区死区；预览或提交冻结态必须挂载全行触控拦截层并显式分流行为。** SwiftUI 中整行 `.disabled(true)` 的 `TextField` 若无全行启用态覆盖层，整条区域会退化为非交互死区；真机手指点击时 UIKit 模糊命中会向上把事件吸附到紧邻的启用按钮（如 `targetGroupPickerRow`），引发跨行误触。
+> - 出事：负责人真机验收 `v0.1.0` 草稿包时，在「发起新话题」开启「实时预览」后点击「标题（必填）」，直接弹出上方「选择发布小组」面板；关闭预览则正常。
+> - 修好：`ChogumiComposerSheet.titleFieldRow` 经纯函数 `ChogumiComposerValidation.previewTitleTapAction(isPreviewing:isSending:)` 分流——正常编辑透传原生 `TextField`（`.contentShape(.rect)` 覆盖全行）；预览态挂载全行透明启用按钮，点击直接 `exitPreview(focus: .title)` 并在视图提交启用后安全拉起标题焦点；提交态保持全行吸点不漏事件，同时覆盖 `GroupTopicComposerSheet` 与 `PmConversationScreen` 两个带标题入口，由 `check_composer_and_typography` 门禁、`ReadingTypographyAndComposerTests` 单测及 iPhone 18 Pro Max 模拟器复验锁定。
+> - Done right：`ChogumiComposerSheet.titleFieldRow`、`ChogumiComposerValidation.previewTitleTapAction`
+> - Seen 1×（2026-12-10）
+
 > **挂载于父级 SwiftUI `.onTapGesture` 内部的 UIKit `UIViewRepresentable` 触控子视图必须同时隔离手势共存、要求外层非滚动手势等待失败，并经楼层级触控门控拦截穿透与禁用态吸点。** `UIViewRepresentable` 不参与 SwiftUI 子优先点击仲裁；若其内部 `UITapGestureRecognizer` 复用父级长按的 `shouldRecognizeSimultaneously`（对非滚动识别器返回 `true`）或在禁用/请求中卸载手势层，点击子控件会同步穿透触发父级 `.onTapGesture`。
 > - 出事：负责人真机验收 `v0.1.0` 草稿包时点击评论贴贴表情同时弹出回复框；清查兄弟入口发现贴贴投票选项（`ReactionPollOptionRow`）共用 `ChogumiReactionTouchOverlay` 存在同类穿透风险。
 > - 修好：`ChogumiLongPressInterceptingTouchView` 改用专用 `shouldReactionTouchRecognizeSimultaneously`（短按严禁共存、长按仅与延迟触摸识别器共存）与 `shouldReactionTouchBeRequiredToFail`（仅要求非滚动祖先等待失败），保留 `absorbsTapWhenDisabled` 持续吸点，并接入每层独立的 `@Environment(\.chogumiFloorTouchGate)` 门控；贴贴芯片扩展 3pt 透明热区消除芯片间 6pt 死区，`ReactionPollOptionRow` 同步常驻触控层，由 `check_reader_suite` 门禁与 `B32CommentFloorTests`（含 iOS UIKit 实测与模拟器验证）锁定。

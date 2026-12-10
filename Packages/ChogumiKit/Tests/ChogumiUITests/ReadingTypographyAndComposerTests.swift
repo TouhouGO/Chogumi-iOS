@@ -207,6 +207,25 @@ final class ReadingTypographyAndComposerTests: XCTestCase {
         )
     }
 
+    func testComposerPreviewTitleTapActionPreventsDisabledDeadZoneLeak() {
+        XCTAssertEqual(
+            ChogumiComposerValidation.previewTitleTapAction(isPreviewing: false, isSending: false),
+            .passthrough
+        )
+        XCTAssertEqual(
+            ChogumiComposerValidation.previewTitleTapAction(isPreviewing: true, isSending: false),
+            .exitPreviewAndFocusTitle
+        )
+        XCTAssertEqual(
+            ChogumiComposerValidation.previewTitleTapAction(isPreviewing: false, isSending: true),
+            .absorbOnly
+        )
+        XCTAssertEqual(
+            ChogumiComposerValidation.previewTitleTapAction(isPreviewing: true, isSending: true),
+            .absorbOnly
+        )
+    }
+
     func testSmileyPickerMetadataCoversAllSevenOfficialFamilies() {
         XCTAssertEqual(SmileyCatalog.Family.allCases.count, 7)
         for family in SmileyCatalog.Family.allCases {

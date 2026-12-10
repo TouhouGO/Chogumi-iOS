@@ -94,6 +94,9 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("confirmationDialog(", "unified composer clear/trash button must require destructive confirmationDialog"),
         ("role: .destructive", "unified composer clear confirmation must use destructive button role"),
         ("BBCodeTextEdit(", "unified composer must wrap tags and insert smileys via ChogumiModel BBCodeTextEdit"),
+        ("ChogumiComposerValidation.previewTitleTapAction(", "ChogumiComposerSheet titleFieldRow must route preview/sending taps via previewTitleTapAction to prevent disabled TextField dead zones from leaking taps into headerAccessory"),
+        (".allowsHitTesting(tapAction == .passthrough)", "ChogumiComposerSheet titleFieldRow must hand off hit-testing from disabled TextField to its full-row tap overlay in preview/sending states"),
+        ("exitPreview(focus: .title)", "ChogumiComposerSheet titleFieldRow tap during preview must exit preview and focus .title instead of leaking into adjacent header buttons"),
     ],
     "Packages/ChogumiKit/Sources/ChogumiUI/CommentFloorPresentation.swift": [
         ("ChogumiReadingMetrics.horizontalMargin", "CommentFloorMetrics.horizontalPadding must reference ChogumiReadingMetrics.horizontalMargin"),

@@ -40,6 +40,9 @@ class ComposerAndTypographyGuardTests(unittest.TestCase):
         joined = "\n".join(violations)
         self.assertIn("confirmationDialog(", joined)
         self.assertIn("role: .destructive", joined)
+        self.assertIn("previewTitleTapAction(", joined)
+        self.assertIn(".allowsHitTesting(tapAction == .passthrough)", joined)
+        self.assertIn("exitPreview(focus: .title)", joined)
 
     def test_rejects_hardcoded_url_in_reaction_poll_model(self) -> None:
         bad = """

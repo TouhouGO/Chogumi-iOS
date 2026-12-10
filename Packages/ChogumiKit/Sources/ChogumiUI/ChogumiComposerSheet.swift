@@ -38,8 +38,31 @@ public enum ChogumiComposerToolGroup: String, CaseIterable, Sendable, Equatable,
     case block
 }
 
+/// 统一编辑器标题输入行在预览与发送态下的触控分流动作。
+public enum ChogumiComposerPreviewTitleTapAction: Sendable, Equatable, Hashable {
+    /// 正常编辑态：不挂载拦截层，直接透传给原生 `TextField`。
+    case passthrough
+    /// 预览态且未在发送：整行点击退出预览并聚焦标题输入框，避免禁用 `TextField` 形成死区把触控吸进上方控件。
+    case exitPreviewAndFocusTitle
+    /// 发送冻结态：整行吸收点击不改变状态，防止触控穿透或吸附到相邻控件。
+    case absorbOnly
+}
+
 /// 统一编辑器提交门控与字数上限纯函数（全应用共用唯一校验真源）。
 public enum ChogumiComposerValidation {
+    /// 判定标题输入行在当前预览与提交状态下的触控拦截策略。
+    public nonisolated static func previewTitleTapAction(
+        isPreviewing: Bool,
+        isSending: Bool
+    ) -> ChogumiComposerPreviewTitleTapAction {
+        if isSending {
+            return .absorbOnly
+        }
+        if isPreviewing {
+            return .exitPreviewAndFocusTitle
+        }
+        return .passthrough
+    }
     public nonisolated static func canSubmit(
         title: String,
         titleMode: ChogumiComposerTitleMode,
@@ -176,6 +199,7 @@ public struct ChogumiComposerSheet<HeaderAccessory: View>: View {
     @State private var imageURLInput = ""
 
     @State private var isClearConfirmPresented = false
+    @State private var pendingFocusTask: Task<Void, Never>?
 
     @FocusState private var focusedField: FocusTarget?
 
@@ -363,6 +387,7 @@ public struct ChogumiComposerSheet<HeaderAccessory: View>: View {
 
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
+                        cancelPendingFocusTask()
                         focusedField = nil
                         isHandingOverToKeyboard = false
                         withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)) {
@@ -391,6 +416,9 @@ public struct ChogumiComposerSheet<HeaderAccessory: View>: View {
             if !isSmileyPickerOpen && !isPreviewing {
                 focusedField = (titleMode.isVisible && titleText.isEmpty) ? .title : .body
             }
+        }
+        .onDisappear {
+            cancelPendingFocusTask()
         }
         .onChange(of: sourceText) { _, next in
             if next != lastEmittedSource {
@@ -429,6 +457,7 @@ public struct ChogumiComposerSheet<HeaderAccessory: View>: View {
         }
         .onChange(of: isSending) { _, sending in
             if sending {
+                cancelPendingFocusTask()
                 focusedField = nil
                 isHandingOverToKeyboard = false
                 withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)) {
@@ -475,7 +504,16 @@ public struct ChogumiComposerSheet<HeaderAccessory: View>: View {
     // MARK: - 标题输入行
 
     private var titleFieldRow: some View {
-        TextField(
+        let tapAction = ChogumiComposerValidation.previewTitleTapAction(
+            isPreviewing: isPreviewing,
+            isSending: isSending
+        )
+        let trimmedTitle = titleText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previewAccessibilityLabel = trimmedTitle.isEmpty
+            ? titleMode.placeholder
+            : "\(titleMode.placeholder)：\(trimmedTitle)"
+
+        return TextField(
             "",
             text: $titleText,
             prompt: Text(verbatim: titleMode.placeholder)
@@ -483,10 +521,35 @@ public struct ChogumiComposerSheet<HeaderAccessory: View>: View {
         )
         .font(ChogumiTypography.sectionTitle)
         .foregroundStyle(ChogumiColors.inkPrimary)
-        .focused($focusedField, equals: .title)
         .disabled(isSending || isPreviewing)
+        .focused($focusedField, equals: .title)
+        .allowsHitTesting(tapAction == .passthrough)
+        .accessibilityHidden(tapAction == .exitPreviewAndFocusTitle)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, ChogumiReadingMetrics.horizontalMargin)
         .padding(.vertical, ChogumiSpacing.sm)
+        .contentShape(.rect)
+        .overlay {
+            if tapAction != .passthrough {
+                Button {
+                    if tapAction == .exitPreviewAndFocusTitle {
+                        exitPreview(focus: .title)
+                    }
+                } label: {
+                    Color.clear
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: previewAccessibilityLabel))
+                .accessibilityHint(
+                    tapAction == .exitPreviewAndFocusTitle
+                        ? Text(verbatim: "轻点退出预览并编辑标题")
+                        : Text(verbatim: "")
+                )
+                .accessibilityHidden(tapAction == .absorbOnly)
+            }
+        }
     }
 
     // MARK: - 编辑区与原地等高预览区
@@ -965,6 +1028,7 @@ public struct ChogumiComposerSheet<HeaderAccessory: View>: View {
     }
 
     private func toggleSmileyPicker() {
+        cancelPendingFocusTask()
         let animation = ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)
         if isSmileyPickerOpen {
             expandedGroup = nil
@@ -998,6 +1062,7 @@ public struct ChogumiComposerSheet<HeaderAccessory: View>: View {
         if isPreviewing {
             exitPreview()
         } else {
+            cancelPendingFocusTask()
             focusedField = nil
             isHandingOverToKeyboard = false
             withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)) {
@@ -1008,12 +1073,29 @@ public struct ChogumiComposerSheet<HeaderAccessory: View>: View {
         }
     }
 
-    private func exitPreview() {
+    private func exitPreview(focus: FocusTarget = .body) {
+        guard !isSending else { return }
+        cancelPendingFocusTask()
         withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)) {
             expandedGroup = nil
             isPreviewing = false
         }
-        focusedField = .body
+        if focus == .title {
+            pendingFocusTask = Task { @MainActor in
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                pendingFocusTask = nil
+                guard !isPreviewing, !isSending, !isSmileyPickerOpen else { return }
+                focusedField = .title
+            }
+        } else {
+            focusedField = focus
+        }
+    }
+
+    private func cancelPendingFocusTask() {
+        pendingFocusTask?.cancel()
+        pendingFocusTask = nil
     }
 }
 
