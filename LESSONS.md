@@ -16,6 +16,12 @@ Chogumi iOS 的代码由 agent 写、审、合。每批合入之后复盘一次�
 
 ## 在看的
 
+> **挂载于父级 SwiftUI `.onTapGesture` 内部的 UIKit `UIViewRepresentable` 触控子视图必须同时隔离手势共存、要求外层非滚动手势等待失败，并经楼层级触控门控拦截穿透与禁用态吸点。** `UIViewRepresentable` 不参与 SwiftUI 子优先点击仲裁；若其内部 `UITapGestureRecognizer` 复用父级长按的 `shouldRecognizeSimultaneously`（对非滚动识别器返回 `true`）或在禁用/请求中卸载手势层，点击子控件会同步穿透触发父级 `.onTapGesture`。
+> - 出事：负责人真机验收 `v0.1.0` 草稿包时点击评论贴贴表情同时弹出回复框；清查兄弟入口发现贴贴投票选项（`ReactionPollOptionRow`）共用 `ChogumiReactionTouchOverlay` 存在同类穿透风险。
+> - 修好：`ChogumiLongPressInterceptingTouchView` 改用专用 `shouldReactionTouchRecognizeSimultaneously`（短按严禁共存、长按仅与延迟触摸识别器共存）与 `shouldReactionTouchBeRequiredToFail`（仅要求非滚动祖先等待失败），保留 `absorbsTapWhenDisabled` 持续吸点，并接入每层独立的 `@Environment(\.chogumiFloorTouchGate)` 门控；贴贴芯片扩展 3pt 透明热区消除芯片间 6pt 死区，`ReactionPollOptionRow` 同步常驻触控层，由 `check_reader_suite` 门禁与 `B32CommentFloorTests`（含 iOS UIKit 实测与模拟器验证）锁定。
+> - Done right：`ChogumiLongPressInterceptingTouchView`、`ChogumiFloorTouchGate`、`CommentFloorGestureModifier`、`ReactionPollOptionRow`
+> - Seen 1×（2026-12-10）
+
 > **正式归档隔离本机调试文件时，不得把官方发布的 OAuth 凭据一并清空；官方发版须经受控临时 `.xcconfig` 注入并校验归档结果。** Chogumi 的账号密码登录与浏览器授权都依赖 `Info.plist` 中的 bgm.tv OAuth 凭据与 `chogumi://oauth/callback` 回调配置；若正式打包脚本强制清空 `OAUTH_CLIENT_ID / OAUTH_CLIENT_SECRET` 且 CI 未接入仓库 Secrets，打出的公开包会退化为仅 Access Token 登录。
 > - 出事：公开仓首个 `v0.1.0` Release IPA 因 `formal_release.py` 强制清空 OAuth 凭据且 `release.yml` 未接入 `CHOGUMI_OAUTH_CLIENT_ID / CHOGUMI_OAUTH_CLIENT_SECRET` Secrets，负责人真机安装验收时缺少账号密码与 OAuth 登录入口，被迫撤回重打。
 > - 修好：`formal_release.py` 默认要求通过环境变量注入 OAuth 凭据，写入 `0600` 临时 `.xcconfig` 经 `-xcconfig` 传给 `xcodebuild`（不进命令行参数与日志、归档后即删，并核对主程序 `Info.plist` 与小组件隔离）；无凭据测试须显式 `--allow-empty-oauth`，`release.yml` 仅允许 `push` 标签事件创建草稿 Release 且强制走 Secrets 注入，由单测锁定。

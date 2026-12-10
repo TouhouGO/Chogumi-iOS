@@ -43,6 +43,7 @@ public enum CommentFloorMetrics {
     public nonisolated static let reactionChipHorizontalPadding: CGFloat = 10
     public nonisolated static let reactionChipGap: CGFloat = ChogumiSpacing.xxs
     public nonisolated static let reactionChipSpacing: CGFloat = 6
+    public nonisolated static let reactionChipHitExpansion: CGFloat = 3
 
     public nonisolated static let popoverMinWidth: CGFloat = 216
     public nonisolated static let popoverActionRowMinHeight: CGFloat = ChogumiControlMetrics.primaryButtonMinHeight
@@ -605,6 +606,7 @@ public enum ChogumiScrollSafeLongPressPolicy {
     public nonisolated static let scrollIndicatorHitHaloY: CGFloat = 12
     public nonisolated static let maxAllowedScrollOffsetDrift: CGFloat = 2.0
     public nonisolated static let postLongPressTapCooldownNanos: UInt64 = 500_000_000
+    public nonisolated static let postChildTapCooldownNanos: UInt64 = 300_000_000
 
     public struct ScrollContainerSnapshot: Sendable, Equatable, Hashable {
         public let bounds: CGRect
@@ -668,6 +670,10 @@ public enum ChogumiScrollSafeLongPressPolicy {
             || className.contains("AutoScroll")
     }
 
+    public nonisolated static func isDelayedTouchesBeganGestureClassName(_ className: String) -> Bool {
+        className.contains("DelayedTouchesBegan")
+    }
+
     public nonisolated static func shouldRecognizeSimultaneously(
         otherIsPanOrPinch: Bool,
         otherGestureClassName: String,
@@ -683,6 +689,43 @@ public enum ChogumiScrollSafeLongPressPolicy {
             return false
         }
         return true
+    }
+
+    /// 贴贴芯片 / 贴贴投票选项覆盖层的手势共存策略：
+    /// - 贴贴短按（`isLongPress == false`）严禁与任何外层手势（含父楼层 `.onTapGesture` / SwiftUI 宿主识别器）同时识别；
+    /// - 贴贴长按（`isLongPress == true`）仅允许与 `UIScrollViewDelayedTouchesBeganGestureRecognizer` 共存，
+    ///   对滚动手势与外层点击/长按一律互斥，杜绝点贴贴穿透触发楼层回复框。
+    public nonisolated static func shouldReactionOverlayRecognizeSimultaneously(
+        isLongPress: Bool,
+        otherIsPanOrPinch: Bool,
+        otherGestureClassName: String,
+        otherViewClassName: String? = nil
+    ) -> Bool {
+        guard shouldRecognizeSimultaneously(
+            otherIsPanOrPinch: otherIsPanOrPinch,
+            otherGestureClassName: otherGestureClassName,
+            otherViewClassName: otherViewClassName
+        ) else {
+            return false
+        }
+        return isLongPress && isDelayedTouchesBeganGestureClassName(otherGestureClassName)
+    }
+
+    /// 贴贴覆盖层的失败依赖策略：外层非滚动/非指示条手势（如父楼层点击与 SwiftUI 宿主识别器）必须等待贴贴手势失败后才可识别，
+    /// 同时绝不阻塞 `UIScrollView` 拖拽、缩放、滚条快拖与延迟触摸识别器。
+    public nonisolated static func shouldReactionOverlayRequireFailure(
+        otherIsPanOrPinch: Bool,
+        otherGestureClassName: String,
+        otherViewClassName: String? = nil
+    ) -> Bool {
+        guard shouldRecognizeSimultaneously(
+            otherIsPanOrPinch: otherIsPanOrPinch,
+            otherGestureClassName: otherGestureClassName,
+            otherViewClassName: otherViewClassName
+        ) else {
+            return false
+        }
+        return !isDelayedTouchesBeganGestureClassName(otherGestureClassName)
     }
 
     public nonisolated static func isVerticallyScrollable(_ container: ScrollContainerSnapshot) -> Bool {
@@ -781,6 +824,80 @@ public enum ChogumiScrollSafeLongPressPolicy {
     ) -> Bool {
         lastLongPressNanos > 0 && nowNanos >= lastLongPressNanos && (nowNanos - lastLongPressNanos) < cooldownNanos
     }
+
+    public nonisolated static func shouldSuppressTapAfterChildInteraction(
+        lastChildInteractionNanos: UInt64,
+        nowNanos: UInt64,
+        cooldownNanos: UInt64 = postChildTapCooldownNanos
+    ) -> Bool {
+        lastChildInteractionNanos > 0
+            && nowNanos >= lastChildInteractionNanos
+            && (nowNanos - lastChildInteractionNanos) < cooldownNanos
+    }
+}
+
+/// 单个评论楼层的子交互触控门控：
+/// 挂载于每层 `CommentFloorItemView` 并经环境注入该楼层内的 `ChogumiReactionTouchOverlay`（贴贴芯片与贴贴投票项），
+/// 确保触点落入贴贴子视图期间及抬手冷却窗口内，外层楼层 SwiftUI `.onTapGesture` 绝不会穿透弹出回复框，
+/// 同时彼此楼层完全隔离，不影响点贴贴后立刻点击其他楼层回复。
+@MainActor
+public final class ChogumiFloorTouchGate {
+    private var activeTouchIDs: Set<ObjectIdentifier> = []
+    public private(set) var lastChildTapNanos: UInt64 = 0
+    public private(set) var lastChildLongPressNanos: UInt64 = 0
+
+    public init() {}
+
+    public var hasActiveChildTouch: Bool {
+        !activeTouchIDs.isEmpty
+    }
+
+    public func recordChildTouchReceived(nowNanos: UInt64) {
+        lastChildTapNanos = max(lastChildTapNanos, nowNanos)
+    }
+
+    public func beginChildTouch(id: ObjectIdentifier, nowNanos: UInt64) {
+        activeTouchIDs.insert(id)
+        lastChildTapNanos = max(lastChildTapNanos, nowNanos)
+    }
+
+    public func endChildTouch(id: ObjectIdentifier, nowNanos: UInt64) {
+        activeTouchIDs.remove(id)
+        lastChildTapNanos = max(lastChildTapNanos, nowNanos)
+    }
+
+    public func cancelChildTouches(ids: Set<ObjectIdentifier>) {
+        activeTouchIDs.subtract(ids)
+    }
+
+    public func recordChildTapFired(nowNanos: UInt64) {
+        lastChildTapNanos = max(lastChildTapNanos, nowNanos)
+    }
+
+    public func recordChildLongPress(nowNanos: UInt64) {
+        lastChildLongPressNanos = max(lastChildLongPressNanos, nowNanos)
+    }
+
+    public func shouldSuppressFloorTap(nowNanos: UInt64) -> Bool {
+        if !activeTouchIDs.isEmpty {
+            return true
+        }
+        if ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterChildInteraction(
+            lastChildInteractionNanos: lastChildTapNanos,
+            nowNanos: nowNanos
+        ) {
+            return true
+        }
+        return ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress(
+            lastLongPressNanos: lastChildLongPressNanos,
+            nowNanos: nowNanos
+        )
+    }
+}
+
+public extension EnvironmentValues {
+    /// 当前评论楼层的子交互触控门控（用于隔离贴贴芯片 / 贴贴投票点击与父楼层回复点击）。
+    @Entry var chogumiFloorTouchGate: ChogumiFloorTouchGate? = nil
 }
 
 /// 滚动安全长按触发时的视口与局部坐标载荷（供评论楼层 `.popover` 紧凑锚点与通用长按共用）。
@@ -982,6 +1099,46 @@ public enum ChogumiScrollSafeLongPressInspector {
             (recognizer as? ChogumiScrollGuardedLongPressRecognizer)?.cancelOrFailForActiveScroll()
         }
         return allowed
+    }
+
+    public static func shouldReactionTouchRecognizeSimultaneously(
+        _ recognizer: UIGestureRecognizer,
+        isLongPress: Bool,
+        with otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        let otherIsPanOrPinch = otherGestureRecognizer is UIPanGestureRecognizer
+            || otherGestureRecognizer is UIPinchGestureRecognizer
+        let otherClassName = NSStringFromClass(type(of: otherGestureRecognizer))
+        let otherViewClassName = otherGestureRecognizer.view.map { NSStringFromClass(type(of: $0)) }
+        let scrollAllowed = ChogumiScrollSafeLongPressPolicy.shouldRecognizeSimultaneously(
+            otherIsPanOrPinch: otherIsPanOrPinch,
+            otherGestureClassName: otherClassName,
+            otherViewClassName: otherViewClassName
+        )
+        if !scrollAllowed,
+           otherGestureRecognizer.state == .began || otherGestureRecognizer.state == .changed {
+            (recognizer as? ChogumiScrollGuardedLongPressRecognizer)?.cancelOrFailForActiveScroll()
+        }
+        return ChogumiScrollSafeLongPressPolicy.shouldReactionOverlayRecognizeSimultaneously(
+            isLongPress: isLongPress,
+            otherIsPanOrPinch: otherIsPanOrPinch,
+            otherGestureClassName: otherClassName,
+            otherViewClassName: otherViewClassName
+        )
+    }
+
+    public static func shouldReactionTouchBeRequiredToFail(
+        by otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        let otherIsPanOrPinch = otherGestureRecognizer is UIPanGestureRecognizer
+            || otherGestureRecognizer is UIPinchGestureRecognizer
+        let otherClassName = NSStringFromClass(type(of: otherGestureRecognizer))
+        let otherViewClassName = otherGestureRecognizer.view.map { NSStringFromClass(type(of: $0)) }
+        return ChogumiScrollSafeLongPressPolicy.shouldReactionOverlayRequireFailure(
+            otherIsPanOrPinch: otherIsPanOrPinch,
+            otherGestureClassName: otherClassName,
+            otherViewClassName: otherViewClassName
+        )
     }
 }
 

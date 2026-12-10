@@ -231,10 +231,14 @@ class CheckReaderSuiteTests(unittest.TestCase):
             "Packages/ChogumiKit/Sources/ChogumiUI/ReactionUsersPresentation.swift",
             "enum Dummy {}\n",
         )
-        self.assertEqual(len(pres_hits), 7, pres_hits)
+        self.assertEqual(len(pres_hits), 11, pres_hits)
         self.assertTrue(any("ReactionUsersZoomAnchor" in h for h in pres_hits), pres_hits)
         self.assertTrue(any("ChogumiScrollGuardedLongPressRecognizer" in h for h in pres_hits), pres_hits)
         self.assertTrue(any("ChogumiScrollSafeLongPressInspector" in h for h in pres_hits), pres_hits)
+        self.assertTrue(any("shouldReactionTouchRecognizeSimultaneously(" in h for h in pres_hits), pres_hits)
+        self.assertTrue(any("shouldReactionTouchBeRequiredToFail(" in h for h in pres_hits), pres_hits)
+        self.assertTrue(any("chogumiFloorTouchGate" in h for h in pres_hits), pres_hits)
+        self.assertTrue(any("absorbsTapWhenDisabled" in h for h in pres_hits), pres_hits)
 
         poll_hits = check_file_content(
             "Packages/ChogumiKit/Sources/ChogumiUI/ReactionPoll/ReactionPollPlugin.swift",
@@ -276,6 +280,7 @@ class CheckReaderSuiteTests(unittest.TestCase):
         public final class ChogumiLongPressInterceptingTouchView {
             let lp = UILongPressGestureRecognizer()
             func sim() -> Bool { otherGestureRecognizer is UIPanGestureRecognizer }
+            func badReuse() -> Bool { ChogumiScrollSafeLongPressInspector.shouldRecognizeSimultaneously(a, with: b) }
         }
         """
         rt_hits = check_file_content(
@@ -284,6 +289,7 @@ class CheckReaderSuiteTests(unittest.TestCase):
         )
         self.assertTrue(any("UILongPressGestureRecognizer" in h for h in rt_hits), rt_hits)
         self.assertTrue(any("UIPanGestureRecognizer" in h for h in rt_hits), rt_hits)
+        self.assertTrue(any("shouldRecognizeSimultaneously" in h for h in rt_hits), rt_hits)
 
         pres_hits = check_file_content(
             "Packages/ChogumiKit/Sources/ChogumiUI/CommentFloorPresentation.swift",
@@ -291,6 +297,7 @@ class CheckReaderSuiteTests(unittest.TestCase):
         )
         self.assertTrue(any("ChogumiScrollSafeLongPressPolicy" in h for h in pres_hits), pres_hits)
         self.assertTrue(any("ChogumiScrollGuardedLongPressRecognizer" in h for h in pres_hits), pres_hits)
+        self.assertTrue(any("ChogumiFloorTouchGate" in h for h in pres_hits), pres_hits)
         self.assertTrue(any("func chogumiScrollSafeLongPress(" in h for h in pres_hits), pres_hits)
 
     def test_guards_own_index_collect_hiding_and_web_uncollect_fallback(self) -> None:

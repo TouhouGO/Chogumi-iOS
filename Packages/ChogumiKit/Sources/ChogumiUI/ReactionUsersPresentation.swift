@@ -330,7 +330,7 @@ public struct ReactionUsersSheetProjection: Equatable, Hashable, Sendable {
 public final class ChogumiLongPressInterceptingTouchView: UIView, UIGestureRecognizerDelegate {
     public var onTap: (@MainActor () -> Void)? {
         didSet {
-            tapRecognizer.isEnabled = onTap != nil
+            updateTapRecognizerEnabled()
         }
     }
 
@@ -340,7 +340,26 @@ public final class ChogumiLongPressInterceptingTouchView: UIView, UIGestureRecog
         }
     }
 
+    /// 为 `true` 时即使当前禁用/无短按动作（例如贴贴写请求进行中），仍保持短按识别器拦截并通知 `floorTouchGate`，
+    /// 避免二次点击穿透贴贴芯片或投票选项触发父楼层回复。
+    public var absorbsTapWhenDisabled: Bool = true {
+        didSet {
+            updateTapRecognizerEnabled()
+        }
+    }
+
+    public weak var floorTouchGate: ChogumiFloorTouchGate? {
+        didSet {
+            if oldValue !== floorTouchGate, !ownedTouchIDs.isEmpty {
+                oldValue?.cancelChildTouches(ids: ownedTouchIDs)
+                ownedTouchIDs.removeAll()
+            }
+        }
+    }
+
     public var onPressingChanged: (@MainActor (Bool) -> Void)?
+
+    private var ownedTouchIDs: Set<ObjectIdentifier> = []
 
     private lazy var tapRecognizer: UITapGestureRecognizer = {
         let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
@@ -370,6 +389,8 @@ public final class ChogumiLongPressInterceptingTouchView: UIView, UIGestureRecog
         addGestureRecognizer(longPressRecognizer)
         addGestureRecognizer(tapRecognizer)
         tapRecognizer.require(toFail: longPressRecognizer)
+        updateTapRecognizerEnabled()
+        longPressRecognizer.isEnabled = onLongPress != nil
     }
 
     @available(*, unavailable)
@@ -377,8 +398,25 @@ public final class ChogumiLongPressInterceptingTouchView: UIView, UIGestureRecog
         fatalError("init(coder:) has not been implemented")
     }
 
+    private func updateTapRecognizerEnabled() {
+        tapRecognizer.isEnabled = onTap != nil || absorbsTapWhenDisabled
+    }
+
+    override public func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        if newWindow == nil {
+            releaseOwnedTouches()
+        }
+    }
+
     override public func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
+        let now = CommitClock.nowNanos()
+        for touch in touches {
+            let touchID = ObjectIdentifier(touch)
+            ownedTouchIDs.insert(touchID)
+            floorTouchGate?.beginChildTouch(id: touchID, nowNanos: now)
+        }
         if onTap != nil || onLongPress != nil {
             onPressingChanged?(true)
         }
@@ -386,17 +424,35 @@ public final class ChogumiLongPressInterceptingTouchView: UIView, UIGestureRecog
 
     override public func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesEnded(touches, with: event)
-        onPressingChanged?(false)
+        finishTouches(touches)
     }
 
     override public func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesCancelled(touches, with: event)
+        finishTouches(touches)
+    }
+
+    private func finishTouches(_ touches: Set<UITouch>) {
+        let now = CommitClock.nowNanos()
+        for touch in touches {
+            let touchID = ObjectIdentifier(touch)
+            ownedTouchIDs.remove(touchID)
+            floorTouchGate?.endChildTouch(id: touchID, nowNanos: now)
+        }
+        onPressingChanged?(false)
+    }
+
+    private func releaseOwnedTouches() {
+        guard !ownedTouchIDs.isEmpty else { return }
+        floorTouchGate?.cancelChildTouches(ids: ownedTouchIDs)
+        ownedTouchIDs.removeAll()
         onPressingChanged?(false)
     }
 
     @objc
     private func handleTap(_ recognizer: UITapGestureRecognizer) {
         guard recognizer.state == .ended else { return }
+        floorTouchGate?.recordChildTapFired(nowNanos: CommitClock.nowNanos())
         onPressingChanged?(false)
         onTap?()
     }
@@ -404,9 +460,13 @@ public final class ChogumiLongPressInterceptingTouchView: UIView, UIGestureRecog
     @objc
     private func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
         if recognizer.state == .began {
+            floorTouchGate?.recordChildLongPress(nowNanos: CommitClock.nowNanos())
             onPressingChanged?(false)
             onLongPress?()
         } else if recognizer.state == .ended || recognizer.state == .cancelled || recognizer.state == .failed {
+            if recognizer.state == .ended {
+                floorTouchGate?.recordChildLongPress(nowNanos: CommitClock.nowNanos())
+            }
             onPressingChanged?(false)
         }
     }
@@ -416,14 +476,22 @@ public final class ChogumiLongPressInterceptingTouchView: UIView, UIGestureRecog
         shouldReceive touch: UITouch
     ) -> Bool {
         if gestureRecognizer === longPressRecognizer {
-            return ChogumiScrollSafeLongPressInspector.shouldReceiveTouch(
+            let allowed = ChogumiScrollSafeLongPressInspector.shouldReceiveTouch(
                 touch,
                 for: gestureRecognizer
             )
+            if allowed {
+                floorTouchGate?.recordChildTouchReceived(nowNanos: CommitClock.nowNanos())
+            }
+            return allowed
         }
         if gestureRecognizer === tapRecognizer {
-            return !ChogumiScrollSafeLongPressInspector.isTouchOnScrollIndicator(touch)
+            let allowed = !ChogumiScrollSafeLongPressInspector.isTouchOnScrollIndicator(touch)
                 && !ChogumiScrollSafeLongPressInspector.hasActivelyScrollingAncestor(from: self)
+            if allowed {
+                floorTouchGate?.recordChildTouchReceived(nowNanos: CommitClock.nowNanos())
+            }
+            return allowed
         }
         return true
     }
@@ -445,9 +513,23 @@ public final class ChogumiLongPressInterceptingTouchView: UIView, UIGestureRecog
         if otherGestureRecognizer === tapRecognizer || otherGestureRecognizer === longPressRecognizer {
             return false
         }
-        return ChogumiScrollSafeLongPressInspector.shouldRecognizeSimultaneously(
+        return ChogumiScrollSafeLongPressInspector.shouldReactionTouchRecognizeSimultaneously(
             gestureRecognizer,
+            isLongPress: gestureRecognizer === longPressRecognizer,
             with: otherGestureRecognizer
+        )
+    }
+
+    public func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        guard gestureRecognizer.isEnabled else { return false }
+        if otherGestureRecognizer === tapRecognizer || otherGestureRecognizer === longPressRecognizer {
+            return false
+        }
+        return ChogumiScrollSafeLongPressInspector.shouldReactionTouchBeRequiredToFail(
+            by: otherGestureRecognizer
         )
     }
 }
@@ -457,15 +539,20 @@ public struct ChogumiReactionTouchOverlay: UIViewRepresentable {
     public let onTap: (@MainActor () -> Void)?
     public let onLongPress: (@MainActor () -> Void)?
     public var onPressingChanged: (@MainActor (Bool) -> Void)?
+    public var absorbsTapWhenDisabled: Bool
+
+    @Environment(\.chogumiFloorTouchGate) private var floorTouchGate
 
     public init(
         onTap: (@MainActor () -> Void)?,
         onLongPress: (@MainActor () -> Void)?,
-        onPressingChanged: (@MainActor (Bool) -> Void)? = nil
+        onPressingChanged: (@MainActor (Bool) -> Void)? = nil,
+        absorbsTapWhenDisabled: Bool = true
     ) {
         self.onTap = onTap
         self.onLongPress = onLongPress
         self.onPressingChanged = onPressingChanged
+        self.absorbsTapWhenDisabled = absorbsTapWhenDisabled
     }
 
     public func makeUIView(context: Context) -> ChogumiLongPressInterceptingTouchView {
@@ -473,6 +560,8 @@ public struct ChogumiReactionTouchOverlay: UIViewRepresentable {
         view.onTap = onTap
         view.onLongPress = onLongPress
         view.onPressingChanged = onPressingChanged
+        view.absorbsTapWhenDisabled = absorbsTapWhenDisabled
+        view.floorTouchGate = floorTouchGate
         return view
     }
 
@@ -480,6 +569,8 @@ public struct ChogumiReactionTouchOverlay: UIViewRepresentable {
         uiView.onTap = onTap
         uiView.onLongPress = onLongPress
         uiView.onPressingChanged = onPressingChanged
+        uiView.absorbsTapWhenDisabled = absorbsTapWhenDisabled
+        uiView.floorTouchGate = floorTouchGate
     }
 }
 #endif

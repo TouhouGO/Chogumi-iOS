@@ -401,6 +401,7 @@ private struct CommentFloorItemView: View {
     @State private var floorSize: CGSize = .zero
     @State private var popoverHapticTrigger = 0
     @State private var reactionHapticTrigger = 0
+    @State private var floorTouchGate = ChogumiFloorTouchGate()
 
     @Environment(\.openURL) private var environmentOpenURL
     @Environment(\.commentModerationController) private var moderationController
@@ -538,6 +539,7 @@ private struct CommentFloorItemView: View {
             }
         }
         .contentShape(.rect)
+        .environment(\.chogumiFloorTouchGate, floorTouchGate)
         .onGeometryChange(for: CGSize.self) { proxy in
             proxy.size
         } action: { newSize in
@@ -549,6 +551,7 @@ private struct CommentFloorItemView: View {
         .modifier(
             CommentFloorGestureModifier(
                 canTapToReply: canTapToReply,
+                floorTouchGate: floorTouchGate,
                 onTapReply: triggerReply,
                 onLongPress: { localPoint, viewportY, viewportHeight in
                     openPopover(
@@ -826,6 +829,7 @@ private struct CommentFloorItemView: View {
 
 private struct CommentFloorGestureModifier: ViewModifier {
     let canTapToReply: Bool
+    let floorTouchGate: ChogumiFloorTouchGate
     let onTapReply: @MainActor () -> Void
     let onLongPress: @MainActor (CGPoint?, CGFloat?, CGFloat) -> Void
 
@@ -867,10 +871,14 @@ private struct CommentFloorGestureModifier: ViewModifier {
 
         if canTapToReply {
             withLongPress.onTapGesture {
+                let now = CommitClock.nowNanos()
                 if ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress(
                     lastLongPressNanos: lastLongPressNanos,
-                    nowNanos: CommitClock.nowNanos()
+                    nowNanos: now
                 ) {
+                    return
+                }
+                if floorTouchGate.shouldSuppressFloorTap(nowNanos: now) {
                     return
                 }
                 onTapReply()
@@ -1285,23 +1293,23 @@ private struct CommentFloorReactionChipView: View {
         .opacity(isPressed ? ChogumiControlMetrics.pressedButtonOpacity : 1.0)
         .contentShape(.capsule)
         .overlay {
-            if hasAnyInteraction {
-                #if canImport(UIKit)
-                ChogumiReactionTouchOverlay(
-                    onTap: tapHandler,
-                    onLongPress: longPressHandler,
-                    onPressingChanged: { pressing in
-                        isPressed = pressing
-                    }
-                )
-                #else
-                Color.clear
-                    .contentShape(.capsule)
-                    .onTapGesture {
-                        tapHandler?()
-                    }
-                #endif
-            }
+            #if canImport(UIKit)
+            ChogumiReactionTouchOverlay(
+                onTap: tapHandler,
+                onLongPress: longPressHandler,
+                onPressingChanged: { pressing in
+                    isPressed = pressing
+                }
+            )
+            .padding(-CommentFloorMetrics.reactionChipHitExpansion)
+            #else
+            Color.clear
+                .contentShape(.capsule)
+                .padding(-CommentFloorMetrics.reactionChipHitExpansion)
+                .onTapGesture {
+                    tapHandler?()
+                }
+            #endif
         }
         .sensoryFeedback(.selection, trigger: showUsersHapticTrigger)
         .accessibilityElement(children: .ignore)
