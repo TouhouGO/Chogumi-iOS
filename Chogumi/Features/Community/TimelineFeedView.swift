@@ -2,7 +2,7 @@ import ChogumiModel
 import ChogumiUI
 import SwiftUI
 
-// MARK: - 好友动态时间线视图（圈子「动态」频道唯一实现，直铺根滚动视图享 iOS 26 顶部羽化出血）
+// MARK: - 好友 / 全站动态时间线视图（圈子「动态」频道唯一实现，游客默认直看全站动态，直铺根滚动视图享 iOS 26 顶部羽化出血）
 
 struct TimelineFeedView: View {
     @Bindable var model: TimelineViewModel
@@ -25,30 +25,11 @@ struct TimelineFeedView: View {
         let userGroups = model.groupedActiveUsers
         let isScanning = model.isScanningActive
 
-        Group {
-            if !container.isAuthenticated {
-                PageStateScrollStage(canvasColor: nil) {
-                    PageStatusView(
-                        state: PageState<Never>.unauthenticated(
-                            PageStateCopy(
-                                title: "查看好友最新动态",
-                                message: "登录 bgm.tv 账号后即可浏览好友的收藏、追番进度与吐槽动态。",
-                                primaryActionTitle: SignInPrompt.defaultActionTitle
-                            )
-                        ),
-                        onPrimaryAction: {
-                            container.requestLogin()
-                        }
-                    )
-                }
-            } else {
-                feedScrollContainer(
-                    feed: feed,
-                    userGroups: userGroups,
-                    isScanning: isScanning
-                )
-            }
-        }
+        feedScrollContainer(
+            feed: feed,
+            userGroups: userGroups,
+            isScanning: isScanning
+        )
         .sheet(
             item: Binding(
                 get: { model.activeDetailItem },
@@ -144,6 +125,8 @@ struct TimelineFeedView: View {
                 )
                 .padding(.top, ChogumiSpacing.xl)
             } else {
+                let isAllSite = model.effectiveFeedScope == .all
+                let scopeLabel = isAllSite ? "全站动态" : "好友动态"
                 let resetAction: (@MainActor () -> Void)? = model.filter == .all
                     ? nil
                     : { @MainActor in
@@ -158,11 +141,11 @@ struct TimelineFeedView: View {
                 EmptyWireframeView(
                     style: .card,
                     title: model.filter == .all
-                        ? "好友还没有新动态"
+                        ? (isAllSite ? "全站暂时没有新动态" : "好友还没有新动态")
                         : "暂无「\(model.filter.displayLabel)」动态",
                     message: model.filter == .all
-                        ? "好友最近还没有新动态。"
-                        : "好友动态里暂无「\(model.filter.displayLabel)」记录。",
+                        ? (isAllSite ? "稍后下拉刷新看看全站最新动向。" : "好友最近还没有新动态，可在左上角切换「全站动态」。")
+                        : "\(scopeLabel)里暂无「\(model.filter.displayLabel)」记录。",
                     actionTitle: model.filter == .all ? nil : "查看全部动态",
                     action: resetAction
                 )
@@ -180,7 +163,7 @@ struct TimelineFeedView: View {
                     }
                     TimelineAuthorGroupCardView(
                         group: group,
-                        showsFriendBadge: false,
+                        showsFriendBadge: model.showsFriendBadge(for: group.uid),
                         container: container,
                         navigation: navigation,
                         detailZoomNamespace: detailTransitionNamespace,

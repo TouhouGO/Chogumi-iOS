@@ -151,6 +151,20 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
     "Chogumi/Features/Progress/ProgressScreen.swift": [
         ("ChogumiWheelPagerScrollStore", "progress screen must persist status scroll positions outside transient pager slots via `ChogumiWheelPagerScrollStore`"),
         ("chogumiWheelPagerScrollPosition", "progress status slots must bind scroll position via `.chogumiWheelPagerScrollPosition`"),
+        ("router.rootTabRetapEvent", "progress screen must observe `router.rootTabRetapEvent` to scroll to top / refresh on bottom tab re-tap"),
+        ("onReselectCurrent:", "progress WheelCapsulePicker must handle center-slot re-tap to scroll to top / refresh"),
+    ],
+    "Chogumi/Features/Today/TodayScreen.swift": [
+        ("ChogumiWheelPagerScrollStore", "today screen must track vertical scroll offset via `ChogumiWheelPagerScrollStore` for bottom tab re-tap scroll-to-top / refresh"),
+        ("router.rootTabRetapEvent", "today screen must observe `router.rootTabRetapEvent` to scroll to top / refresh on bottom tab re-tap"),
+    ],
+    "Chogumi/Features/Explore/ExploreScreen.swift": [
+        ("router.rootTabRetapEvent", "explore screen must observe `router.rootTabRetapEvent` to scroll to top / refresh on bottom tab re-tap"),
+        ("onReselectCurrent:", "explore WheelCapsulePicker must handle center-slot re-tap to scroll to top / refresh"),
+    ],
+    "Chogumi/Navigation/AppRouter.swift": [
+        ("struct RootTabRetapEvent", "AppRouter must expose monotonic `RootTabRetapEvent` for bottom tab bar re-tap scroll-to-top / refresh"),
+        ("func requestRootTabRetap(", "AppRouter must expose `requestRootTabRetap(for:)`"),
     ],
     "Chogumi/Features/Search/SearchGlobalResultsStageView.swift": [
         ("ChogumiWheelPagerScrollStore", "search results must persist sort scroll positions outside transient pager slots via `ChogumiWheelPagerScrollStore`"),
@@ -194,6 +208,7 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("ChogumiDetachedTabSyncPolicy.resolveUpdate(", "tab bar controller must delegate structural vs in-place detached tab decisions to tested `ChogumiDetachedTabSyncPolicy`"),
         ("ChogumiRootTabBarSafeAreaPolicy", "tab bar controller must stabilize all 4 root tabs' bottom safe area across subpage push/pop tabBar hide/reveal via `ChogumiRootTabBarSafeAreaPolicy`"),
         ("RootTabBarSafeAreaStabilizer", "TabStackHostView must attach `RootTabBarSafeAreaStabilizer` to `registry.rootView` so centered root states never shift +/-24.7pt when UITabBar hides/reveals"),
+        ("requestRootTabRetap(for:", "tab bar controller must emit `router.requestRootTabRetap(for:)` when re-tapping an already-at-root tab"),
     ],
     "Chogumi/Navigation/AppDestinationRegistry.swift": [
         ("customIdentity", "destination registry must expose `customIdentity` (nil for default production registry) so `NativeTabBarController` skips redundant `host.rootView` swaps"),
@@ -206,6 +221,11 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
     "Packages/ChogumiKit/Sources/ChogumiUI/WheelPagerStage.swift": [
         ("ChogumiWheelSwipeMath.slotBaseOffsetX", "wheel pager stage must compute static per-slot base offsets via `ChogumiWheelSwipeMath.slotBaseOffsetX` inside a non-animated `.transaction(_:body:)`"),
         ("ChogumiWheelSwipeMath.trackOffsetX", "wheel pager stage must apply rigid carousel drag displacement at the outer `ZStack` via `ChogumiWheelSwipeMath.trackOffsetX`"),
+        ("public enum ChogumiRootTabRetapPolicy", "wheel pager stage must expose pure testable `ChogumiRootTabRetapPolicy` for single-tap scroll-to-top and top/double-tap refresh"),
+        ("public func isScrolledDown(for", "ChogumiWheelPagerScrollStore must expose `isScrolledDown(for:)` for deterministic retap scroll-to-top decisions"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiUI/WheelCapsulePicker.swift": [
+        ("onReselectCurrent", "WheelCapsulePicker must expose `onReselectCurrent` so tapping the active center slot triggers scroll-to-top / refresh"),
     ],
     # S8: Zero-flicker mono & user portrait/avatar upgrade (frame-0 cache hit + neutral loading skeleton, crest only on failure/empty)
     "Packages/ChogumiKit/Sources/ChogumiNetwork/BgmWeb.swift": [

@@ -37,6 +37,8 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("pin.fill", "ChogumiGroupIconView must use semantic pin.fill badge for pinned groups"),
     ],
     "Packages/ChogumiKit/Sources/ChogumiUI/TimelinePresentation.swift": [
+        ("public enum TimelineFeedScope:", "Circle Timeline Friends/All scope policy must live in pure testable TimelineFeedScope"),
+        ("public struct TimelineDetailContentPresentation:", "Timeline detail full-body and multi-target projection must live in pure testable TimelineDetailContentPresentation"),
         ("public func mergeConsecutiveTimelineItems", "consecutive single-episode merge pure function must live in TimelinePresentation.swift"),
         ("public func groupConsecutiveTimelineByUser", "consecutive user grouping pure function must live in TimelinePresentation.swift"),
         ("public enum TimelineScanBudget", "400-item scan budget state machine must live in TimelinePresentation.swift"),
@@ -65,10 +67,14 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
     ],
     "Chogumi/Features/Community/CircleScreen.swift": [
         ("WheelCapsulePicker", "CircleScreen must mount centered 3-slot cyclic WheelCapsulePicker"),
+        ("onReselectCurrent:", "CircleScreen WheelCapsulePicker must handle re-tapping the active channel to scroll to top / refresh"),
+        ("router.rootTabRetapEvent", "CircleScreen must observe router.rootTabRetapEvent to scroll to top / refresh on bottom tab re-tap"),
         ("ChogumiWheelPagerStage", "CircleScreen must mount shared ChogumiWheelPagerStage"),
         ("ChogumiWheelPagerScrollStore", "CircleScreen must keep per-channel scroll memory in ChogumiWheelPagerScrollStore"),
         (".chogumiWheelPagerScrollPosition(", "CircleScreen channels must bind scroll memory via chogumiWheelPagerScrollPosition"),
         ("TimelineFeedView(", "CircleScreen timeline channel must reuse shared TimelineFeedView"),
+        ("TimelineFeedScope.shouldHighlightFilterIcon(", "CircleScreen timeline top-left filter icon tint must delegate to TimelineFeedScope.shouldHighlightFilterIcon"),
+        ("selectFeedScope(", "CircleScreen timeline top-left Menu must switch between Friends and All-site timeline scopes via selectFeedScope"),
         ("ChogumiGroupIconView", "CircleScreen MyGroupsDock must reuse ChogumiGroupIconView"),
         ("GroupTopicComposerSheet(", "CircleScreen detached compose orb on Groups/Rakuen must open shared GroupTopicComposerSheet"),
         ("line.3.horizontal.decrease", "CircleScreen Timeline & Rakuen filters must live in top-left semantic icon Menu"),
@@ -103,9 +109,11 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("ChogumiGroupIconView", "TimelineRowView group targets must reuse ChogumiGroupIconView"),
         ("CommentSmileyGraphicView", "TimelineRowView inline reaction signals must reuse CommentSmileyGraphicView"),
         ("SubjectPoster", "TimelineRowView subject and strip shapes must reuse SubjectPoster"),
+        ("subjectPosterJumpButton(", "TimelineRowView subject rows must isolate subject-jump Button strictly to the cover poster so tapping titles, trailing whitespace, or short quotes opens timeline detail"),
         (".scrollClipDisabled()", "TimelineRowView batch poster strip must disable clip"),
     ],
     "Chogumi/Features/Community/TimelineDetailSheetView.swift": [
+        ("TimelineDetailContentPresentation.resolve(", "TimelineDetailSheetView must project full BBCode body and all targets via TimelineDetailContentPresentation.resolve"),
         ("ChogumiCommentFloorView", "TimelineDetailSheetView replies must reuse ChogumiCommentFloorView"),
         ("CommentFloorReactionsRowView", "TimelineDetailSheetView must reuse CommentFloorReactionsRowView"),
         ("ChogumiReactionPickerGridView", "TimelineDetailSheetView must reuse ChogumiReactionPickerGridView"),
@@ -116,7 +124,9 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("isTurnstilePresented: $model.isDetailReplyTurnstilePresented", "TimelineDetailSheetView replies must present visible TurnstileChallengeSheet inside ChogumiReplyThumbDock composer sheet"),
     ],
     "Chogumi/Features/Community/TimelineViewModel.swift": [
-        ("TimelineQuery(mode: .friends)", "TimelineViewModel must lock to Friends-only timeline stream"),
+        ("TimelineFeedScope.resolvedScope(", "TimelineViewModel must resolve effective Friends/All scope via TimelineFeedScope.resolvedScope (guests default to .all)"),
+        ("TimelineFeedScope.showsFriendBadge(", "TimelineViewModel must derive all-site friend badge visibility via TimelineFeedScope.showsFriendBadge"),
+        ("friendsRepository.changes()", "TimelineViewModel must observe FriendsRepository.changes() for all-site friend badges"),
         ("TimelineScanBudget.shouldInvokeLoadMore(", "TimelineViewModel scan loop must use TimelineScanBudget.shouldInvokeLoadMore so explicit retries clear loadMoreError"),
         ("detailSessionGeneration", "TimelineViewModel must isolate async detail reply and reaction completions via detailSessionGeneration"),
         ("replyDraftGate.reset()", "TimelineViewModel must reset replyDraftGate after targeted reply submit before restoring main draft"),
@@ -194,14 +204,11 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (re.compile(r"case\s+\.timeline\s*:\s*EmptyView\s*\(\s*\)"), "CircleScreen trailingActionButton must keep MyTopics icon across all 3 channels (.timeline, .groups, .rakuen) when authenticated"),
     ],
     "Chogumi/Features/Community/TimelineFeedView.swift": [
-        (re.compile(r"\bChogumiUnderlineTabStrip\b"), "TimelineFeedView is Friends-only with top-left filter Menu so root ScrollView gets soft top feathered bleed"),
+        (re.compile(r"\bChogumiUnderlineTabStrip\b"), "TimelineFeedView scope/category switch belongs strictly in top-left filter Menu so root ScrollView gets soft top feathered bleed"),
     ],
     "Chogumi/Features/Community/TimelineRowView.swift": [
         (re.compile(r"\bTimelineLayoutMetrics\.groupCardRadius\b"), "TimelineRowView must stay frameless on canvas without floating white boxed cards"),
         (re.compile(r"\bTimelineLayoutMetrics\.quoteWellRadius\b"), "TimelineRowView must use flush-left vertical bar quotes instead of recessed gray boxes"),
-    ],
-    "Chogumi/Features/Community/TimelineViewModel.swift": [
-        (re.compile(r"\ballFeed\b"), "TimelineViewModel must remain Friends-only without all-site feed state"),
     ],
     "Chogumi/Features/Community/GroupDetailScreen.swift": [
         (re.compile(r"\.safeAreaBar\(\s*edge\s*:\s*\.bottom\b"), "GroupDetailScreen floating compose orb must use safeAreaInset, never full-width safeAreaBar"),
@@ -212,6 +219,7 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
     ],
     "Chogumi/Features/Community/TimelineDetailSheetView.swift": [
         (re.compile(r"\.safeAreaBar\(\s*edge\s*:\s*\.bottom\b"), "TimelineDetailSheetView reply dock must use safeAreaInset, never full-width safeAreaBar"),
+        (re.compile(r"\bText\s*\(\s*verbatim\s*:\s*target\.description\b"), "TimelineDetailSheetView must never truncate target.description as plain Text inside jump card; render full BBCode body via TimelineDetailContentPresentation"),
     ],
     "Chogumi/Navigation/AppDestinationRegistry.swift": [
         (re.compile(r"\bCircleShellPlaceholderRoot\b"), "dead CircleShellPlaceholderRoot must be removed once CircleScreen is wired"),

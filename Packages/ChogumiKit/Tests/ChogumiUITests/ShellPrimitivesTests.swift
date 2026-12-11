@@ -1122,6 +1122,87 @@ final class ShellPrimitivesTests: XCTestCase {
         )
     }
 
+    // MARK: - Root Tab Retap Scroll-To-Top / Refresh Policy & Scroll Store
+
+    func testRootTabRetapPolicyCoversScrollToTopDoubleTapRefreshAndCooldown() {
+        var tracker = ChogumiRootTabRetapTracker()
+
+        // 1. Single tap while scrolled down -> scroll to top only.
+        XCTAssertEqual(
+            tracker.resolve(isScrolledDown: true, now: 10.0),
+            .scrollToTop
+        )
+        XCTAssertFalse(tracker.isRefreshing)
+
+        // 2. Rapid second tap within doubleTapWindow (0.55s) while still scrolled down -> scrollToTopAndRefresh.
+        XCTAssertEqual(
+            tracker.resolve(isScrolledDown: true, now: 10.30),
+            .scrollToTopAndRefresh
+        )
+        XCTAssertTrue(tracker.isRefreshing)
+
+        // 3. Re-tap while refresh is in flight -> ignore at top, or scrollToTop-only if scrolled down.
+        XCTAssertEqual(
+            tracker.resolve(isScrolledDown: false, now: 10.45),
+            .ignore
+        )
+        XCTAssertEqual(
+            tracker.resolve(isScrolledDown: true, now: 10.45),
+            .scrollToTop
+        )
+
+        // 4. Refresh completes, but still inside refreshCooldown (0.80s since 10.30) -> ignore at top.
+        tracker.finishRefreshing()
+        XCTAssertEqual(
+            tracker.resolve(isScrolledDown: false, now: 10.90),
+            .ignore
+        )
+
+        // 5. After refreshCooldown expires at top -> refresh immediately.
+        XCTAssertEqual(
+            tracker.resolve(isScrolledDown: false, now: 11.20),
+            .refresh
+        )
+        XCTAssertTrue(tracker.isRefreshing)
+        tracker.finishRefreshing()
+
+        // 6. Resetting tap history clears double-tap memory across channel switches.
+        XCTAssertEqual(
+            tracker.resolve(isScrolledDown: true, now: 20.0),
+            .scrollToTop
+        )
+        tracker.resetTapHistory()
+        XCTAssertEqual(
+            tracker.resolve(isScrolledDown: true, now: 20.20),
+            .scrollToTop
+        )
+    }
+
+    @MainActor
+    func testWheelPagerScrollStoreIsScrolledDownTracksOffsetAndReset() {
+        let store = ChogumiWheelPagerScrollStore<String>()
+        let token = store.registerActiveSlot(for: "timeline")
+
+        XCTAssertFalse(store.isScrolledDown(for: "timeline"))
+
+        store.recordScrolledOffset(0.5, for: "timeline", token: token)
+        XCTAssertFalse(store.isScrolledDown(for: "timeline"))
+
+        store.recordScrolledOffset(120, for: "timeline", token: token)
+        XCTAssertTrue(store.isScrolledDown(for: "timeline"))
+        XCTAssertFalse(store.isScrolledDown(for: "groups"))
+
+        store.scrollToTop(for: "timeline", animated: true)
+        XCTAssertFalse(store.isScrolledDown(for: "timeline"))
+        XCTAssertEqual(store.scrollToTopRequest?.item, "timeline")
+        XCTAssertEqual(store.scrollToTopRequest?.animated, true)
+
+        store.recordScrolledOffset(240, for: "timeline", token: token)
+        XCTAssertTrue(store.isScrolledDown(for: "timeline"))
+        store.resetAll()
+        XCTAssertFalse(store.isScrolledDown(for: "timeline"))
+    }
+
     // MARK: - Synthetic GIF Helpers
 
     private func makeSolidCGImage(width: Int, height: Int, r: UInt8, g: UInt8, b: UInt8) throws -> CGImage {

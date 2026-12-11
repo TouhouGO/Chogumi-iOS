@@ -4,6 +4,12 @@ import Foundation
 import Observation
 import SwiftUI
 
+/// 顶层底栏复点脉冲事件：当前标签已位于根页且用户再次轻点底栏图标时单调递增。
+nonisolated struct RootTabRetapEvent: Equatable, Hashable, Sendable {
+    let id: UInt64
+    let tab: AppTab
+}
+
 /// 顶层标签页右下角独立分离浮钮的语义角色（与原生 `UITabBarController` 胶囊并排）。
 nonisolated enum AppTabDetachedAction: Equatable, Hashable, Sendable {
     case none
@@ -401,6 +407,9 @@ final class AppRouter {
     private(set) var pendingCircleChannel: CircleChannel?
     /// 圈子底栏右侧独立撰写浮钮点击脉冲令牌：由 `CircleScreen` 消费，按当前频道分别拉起发动态或选小组发帖。
     private(set) var circleComposeRequestToken: UUID?
+    /// 顶层底栏已在根页时再次轻点当前标签的单调脉冲事件：驱动四个根标签平滑回顶或刷新。
+    private(set) var rootTabRetapEvent: RootTabRetapEvent?
+    @ObservationIgnored private var nextRootTabRetapId: UInt64 = 0
     /// 探索页当前选中的作品类型。
     var exploreSelectedType: SubjectType = .anime
     /// 探索页点击底栏搜索浮钮是否默认进入「全部」空闲搜索舞台（`false` 默认进入当前分类激活搜索）。
@@ -685,6 +694,14 @@ final class AppRouter {
         let token = circleComposeRequestToken
         circleComposeRequestToken = nil
         return token
+    }
+
+    /// 当前标签已处于根页时再次轻点底栏图标：派发单调复点脉冲给对应根标签回顶或刷新。
+    func requestRootTabRetap(for tab: AppTab) {
+        guard selectedTab == tab else { return }
+        hasUserInteractedDuringLaunch = true
+        nextRootTabRetapId &+= 1
+        rootTabRetapEvent = RootTabRetapEvent(id: nextRootTabRetapId, tab: tab)
     }
 
     /// 切换至「圈子」标签、退回其根页并定位到指定频道（如由「今日」好友动态直达圈子「动态」频道）。

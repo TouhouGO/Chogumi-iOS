@@ -465,7 +465,11 @@ struct TimelineEntryBodyView: View {
 
         case .titleCard:
             if let target = item.targets.first {
-                titleTargetBlock(target: target, itemText: item.text)
+                titleTargetBlock(
+                    target: target,
+                    itemText: item.text,
+                    symbolName: presentation.symbolName
+                )
             } else {
                 statusTextContent(item: item)
             }
@@ -532,96 +536,111 @@ struct TimelineEntryBodyView: View {
             || !subItemTimeText.isEmpty
 
         return VStack(alignment: .leading, spacing: ChogumiSpacing.xs) {
-            // 先作品：40×54pt 封面与两行信息光学居中，零底部悬空
-            Button {
-                if let subject {
-                    navigation.onOpenSubject(subject.id)
-                } else {
-                    navigation.openRawURL(target.url, fallbackOpenURL: fallbackOpenURL)
-                }
-            } label: {
-                HStack(alignment: .center, spacing: 10) {
-                    SubjectPoster(
-                        rawURL: coverURL,
-                        quality: container.preferences?.coverQuality ?? .default,
-                        cornerRadius: TimelineLayoutMetrics.subjectPosterCornerRadius,
-                        aspectRatio: TimelineLayoutMetrics.subjectPosterSize.width
-                            / TimelineLayoutMetrics.subjectPosterSize.height,
-                        showsBorder: true,
-                        maxPixelSize: 160
-                    ) {
-                        EmptyView()
-                    }
-                    .frame(
-                        width: TimelineLayoutMetrics.subjectPosterSize.width,
-                        height: TimelineLayoutMetrics.subjectPosterSize.height
-                    )
+            // 先作品：仅左侧 40×54pt 封面承载跳转作品热区，右侧标题/元信息/留白与下方评语均打开动态详情
+            HStack(alignment: .center, spacing: 10) {
+                subjectPosterJumpButton(
+                    subject: subject,
+                    target: target,
+                    coverURL: coverURL,
+                    displayTitle: displayTitle
+                )
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(verbatim: displayTitle)
-                            .font(ChogumiTypography.body.weight(.semibold))
-                            .foregroundStyle(ChogumiColors.inkPrimary)
-                            .lineLimit(1)
-                            .multilineTextAlignment(.leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: displayTitle)
+                        .font(ChogumiTypography.body.weight(.semibold))
+                        .foregroundStyle(ChogumiColors.inkPrimary)
+                        .lineLimit(1)
+                        .multilineTextAlignment(.leading)
 
-                        if hasMetaLine {
-                            HStack(alignment: .center, spacing: ChogumiSpacing.xs) {
-                                if showsInlineVerbTag {
-                                    Text(verbatim: presentation.verbLabel)
-                                        .font(ChogumiTypography.badge.weight(.semibold))
-                                        .foregroundStyle(presentation.tone.foregroundColor)
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
-                                }
-
-                                if !segmentSummary.isEmpty {
-                                    Text(verbatim: segmentSummary)
-                                        .font(ChogumiTypography.meta.monospacedDigit())
-                                        .foregroundStyle(ChogumiColors.inkSecondary)
-                                        .lineLimit(1)
-                                }
-
-                                if let ratingValue {
-                                    HStack(spacing: 2) {
-                                        Image(systemName: "star.fill")
-                                            .font(ChogumiTypography.badge)
-                                            .foregroundStyle(ChogumiColors.ratingStar)
-                                            .accessibilityHidden(true)
-                                        Text(verbatim: String(format: "%.0f", ratingValue))
-                                            .font(ChogumiTypography.badge.weight(.semibold).monospacedDigit())
-                                            .foregroundStyle(ChogumiColors.warning)
-                                    }
+                    if hasMetaLine {
+                        HStack(alignment: .center, spacing: ChogumiSpacing.xs) {
+                            if showsInlineVerbTag {
+                                Text(verbatim: presentation.verbLabel)
+                                    .font(ChogumiTypography.badge.weight(.semibold))
+                                    .foregroundStyle(presentation.tone.foregroundColor)
+                                    .lineLimit(1)
                                     .fixedSize(horizontal: true, vertical: false)
-                                    .accessibilityElement(children: .ignore)
-                                    .accessibilityLabel(Text(verbatim: "评分 \(String(format: "%.0f", ratingValue)) 分"))
-                                }
+                            }
 
-                                if hasInlineSignals {
-                                    inlineCompactSignals(item: item, reactions: activeReactions)
-                                }
+                            if !segmentSummary.isEmpty {
+                                Text(verbatim: segmentSummary)
+                                    .font(ChogumiTypography.meta.monospacedDigit())
+                                    .foregroundStyle(ChogumiColors.inkSecondary)
+                                    .lineLimit(1)
+                            }
 
-                                if !subItemTimeText.isEmpty {
-                                    Spacer(minLength: ChogumiSpacing.xs)
-                                    Text(verbatim: subItemTimeText)
-                                        .font(ChogumiTypography.badge.monospacedDigit())
-                                        .foregroundStyle(ChogumiColors.inkTertiary)
-                                        .lineLimit(1)
-                                        .fixedSize(horizontal: true, vertical: false)
+                            if let ratingValue {
+                                HStack(spacing: 2) {
+                                    Image(systemName: "star.fill")
+                                        .font(ChogumiTypography.badge)
+                                        .foregroundStyle(ChogumiColors.ratingStar)
+                                        .accessibilityHidden(true)
+                                    Text(verbatim: String(format: "%.0f", ratingValue))
+                                        .font(ChogumiTypography.badge.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(ChogumiColors.warning)
                                 }
+                                .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(Text(verbatim: "评分 \(String(format: "%.0f", ratingValue)) 分"))
+                            }
+
+                            if hasInlineSignals {
+                                inlineCompactSignals(item: item, reactions: activeReactions)
+                            }
+
+                            if !subItemTimeText.isEmpty {
+                                Spacer(minLength: ChogumiSpacing.xs)
+                                Text(verbatim: subItemTimeText)
+                                    .font(ChogumiTypography.badge.monospacedDigit())
+                                    .foregroundStyle(ChogumiColors.inkTertiary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                         }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .contentShape(.rect)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(.plain)
 
             // 评语置于封面下方，2pt 竖线左缘与封面左缘、作者名严格齐平（x = 64pt）
             if !quoteBody.isEmpty {
                 flushLeftQuoteBlock(quoteBody, contentKey: "tl-note-\(String(item.id))")
             }
         }
+    }
+
+    private func subjectPosterJumpButton(
+        subject: SubjectBo?,
+        target: TimelineTargetBo,
+        coverURL: String?,
+        displayTitle: String
+    ) -> some View {
+        Button {
+            if let subject {
+                navigation.onOpenSubject(subject.id)
+            } else {
+                navigation.openRawURL(target.url, fallbackOpenURL: fallbackOpenURL)
+            }
+        } label: {
+            SubjectPoster(
+                rawURL: coverURL,
+                quality: container.preferences?.coverQuality ?? .default,
+                cornerRadius: TimelineLayoutMetrics.subjectPosterCornerRadius,
+                aspectRatio: TimelineLayoutMetrics.subjectPosterSize.width
+                    / TimelineLayoutMetrics.subjectPosterSize.height,
+                showsBorder: true,
+                maxPixelSize: 160
+            ) {
+                EmptyView()
+            }
+            .frame(
+                width: TimelineLayoutMetrics.subjectPosterSize.width,
+                height: TimelineLayoutMetrics.subjectPosterSize.height
+            )
+            .contentShape(ChogumiCornerShape(radius: TimelineLayoutMetrics.subjectPosterCornerRadius))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: "打开作品：\(displayTitle)"))
     }
 
     private func flushLeftQuoteBlock(_ text: String, contentKey: String) -> some View {
@@ -718,33 +737,38 @@ struct TimelineEntryBodyView: View {
             "\(names.prefix(3).joined(separator: "、")) 等 \(String(names.count)) 位"
         }
 
-        return Button {
-            if let first = targets.first {
-                navigation.openRawURL(first.url, fallbackOpenURL: fallbackOpenURL)
-            }
-        } label: {
-            HStack(alignment: .center, spacing: ChogumiSpacing.xs) {
+        return HStack(alignment: .center, spacing: ChogumiSpacing.xs) {
+            Button {
+                if let first = targets.first {
+                    navigation.openRawURL(first.url, fallbackOpenURL: fallbackOpenURL)
+                }
+            } label: {
                 StackedAvatarCluster(
                     items: avatarItems,
                     avatarSize: TimelineLayoutMetrics.stackedAvatarSize,
                     maxVisible: 4,
                     ringColor: ChogumiColors.canvas
                 )
-
-                Text(verbatim: namesSummary)
-                    .font(ChogumiTypography.body.weight(.medium))
-                    .foregroundStyle(ChogumiColors.inkPrimary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-
-                Spacer(minLength: 0)
+                .contentShape(.rect)
             }
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: targets.first.map { "查看 \($0.title) 主页" } ?? "查看好友主页"))
+
+            Text(verbatim: namesSummary)
+                .font(ChogumiTypography.body.weight(.medium))
+                .foregroundStyle(ChogumiColors.inkPrimary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+
+            Spacer(minLength: 0)
         }
-        .buttonStyle(.plain)
     }
 
-    private func titleTargetBlock(target: TimelineTargetBo, itemText: String) -> some View {
+    private func titleTargetBlock(
+        target: TimelineTargetBo,
+        itemText: String,
+        symbolName: String?
+    ) -> some View {
         let shape = ChogumiCornerShape(radius: TimelineLayoutMetrics.embedCardRadius)
         let parsedRoute = BgmWeb.parseInAppRoute(target.url)
         let isGroupTarget: String? = if case .group(let name) = parsedRoute { name } else { nil }
@@ -752,11 +776,11 @@ struct TimelineEntryBodyView: View {
         let excerpt = excerptOf(target.description).nilIfEmpty
             ?? itemText.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
 
-        return Button {
-            navigation.openRawURL(target.url, fallbackOpenURL: fallbackOpenURL)
-        } label: {
-            HStack(alignment: .center, spacing: 10) {
-                if let groupKey = isGroupTarget {
+        return HStack(alignment: .center, spacing: 10) {
+            if let groupKey = isGroupTarget {
+                Button {
+                    navigation.openRawURL(target.url, fallbackOpenURL: fallbackOpenURL)
+                } label: {
                     ChogumiGroupIconView(
                         rawURL: target.imageURL,
                         title: target.title,
@@ -764,74 +788,102 @@ struct TimelineEntryBodyView: View {
                         size: TimelineLayoutMetrics.leadingBlockSize,
                         cornerRadius: TimelineLayoutMetrics.leadingBlockRadius
                     )
+                    .contentShape(ChogumiCornerShape(radius: TimelineLayoutMetrics.leadingBlockRadius))
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: "进入小组：\(target.title)"))
+            } else if let symbolName, !symbolName.isEmpty {
+                let iconShape = ChogumiCornerShape(radius: TimelineLayoutMetrics.leadingBlockRadius)
+                Button {
+                    navigation.openRawURL(target.url, fallbackOpenURL: fallbackOpenURL)
+                } label: {
+                    ZStack {
+                        iconShape.fill(ChogumiColors.surface)
+                        Image(systemName: symbolName)
+                            .font(ChogumiTypography.body.weight(.semibold))
+                            .foregroundStyle(ChogumiColors.accent)
+                            .accessibilityHidden(true)
+                    }
+                    .frame(
+                        width: TimelineLayoutMetrics.leadingBlockSize,
+                        height: TimelineLayoutMetrics.leadingBlockSize
+                    )
+                    .overlay {
+                        iconShape.strokeBorder(
+                            ChogumiColors.strokeSubtle,
+                            lineWidth: ChogumiControlMetrics.strokeHairlineWidth
+                        )
+                    }
+                    .contentShape(iconShape)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: "打开：\(target.title)"))
+            }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: target.title)
-                        .font(ChogumiTypography.body.weight(.semibold))
-                        .foregroundStyle(ChogumiColors.inkPrimary)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: target.title)
+                    .font(ChogumiTypography.body.weight(.semibold))
+                    .foregroundStyle(ChogumiColors.inkPrimary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                if !segmentMeta.isEmpty {
+                    Text(verbatim: segmentMeta)
+                        .font(ChogumiTypography.badge.monospacedDigit())
+                        .foregroundStyle(ChogumiColors.inkTertiary)
+                        .lineLimit(1)
+                } else if let excerpt {
+                    Text(verbatim: excerpt)
+                        .font(ChogumiTypography.meta)
+                        .foregroundStyle(ChogumiColors.inkSecondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-
-                    if !segmentMeta.isEmpty {
-                        Text(verbatim: segmentMeta)
-                            .font(ChogumiTypography.badge.monospacedDigit())
-                            .foregroundStyle(ChogumiColors.inkTertiary)
-                            .lineLimit(1)
-                    } else if let excerpt {
-                        Text(verbatim: excerpt)
-                            .font(ChogumiTypography.meta)
-                            .foregroundStyle(ChogumiColors.inkSecondary)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, ChogumiSpacing.sm)
-            .padding(.vertical, 10)
-            .background(ChogumiColors.elevated, in: shape)
-            .overlay {
-                shape.strokeBorder(
-                    ChogumiColors.strokeSubtle,
-                    lineWidth: ChogumiControlMetrics.strokeHairlineWidth
-                )
-            }
-            .contentShape(shape)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, ChogumiSpacing.sm)
+        .padding(.vertical, 10)
+        .background(ChogumiColors.elevated, in: shape)
+        .overlay {
+            shape.strokeBorder(
+                ChogumiColors.strokeSubtle,
+                lineWidth: ChogumiControlMetrics.strokeHairlineWidth
+            )
+        }
     }
 
     private func monoTargetBlock(target: TimelineTargetBo) -> some View {
-        Button {
-            navigation.openRawURL(target.url, fallbackOpenURL: fallbackOpenURL)
-        } label: {
-            HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
+            Button {
+                navigation.openRawURL(target.url, fallbackOpenURL: fallbackOpenURL)
+            } label: {
                 MonoCircularAvatarView(
                     rawURL: target.imageURL,
                     name: target.title,
                     seed: target.url.hashValue,
                     size: TimelineLayoutMetrics.leadingBlockSize
                 )
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: target.title)
-                        .font(ChogumiTypography.body.weight(.semibold))
-                        .foregroundStyle(ChogumiColors.inkPrimary)
-                        .lineLimit(1)
-                    let desc = target.description.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !desc.isEmpty {
-                        Text(verbatim: desc)
-                            .font(ChogumiTypography.meta)
-                            .foregroundStyle(ChogumiColors.inkSecondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.circle)
             }
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: "打开人物：\(target.title)"))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: target.title)
+                    .font(ChogumiTypography.body.weight(.semibold))
+                    .foregroundStyle(ChogumiColors.inkPrimary)
+                    .lineLimit(1)
+                let desc = target.description.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !desc.isEmpty {
+                    Text(verbatim: desc)
+                        .font(ChogumiTypography.meta)
+                        .foregroundStyle(ChogumiColors.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder

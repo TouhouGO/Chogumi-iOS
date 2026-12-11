@@ -14,6 +14,9 @@ struct ProgressScreen: View {
     @State private var viewModel: ProgressViewModel
     @State private var wheelController: ChogumiWheelSwipeController<CollectionType>
     @State private var scrollStore = ChogumiWheelPagerScrollStore<ProgressScrollSlotKey>()
+    @State private var retapTracker = ChogumiRootTabRetapTracker()
+    @State private var retapRefreshGeneration: UInt64 = 0
+    @State private var retapRefreshFeedbackTick: UInt64 = 0
     @FocusState private var isProgressSearchFocused: Bool
     @AccessibilityFocusState private var isProgressSearchAccessibilityFocused: Bool
     #if DEBUG
@@ -142,7 +145,8 @@ struct ProgressScreen: View {
                         viewModel.collectionTypeSelection = nextStatus
                     },
                     externalStepProgress: wheelController.wheelSwipeProgress,
-                    accessibilityTitle: "收藏状态"
+                    accessibilityTitle: "收藏状态",
+                    onReselectCurrent: handleActiveStatusRetap
                 ) { item in
                     item.displayLabel(for: viewModel.selectedSubjectType)
                 }
@@ -189,7 +193,18 @@ struct ProgressScreen: View {
         }
         .onChange(of: viewModel.scrollResetEpoch) { _, _ in
             scrollStore.resetAll()
+            retapTracker.resetTapHistory()
+            retapTracker.finishRefreshing()
         }
+        .onChange(of: viewModel.selectedCollectionType) { _, _ in
+            retapTracker.resetTapHistory()
+            retapTracker.finishRefreshing()
+        }
+        .onChange(of: router.rootTabRetapEvent) { _, event in
+            guard event?.tab == .progress else { return }
+            handleActiveStatusRetap()
+        }
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.55), trigger: retapRefreshFeedbackTick)
         .onChange(of: router.isProgressSearchActive) { _, isActive in
             if !isActive {
                 isProgressSearchFocused = false
@@ -237,6 +252,45 @@ struct ProgressScreen: View {
             viewModel.clearTagFilter()
         } else {
             router.openSearch()
+        }
+    }
+
+    private func handleActiveStatusRetap() {
+        guard isAuthenticatedStage,
+              !router.isSidebarOpen,
+              viewModel.editTarget == nil else {
+            return
+        }
+        let activeStatus = viewModel.selectedCollectionType
+        let slotKey = ProgressScrollSlotKey(
+            status: activeStatus,
+            scopeEpoch: viewModel.subjectTypeEpoch
+        )
+        let action = retapTracker.resolve(isScrolledDown: scrollStore.isScrolledDown(for: slotKey))
+        switch action {
+        case .ignore:
+            return
+        case .scrollToTop:
+            scrollStore.scrollToTop(for: slotKey, animated: true)
+        case .scrollToTopAndRefresh:
+            scrollStore.scrollToTop(for: slotKey, animated: true)
+            triggerActiveStatusRefresh(status: activeStatus)
+        case .refresh:
+            triggerActiveStatusRefresh(status: activeStatus)
+        }
+    }
+
+    private func triggerActiveStatusRefresh(status: CollectionType) {
+        retapRefreshGeneration &+= 1
+        let generation = retapRefreshGeneration
+        retapRefreshFeedbackTick &+= 1
+        Task {
+            defer {
+                if retapRefreshGeneration == generation {
+                    retapTracker.finishRefreshing()
+                }
+            }
+            await viewModel.refresh(status: status)
         }
     }
 }

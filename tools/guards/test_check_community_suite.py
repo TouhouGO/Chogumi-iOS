@@ -12,7 +12,10 @@ class CheckCommunitySuiteTests(unittest.TestCase):
         bad = """
         struct CircleScreen {
             var body: some View {
-                WheelCapsulePicker()
+                WheelCapsulePicker(onReselectCurrent: {})
+                let _ = router.rootTabRetapEvent
+                let _ = TimelineFeedScope.shouldHighlightFilterIcon(effectiveScope: .friends, filter: .all, isAuthenticated: true)
+                let _ = model.selectFeedScope(.all)
                 ChogumiWheelPagerStage()
                 ChogumiWheelPagerScrollStore()
                 TimelineFeedView()
@@ -149,6 +152,7 @@ class CheckCommunitySuiteTests(unittest.TestCase):
                 ChogumiGroupIconView()
                 CommentSmileyGraphicView()
                 SubjectPoster()
+                subjectPosterJumpButton()
                 ScrollView {}.scrollClipDisabled()
             }
         }
@@ -189,11 +193,13 @@ class CheckCommunitySuiteTests(unittest.TestCase):
         hits = check_file_content("Chogumi/Features/Shared/TurnstileChallengeSheet.swift", empty)
         self.assertEqual(len(hits), 3, hits)
 
-    def test_timeline_view_model_requires_friends_mode_retry_gate_generation_and_draft_restore(self) -> None:
+    def test_timeline_view_model_requires_scope_policy_friend_badges_retry_gate_generation_and_draft_restore(self) -> None:
         empty = "final class TimelineViewModel {}"
         hits = check_file_content("Chogumi/Features/Community/TimelineViewModel.swift", empty)
-        self.assertEqual(len(hits), 9, hits)
-        self.assertTrue(any("TimelineQuery(mode: .friends)" in h for h in hits), hits)
+        self.assertEqual(len(hits), 11, hits)
+        self.assertTrue(any("TimelineFeedScope.resolvedScope(" in h for h in hits), hits)
+        self.assertTrue(any("TimelineFeedScope.showsFriendBadge(" in h for h in hits), hits)
+        self.assertTrue(any("friendsRepository.changes()" in h for h in hits), hits)
         self.assertTrue(any("shouldInvokeLoadMore" in h for h in hits), hits)
         self.assertTrue(any("detailSessionGeneration" in h for h in hits), hits)
         self.assertTrue(any("replyDraftGate.reset()" in h for h in hits), hits)
@@ -201,6 +207,15 @@ class CheckCommunitySuiteTests(unittest.TestCase):
         self.assertTrue(any("func dismissStatusComposer()" in h for h in hits), hits)
         self.assertTrue(any("func handleStatusComposerDismissed()" in h for h in hits), hits)
         self.assertTrue(any("owner.session.sessionState == self.container.sessionState" in h for h in hits), hits)
+
+        bad_detail = """
+        struct TimelineDetailSheetView {
+            func card() { Text(verbatim: target.description) }
+        }
+        """
+        detail_hits = check_file_content("Chogumi/Features/Community/TimelineDetailSheetView.swift", bad_detail)
+        self.assertTrue(any("TimelineDetailContentPresentation.resolve(" in h for h in detail_hits), detail_hits)
+        self.assertTrue(any("target.description" in h for h in detail_hits), detail_hits)
 
         status_sheet_hits = check_file_content(
             "Chogumi/Features/Community/TimelineStatusComposerSheet.swift",

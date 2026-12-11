@@ -211,7 +211,7 @@ struct TimelineDetailSheetView: View {
             nowMillis: container.appTime.nowMillis,
             timeZone: BangumiSite.displayTimeZone
         )
-        let presentation = TimelineItemPresentation.resolve(item)
+        let detailContent = TimelineDetailContentPresentation.resolve(item)
 
         return VStack(alignment: .leading, spacing: ChogumiSpacing.sm) {
             HStack(alignment: .center, spacing: ChogumiSpacing.sm) {
@@ -232,7 +232,11 @@ struct TimelineDetailSheetView: View {
                                 .font(ChogumiTypography.cardTitle)
                                 .foregroundStyle(ChogumiColors.inkPrimary)
                                 .lineLimit(1)
-                            MetaText([presentation.verbLabel, timeText], font: ChogumiTypography.meta, color: ChogumiColors.inkTertiary)
+                            MetaText(
+                                [detailContent.headerVerbText, timeText],
+                                font: ChogumiTypography.meta,
+                                color: ChogumiColors.inkTertiary
+                            )
                         }
                     }
                     .contentShape(.rect)
@@ -242,30 +246,12 @@ struct TimelineDetailSheetView: View {
                 Spacer(minLength: 0)
             }
 
-            if !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                BBCodeView(
-                    source: item.text,
-                    contentKey: "tl-detail-\(String(item.id))",
-                    textSize: container.preferences?.readingTextSize ?? .standard,
-                    maskStore: container.bbCodeMaskStore,
-                    imageAspectCache: container.bbCodeImageAspectCache,
-                    onRoute: { route in
-                        model.closeDetail()
-                        navigation.dispatch(route)
-                    },
-                    onResolveURLRoute: { url in BgmWeb.parseInAppRoute(url.absoluteString) },
-                    onOpenExternalURL: { url in
-                        if let external = navigation.onOpenExternalURL {
-                            external(url)
-                        } else {
-                            openURL(url)
-                        }
-                    }
-                )
-            }
-
-            if let primaryTarget = item.targets.first {
-                detailTargetJumpCard(primaryTarget)
+            if detailContent.showsBodyBeforeTargets {
+                detailBodySection(detailContent.bodyBBCode)
+                detailTargetsSection(detailContent)
+            } else {
+                detailTargetsSection(detailContent)
+                detailBodySection(detailContent.bodyBBCode)
             }
 
             if !shownReactions.isEmpty || !allowedPalette.isEmpty {
@@ -279,6 +265,43 @@ struct TimelineDetailSheetView: View {
         }
         .padding(.horizontal, ChogumiReadingMetrics.horizontalMargin)
         .padding(.vertical, ChogumiSpacing.md)
+    }
+
+    @ViewBuilder
+    private func detailBodySection(_ bodyBBCode: String) -> some View {
+        if !bodyBBCode.isEmpty {
+            BBCodeView(
+                source: bodyBBCode,
+                contentKey: "tl-detail-\(String(item.id))",
+                textSize: container.preferences?.readingTextSize ?? .standard,
+                maskStore: container.bbCodeMaskStore,
+                imageAspectCache: container.bbCodeImageAspectCache,
+                onRoute: { route in
+                    model.closeDetail()
+                    navigation.dispatch(route)
+                },
+                onResolveURLRoute: { url in BgmWeb.parseInAppRoute(url.absoluteString) },
+                onOpenExternalURL: { url in
+                    if let external = navigation.onOpenExternalURL {
+                        external(url)
+                    } else {
+                        openURL(url)
+                    }
+                }
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    @ViewBuilder
+    private func detailTargetsSection(_ detailContent: TimelineDetailContentPresentation) -> some View {
+        if !detailContent.targets.isEmpty {
+            VStack(alignment: .leading, spacing: ChogumiSpacing.xs) {
+                ForEach(Array(detailContent.targets.enumerated()), id: \.offset) { _, target in
+                    detailTargetJumpCard(target, shape: detailContent.shape)
+                }
+            }
+        }
     }
 
     private func detailReactionsBar(
@@ -353,10 +376,20 @@ struct TimelineDetailSheetView: View {
         }
     }
 
-    private func detailTargetJumpCard(_ target: TimelineTargetBo) -> some View {
-        let shape = ChogumiCornerShape(radius: ChogumiRadius.md)
-        let title = target.subject?.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedTitle = (title?.isEmpty == false ? title! : target.title)
+    private func detailTargetJumpCard(_ target: TimelineTargetBo, shape: TimelineShape) -> some View {
+        let cardShape = ChogumiCornerShape(radius: ChogumiRadius.md)
+        let subjectTitle = target.subject?.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = (subjectTitle?.isEmpty == false ? subjectTitle! : target.title)
+        let subtitle = TimelineDetailContentPresentation.targetSubtitle(for: target, shape: shape)
+        let ratingValue: Double? = if shape == .subject || shape == .strip,
+                                      item.isOwn || container.resolvedFeatures.publicRatings,
+                                      let rating = target.rating, rating > 0 {
+            rating
+        } else {
+            nil
+        }
+        let parsedRoute = BgmWeb.parseInAppRoute(target.url)
+        let groupSeedKey: String? = if case .group(let name) = parsedRoute { name } else { nil }
 
         return Button {
             model.closeDetail()
@@ -367,30 +400,45 @@ struct TimelineDetailSheetView: View {
             }
         } label: {
             HStack(alignment: .center, spacing: ChogumiSpacing.sm) {
-                if let subject = target.subject {
-                    SubjectPoster(
-                        rawURL: subject.coverURL ?? target.imageURL,
-                        quality: container.preferences?.coverQuality ?? .default,
-                        cornerRadius: ChogumiRadius.sm,
-                        aspectRatio: 3.0 / 4.0,
-                        showsBorder: true,
-                        maxPixelSize: 140
-                    ) {
-                        EmptyView()
-                    }
-                    .frame(width: 36, height: 48)
-                }
+                detailTargetLeadingVisual(
+                    target: target,
+                    shape: shape,
+                    resolvedTitle: resolvedTitle,
+                    groupSeedKey: groupSeedKey
+                )
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text(verbatim: resolvedTitle)
                         .font(ChogumiTypography.body.weight(.semibold))
                         .foregroundStyle(ChogumiColors.inkPrimary)
                         .lineLimit(2)
-                    if !target.description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text(verbatim: target.description)
-                            .font(ChogumiTypography.meta)
-                            .foregroundStyle(ChogumiColors.inkSecondary)
-                            .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+
+                    if !subtitle.isEmpty || ratingValue != nil {
+                        HStack(alignment: .center, spacing: ChogumiSpacing.xs) {
+                            if !subtitle.isEmpty {
+                                Text(verbatim: subtitle)
+                                    .font(ChogumiTypography.meta)
+                                    .foregroundStyle(ChogumiColors.inkSecondary)
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.leading)
+                            }
+
+                            if let ratingValue {
+                                HStack(spacing: 2) {
+                                    Image(systemName: "star.fill")
+                                        .font(ChogumiTypography.badge)
+                                        .foregroundStyle(ChogumiColors.ratingStar)
+                                        .accessibilityHidden(true)
+                                    Text(verbatim: String(format: "%.0f", ratingValue))
+                                        .font(ChogumiTypography.badge.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(ChogumiColors.warning)
+                                }
+                                .fixedSize(horizontal: true, vertical: false)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(Text(verbatim: "评分 \(String(format: "%.0f", ratingValue)) 分"))
+                            }
+                        }
                     }
                 }
 
@@ -402,16 +450,53 @@ struct TimelineDetailSheetView: View {
                     .accessibilityHidden(true)
             }
             .padding(ChogumiSpacing.sm)
-            .background(ChogumiColors.surface, in: shape)
+            .background(ChogumiColors.surface, in: cardShape)
             .overlay {
-                shape.strokeBorder(
+                cardShape.strokeBorder(
                     ChogumiColors.strokeSubtle,
                     lineWidth: ChogumiControlMetrics.strokeHairlineWidth
                 )
             }
-            .contentShape(shape)
+            .contentShape(cardShape)
         }
         .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func detailTargetLeadingVisual(
+        target: TimelineTargetBo,
+        shape: TimelineShape,
+        resolvedTitle: String,
+        groupSeedKey: String?
+    ) -> some View {
+        if let subject = target.subject {
+            SubjectPoster(
+                rawURL: subject.coverURL ?? target.imageURL,
+                quality: container.preferences?.coverQuality ?? .default,
+                cornerRadius: ChogumiRadius.sm,
+                aspectRatio: 3.0 / 4.0,
+                showsBorder: true,
+                maxPixelSize: 140
+            ) {
+                EmptyView()
+            }
+            .frame(width: 36, height: 48)
+        } else if shape == .avatars || shape == .mono {
+            MonoCircularAvatarView(
+                rawURL: target.imageURL,
+                name: resolvedTitle,
+                seed: target.url.hashValue,
+                size: TimelineLayoutMetrics.leadingBlockSize
+            )
+        } else if let groupSeedKey {
+            ChogumiGroupIconView(
+                rawURL: target.imageURL,
+                title: resolvedTitle,
+                seedKey: groupSeedKey,
+                size: TimelineLayoutMetrics.leadingBlockSize,
+                cornerRadius: TimelineLayoutMetrics.leadingBlockRadius
+            )
+        }
     }
 
     private func repliesHeaderRow(count: Int) -> some View {

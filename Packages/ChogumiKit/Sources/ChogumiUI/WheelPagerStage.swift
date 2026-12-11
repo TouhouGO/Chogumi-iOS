@@ -802,6 +802,11 @@ public final class ChogumiWheelPagerScrollStore<Item: Hashable & Sendable> {
         savedOffsetsY[item]
     }
 
+    /// 指定槽位当前是否已离开顶缘（供底栏复点 / 顶栏滚轮复点决定先回顶还是直接刷新）。
+    public func isScrolledDown(for item: Item) -> Bool {
+        (savedOffsetsY[item] ?? 0) > Self.topEdgeTolerance
+    }
+
     /// 槽位挂载时登记活跃世代令牌（纯非观察写入，避免触发任何视图重建）。
     @discardableResult
     public func registerActiveSlot(for item: Item) -> UInt64 {
@@ -945,5 +950,106 @@ public struct ChogumiWheelPagerScrollModifier<Item: Hashable & Sendable>: ViewMo
                     scrollPosition.scrollTo(edge: .top)
                 }
             }
+    }
+}
+
+// MARK: - 根标签底栏与顶栏滚轮复点回顶 / 刷新策略（纯函数）
+
+/// 复点当前已选底栏标签或顶栏滚轮当前频道时应执行的单次动作。
+public enum ChogumiRootTabRetapAction: Equatable, Hashable, Sendable {
+    /// 已偏离顶缘的单次复点：平滑滚回顶部。
+    case scrollToTop
+    /// 已偏离顶缘但在双击窗口内连续复点：回顶同时触发刷新。
+    case scrollToTopAndRefresh
+    /// 已位于顶缘：直接触发刷新。
+    case refresh
+    /// 正在刷新或冷却期内：忽略防抖。
+    case ignore
+}
+
+/// 顶层标签页复点回顶 / 双击与到顶刷新决策器（无副作用纯算法，覆盖全部四个根标签）。
+public enum ChogumiRootTabRetapPolicy {
+    /// 已滚离顶部时连续双击直接「回顶 + 刷新」的时间窗（秒）。
+    public nonisolated static let doubleTapWindow: TimeInterval = 0.55
+    /// 两次复点刷新的最小间隔冷却期（秒），避免连续误触打爆服务端。
+    public nonisolated static let refreshCooldown: TimeInterval = 0.80
+
+    public nonisolated static func resolve(
+        isScrolledDown: Bool,
+        now: TimeInterval,
+        lastRetapUptime: TimeInterval?,
+        lastRefreshUptime: TimeInterval?,
+        isRefreshing: Bool
+    ) -> ChogumiRootTabRetapAction {
+        let canRefresh: Bool = {
+            guard !isRefreshing else { return false }
+            if let lastRefreshUptime {
+                let elapsed = now - lastRefreshUptime
+                if elapsed >= 0, elapsed < refreshCooldown {
+                    return false
+                }
+            }
+            return true
+        }()
+
+        let isRapidRepeat: Bool = {
+            guard let lastRetapUptime else { return false }
+            let elapsed = now - lastRetapUptime
+            return elapsed >= 0 && elapsed <= doubleTapWindow
+        }()
+
+        if isScrolledDown {
+            if isRapidRepeat, canRefresh {
+                return .scrollToTopAndRefresh
+            }
+            return .scrollToTop
+        }
+        return canRefresh ? .refresh : .ignore
+    }
+}
+
+/// 根标签复点状态追踪器（值类型，随视图 `@State` 持有并委托 `ChogumiRootTabRetapPolicy` 决策）。
+public struct ChogumiRootTabRetapTracker: Equatable, Sendable {
+    public var lastRetapUptime: TimeInterval?
+    public var lastRefreshUptime: TimeInterval?
+    public var isRefreshing: Bool
+
+    public nonisolated init(
+        lastRetapUptime: TimeInterval? = nil,
+        lastRefreshUptime: TimeInterval? = nil,
+        isRefreshing: Bool = false
+    ) {
+        self.lastRetapUptime = lastRetapUptime
+        self.lastRefreshUptime = lastRefreshUptime
+        self.isRefreshing = isRefreshing
+    }
+
+    public nonisolated mutating func resolve(
+        isScrolledDown: Bool,
+        now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> ChogumiRootTabRetapAction {
+        let action = ChogumiRootTabRetapPolicy.resolve(
+            isScrolledDown: isScrolledDown,
+            now: now,
+            lastRetapUptime: lastRetapUptime,
+            lastRefreshUptime: lastRefreshUptime,
+            isRefreshing: isRefreshing
+        )
+        if action != .ignore {
+            lastRetapUptime = now
+        }
+        if action == .refresh || action == .scrollToTopAndRefresh {
+            lastRefreshUptime = now
+            isRefreshing = true
+        }
+        return action
+    }
+
+    public nonisolated mutating func finishRefreshing() {
+        isRefreshing = false
+    }
+
+    public nonisolated mutating func resetTapHistory() {
+        lastRetapUptime = nil
     }
 }
