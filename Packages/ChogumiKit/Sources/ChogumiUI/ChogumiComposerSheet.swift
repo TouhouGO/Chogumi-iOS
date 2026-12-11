@@ -378,7 +378,11 @@ public struct ChogumiComposerSheet<HeaderAccessory: View>: View {
             .modifier(ComposerInlineNavTitleModifier())
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(action: onCancel) {
+                    Button {
+                        syncSourceOut()
+                        teardownInputSession(animated: false)
+                        onCancel()
+                    } label: {
                         Image(systemName: "xmark")
                     }
                     .disabled(isSending)
@@ -387,12 +391,7 @@ public struct ChogumiComposerSheet<HeaderAccessory: View>: View {
 
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
-                        cancelPendingFocusTask()
-                        focusedField = nil
-                        isHandingOverToKeyboard = false
-                        withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)) {
-                            isSmileyPickerOpen = false
-                        }
+                        teardownInputSession(animated: true)
                         onSubmit()
                     } label: {
                         if isSending {
@@ -1096,6 +1095,19 @@ public struct ChogumiComposerSheet<HeaderAccessory: View>: View {
     private func cancelPendingFocusTask() {
         pendingFocusTask?.cancel()
         pendingFocusTask = nil
+    }
+
+    private func teardownInputSession(animated: Bool) {
+        cancelPendingFocusTask()
+        focusedField = nil
+        isHandingOverToKeyboard = false
+        if animated {
+            withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)) {
+                isSmileyPickerOpen = false
+            }
+        } else {
+            isSmileyPickerOpen = false
+        }
     }
 }
 

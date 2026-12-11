@@ -13,16 +13,29 @@ final class BlogViewModel {
     let blogId: Int
     let container: AppContainer
 
-    private(set) var detailsLoad: Load<BlogDetailsBo> = .pending
+    private(set) var detailsLoad: Load<BlogDetailsBo> = .pending {
+        didSet { refreshReading() }
+    }
     private(set) var subjectsLoad: Load<[TopicSubjectBo]> = .pending
-    private(set) var commentsLoad: Load<[CommentThreadBo]> = .pending
-    private(set) var blockedUsers: BlockedUsers?
+    private(set) var commentsLoad: Load<[CommentThreadBo]> = .pending {
+        didSet { refreshReading() }
+    }
+    private(set) var blockedUsers: BlockedUsers? {
+        didSet { refreshReading() }
+    }
     private(set) var isRefreshing = false
 
-    var sort: TopicSort = .floor
-    var authorOnly = false
+    var sort: TopicSort = .floor {
+        didSet { refreshReading() }
+    }
+    var authorOnly = false {
+        didSet { refreshReading() }
+    }
 
-    var composerState = ReaderReplyComposerState()
+    private(set) var reading: FloorReading = FloorReading(firstIsPost: false)
+    @ObservationIgnored private var readingCache = FloorReadingCache(firstIsPost: false)
+
+    let composerStore = ReaderReplyComposerStore()
     var quoteJumpState = QuoteJumpReturnState()
     var isTurnstilePresented = false
 
@@ -79,6 +92,7 @@ final class BlogViewModel {
         self.commentsLoad = .ready(comments, fromCache: true)
         self.blockedUsers = BlockedUsers.none
         self.isPreviewFixture = true
+        refreshReading()
     }
     #endif
 
@@ -117,36 +131,22 @@ final class BlogViewModel {
     var activeReplyDraftKey: String {
         CommentRepository.draftKey(
             box: .blog(blogId: blogId),
-            postId: composerState.replyTarget?.postId ?? 0
+            postId: composerStore.replyTarget?.postId ?? 0
         )
     }
 
-    var reading: FloorReading {
+    private func refreshReading() {
         let threads = commentsLoad.valueOrNil ?? []
-        let quotablePosts = threads.flatMap { thread in
-            ([thread.anchor] + thread.replies).map { item in
-                QuotablePost(
-                    id: item.id,
-                    threadId: thread.anchor.id,
-                    author: userDisplayNameOf(
-                        username: item.creatorUsername,
-                        nickname: item.creatorNickname,
-                        uid: item.creatorId
-                    ),
-                    content: item.content
-                )
-            }
-        }
         let authorId = details?.author?.id
-        return FloorReading(
+        if readingCache.update(
             threads: threads,
-            allQuoteTargets: resolveQuoteTargets(quotablePosts),
             opCreatorId: (authorId ?? 0) > 0 ? authorId : nil,
-            firstIsPost: false,
             sort: sort,
             opOnly: authorOnly,
             blocked: blockedUsers
-        )
+        ) {
+            reading = readingCache.reading
+        }
     }
 
     // MARK: - 生命周期与并发加载
@@ -178,7 +178,7 @@ final class BlogViewModel {
         draftHelper.resetOwner()
         draftPersistenceGate.reset()
         editingSession = container.isAuthenticated ? container.sessionState : nil
-        composerState = ReaderReplyComposerState()
+        composerStore.reset()
         isTurnstilePresented = false
         pendingReplySubmit = nil
         triggerLoadAll(isRefresh: detailsLoad.valueOrNil != nil)
@@ -314,25 +314,25 @@ final class BlogViewModel {
     // MARK: - 折叠式回复输入与草稿管理
 
     func selectReplyTarget(_ target: ReaderReplyTarget?) {
-        guard !composerState.isSending else { return }
-        if target == composerState.replyTarget {
+        guard !composerStore.isSending else { return }
+        if target == composerStore.replyTarget {
             if target != nil {
-                composerState.isExpanded = true
+                composerStore.isExpanded = true
             }
             return
         }
         let sessionGen = draftSessionGeneration
         let previousKey = activeReplyDraftKey
-        let previousText = composerState.text
+        let previousText = composerStore.text
         let shouldPersistPrevious = draftPersistenceGate.beginTargetTransition()
         draftRestoreTask?.cancel()
         isTurnstilePresented = false
         pendingReplySubmit = nil
-        composerState.replyTarget = target
+        composerStore.replyTarget = target
         if target != nil {
-            composerState.isExpanded = true
+            composerStore.isExpanded = true
         }
-        composerState.text = ""
+        composerStore.text = ""
         composerEditGeneration &+= 1
         let editGen = composerEditGeneration
         if shouldPersistPrevious,
@@ -354,7 +354,7 @@ final class BlogViewModel {
             await persistToAwait?.value
             guard !Task.isCancelled, let self,
                   self.draftSessionGeneration == sessionGen,
-                  !self.composerState.isSending else { return }
+                  !self.composerStore.isSending else { return }
             await self.restoreDraftForCurrentTarget(
                 expectedGeneration: sessionGen,
                 expectedEditGeneration: editGen
@@ -363,8 +363,8 @@ final class BlogViewModel {
     }
 
     func handleDraftTextChanged(_ text: String) {
-        guard !composerState.isSending else { return }
-        composerState.text = text
+        guard !composerStore.isSending else { return }
+        composerStore.text = text
         composerEditGeneration &+= 1
         draftPersistenceGate.markUserEdited()
         guard let session = container.accountSession, session.isAuthenticated else { return }
@@ -386,7 +386,7 @@ final class BlogViewModel {
            case .authenticated = expectedSession {
             draftHelper.stageForFlush(
                 key: activeReplyDraftKey,
-                text: composerState.text,
+                text: composerStore.text,
                 expectedSession: expectedSession
             )
         }
@@ -398,16 +398,16 @@ final class BlogViewModel {
     }
 
     func requestSubmitReply() {
-        let submittedRawText = composerState.text
+        let submittedRawText = composerStore.text
         let trimmed = submittedRawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !composerState.isSending else { return }
+        guard !trimmed.isEmpty, !composerStore.isSending else { return }
 
         container.makeLoginGate().run { [weak self] in
-            guard let self, !self.composerState.isSending else { return }
-            let currentRawText = self.composerState.text
+            guard let self, !self.composerStore.isSending else { return }
+            let currentRawText = self.composerStore.text
             let currentTrimmed = currentRawText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !currentTrimmed.isEmpty else { return }
-            let submittedTarget = self.composerState.replyTarget
+            let submittedTarget = self.composerStore.replyTarget
             let replyTo = submittedTarget?.replyToId ?? 0
             let draftKey = self.activeReplyDraftKey
             let sessionGen = self.draftSessionGeneration
@@ -448,7 +448,7 @@ final class BlogViewModel {
         pendingReplySubmit = nil
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty,
-              !composerState.isSending,
+              !composerStore.isSending,
               payload.sessionGen == draftSessionGeneration else {
             return
         }
@@ -456,10 +456,10 @@ final class BlogViewModel {
     }
 
     private func submitReply(payload: PendingBlogReplySubmit, turnstileToken: String) {
-        composerState.isSending = true
+        composerStore.isSending = true
         Task { [weak self] in
             guard let self else { return }
-            defer { self.composerState.isSending = false }
+            defer { self.composerStore.isSending = false }
             do {
                 let validation = try await self.draftHelper.bindIfNeeded(
                     expectedSession: payload.expectedSession
@@ -488,9 +488,9 @@ final class BlogViewModel {
                 case .success:
                     await self.draftHelper.discardPostDraft(owner: validatedOwner, key: payload.draftKey)
                     if self.draftSessionGeneration == payload.sessionGen,
-                       self.composerState.text == payload.submittedRawText,
-                       self.composerState.replyTarget == payload.submittedTarget {
-                        self.composerState.resetAfterSubmit()
+                       self.composerStore.text == payload.submittedRawText,
+                       self.composerStore.replyTarget == payload.submittedTarget {
+                        self.composerStore.resetAfterSubmit()
                         self.composerEditGeneration &+= 1
                         self.draftPersistenceGate.reset()
                         if payload.submittedTarget != nil {
@@ -501,7 +501,7 @@ final class BlogViewModel {
                                 await persistToAwait?.value
                                 guard !Task.isCancelled, let self,
                                       self.draftSessionGeneration == payload.sessionGen,
-                                      !self.composerState.isSending else { return }
+                                      !self.composerStore.isSending else { return }
                                 await self.restoreDraftForCurrentTarget(
                                     expectedGeneration: payload.sessionGen,
                                     expectedEditGeneration: restoredEditGen
@@ -583,7 +583,7 @@ final class BlogViewModel {
            composerEditGeneration == expectedEditGeneration,
            activeReplyDraftKey == keySnapshot,
            owner.session.sessionState == container.sessionState {
-            composerState.text = loaded?.text ?? ""
+            composerStore.text = loaded?.text ?? ""
             draftPersistenceGate.markRestored()
             editingSession = owner.session.sessionState
         }

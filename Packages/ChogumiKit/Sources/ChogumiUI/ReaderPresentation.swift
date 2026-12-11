@@ -1,5 +1,6 @@
 import ChogumiModel
 import Foundation
+import Observation
 import SwiftUI
 
 // MARK: - 阅读与策展三件套共享几何尺度
@@ -148,6 +149,71 @@ public struct ReaderReplyComposerState: Equatable, Sendable {
     }
 }
 
+/// 独立细粒度可观测回复输入存储（将草稿文本与展开态从父级阅读页状态树解耦）：
+/// - 父级阅读页仅读取 `isSending` 控制楼层回复禁点，不订阅 `text`、`isExpanded` 或 `replyTarget`；
+/// - 底部收拢态圆钮仅订阅布尔 `hasUnsentDraft`，首字之后连续按键零触发外部视图树重绘；
+/// - 实际草稿正文仅在模态编辑器弹窗叶子子树内读写。
+@Observable
+@MainActor
+public final class ReaderReplyComposerStore {
+    public var isExpanded: Bool
+    public var replyTarget: ReaderReplyTarget?
+    public var text: String {
+        didSet {
+            let nextHasDraft = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if hasUnsentDraft != nextHasDraft {
+                hasUnsentDraft = nextHasDraft
+            }
+        }
+    }
+    public private(set) var hasUnsentDraft: Bool
+    public var isSending: Bool
+
+    public init(_ initial: ReaderReplyComposerState = ReaderReplyComposerState()) {
+        self.isExpanded = initial.isExpanded
+        self.replyTarget = initial.replyTarget
+        self.text = initial.text
+        self.hasUnsentDraft = initial.hasUnsentDraft
+        self.isSending = initial.isSending
+    }
+
+    public var trimmedText: String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public var canSubmit: Bool {
+        !trimmedText.isEmpty && !isSending
+    }
+
+    public var snapshot: ReaderReplyComposerState {
+        ReaderReplyComposerState(
+            isExpanded: isExpanded,
+            replyTarget: replyTarget,
+            text: text,
+            isSending: isSending
+        )
+    }
+
+    public func reset(_ next: ReaderReplyComposerState = ReaderReplyComposerState()) {
+        if isExpanded != next.isExpanded {
+            isExpanded = next.isExpanded
+        }
+        if replyTarget != next.replyTarget {
+            replyTarget = next.replyTarget
+        }
+        if text != next.text {
+            text = next.text
+        }
+        if isSending != next.isSending {
+            isSending = next.isSending
+        }
+    }
+
+    public func resetAfterSubmit() {
+        reset(ReaderReplyComposerState())
+    }
+}
+
 /// 跨楼层切换回复目标时的草稿落盘守卫：
 /// 防止在旧目标草稿异步恢复完成前快速切换至新目标，误将切换期间的空白占位写回磁盘覆盖并删除既有草稿。
 public struct ReaderDraftPersistenceGate: Equatable, Sendable {
@@ -235,6 +301,402 @@ public struct QuoteJumpReturnState: Equatable, Sendable {
         highlightedPostId = nil
         returnPostId = nil
         returnFloorLabel = nil
+    }
+}
+
+// MARK: - 楼层深链与引用滚动锚定协调（纯状态机 + 非可观测运行时控制器）
+
+/// 单次楼层定位目标载荷（通知深链、站内锚点、引用跳转与返回原楼共用）。
+public struct ReaderFloorAnchorTarget: Equatable, Hashable, Sendable {
+    public let postId: Int
+    public let anchorId: Int
+    public let isSubReply: Bool
+    public let generation: UInt64
+
+    public nonisolated init(
+        postId: Int,
+        anchorId: Int,
+        isSubReply: Bool,
+        generation: UInt64
+    ) {
+        self.postId = postId
+        self.anchorId = anchorId
+        self.isSubReply = isSubReply
+        self.generation = generation
+    }
+
+    public nonisolated var finalAnchor: UnitPoint {
+        isSubReply ? .center : .top
+    }
+}
+
+/// 楼层定位状态机输出动作。
+public enum ReaderFloorAnchorAction: Equatable, Hashable, Sendable {
+    case none
+    case scroll(id: Int, anchor: UnitPoint)
+    case twoPhaseScroll(anchorId: Int, targetPostId: Int)
+}
+
+/// 楼层深链与引用定位纯状态机：
+/// - 同一 `focusPostId` 进页仅自动定位一次，弹窗关闭或页面重现不重复抢滚；
+/// - 远程图片回填真实宽高比或 `LazyVStack` 行高二次量测导致内容高度漂移时，在稳定窗口内自动重锚回目标楼层；
+/// - 任意用户触摸/拖滚（`.tracking` / `.interacting` / `.decelerating`）或主动交互立刻释放接管，绝不与用户抢滚动。
+public struct ReaderFloorAnchorState: Equatable, Sendable {
+    public nonisolated static let heightChangeThreshold: CGFloat = 4
+    public nonisolated static let largeHeightShiftThreshold: CGFloat = 320
+    public nonisolated static let maxTwoPhaseEscalations: Int = 2
+    public nonisolated static let quietSettleWindowNanos: UInt64 = 1_200_000_000
+    public nonisolated static let maxSettleWindowNanos: UInt64 = 5_000_000_000
+
+    public private(set) var consumedFocusPostId: Int?
+    public private(set) var activeTarget: ReaderFloorAnchorTarget?
+    public private(set) var isScrollActionPending = false
+    public private(set) var pendingPositiveGrowth: CGFloat = 0
+    public private(set) var twoPhaseEscalations = 0
+    public private(set) var startedAtNanos: UInt64 = 0
+    public private(set) var lastHeightChangeAtNanos: UInt64 = 0
+    public private(set) var lastObservedContentHeight: CGFloat?
+    public private(set) var nextGeneration: UInt64 = 0
+
+    public nonisolated init() {}
+
+    public nonisolated static func isUserDrivenScrollPhase(_ phase: ScrollPhase) -> Bool {
+        phase == .tracking || phase == .interacting || phase == .decelerating
+    }
+
+    public nonisolated mutating func handleFocusPostIdChanged(_ newFocusPostId: Int?) {
+        if consumedFocusPostId != newFocusPostId {
+            consumedFocusPostId = nil
+        }
+        cancelActiveAnchor()
+    }
+
+    public nonisolated mutating func consumeInitialFocusIfNeeded(
+        focusPostId: Int?,
+        in reading: FloorReading,
+        nowNanos: UInt64
+    ) -> (target: ReaderFloorAnchorTarget, action: ReaderFloorAnchorAction)? {
+        guard let focusPostId,
+              consumedFocusPostId != focusPostId else {
+            return nil
+        }
+        guard let started = beginJump(to: focusPostId, in: reading, nowNanos: nowNanos) else {
+            return nil
+        }
+        consumedFocusPostId = focusPostId
+        return started
+    }
+
+    public nonisolated mutating func beginJump(
+        to targetPostId: Int,
+        in reading: FloorReading,
+        nowNanos: UInt64
+    ) -> (target: ReaderFloorAnchorTarget, action: ReaderFloorAnchorAction)? {
+        guard let floorIndex = reading.floorIndexByPostMap[targetPostId],
+              reading.floors.indices.contains(floorIndex) else {
+            return nil
+        }
+        let anchorId = reading.floors[floorIndex].thread.anchor.id
+        nextGeneration &+= 1
+        let isSubReply = targetPostId != anchorId
+        let target = ReaderFloorAnchorTarget(
+            postId: targetPostId,
+            anchorId: anchorId,
+            isSubReply: isSubReply,
+            generation: nextGeneration
+        )
+        activeTarget = target
+        isScrollActionPending = true
+        pendingPositiveGrowth = 0
+        twoPhaseEscalations = 0
+        startedAtNanos = nowNanos
+        lastHeightChangeAtNanos = nowNanos
+        let action: ReaderFloorAnchorAction = isSubReply
+            ? .twoPhaseScroll(anchorId: anchorId, targetPostId: targetPostId)
+            : .scroll(id: targetPostId, anchor: .top)
+        return (target, action)
+    }
+
+    /// 消费当前定位动作阶段内累计的大幅正向增高（如首楼多张远端图片落地导致目标被推离视口）。
+    @discardableResult
+    public nonisolated mutating func consumePendingLargePositiveGrowth(generation: UInt64) -> Bool {
+        guard activeTarget?.generation == generation else { return false }
+        let hadLargeGrowth = pendingPositiveGrowth >= Self.largeHeightShiftThreshold
+        pendingPositiveGrowth = 0
+        return hadLargeGrowth
+    }
+
+    /// 结束当前单步或两段定位动作：吸收自身滚动引起的 `LazyVStack` 回声高度变化，仅当期间仍出现正向增高时返回 `true` 提示补齐一次目标居中。
+    @discardableResult
+    public nonisolated mutating func markScrollActionCompleted(generation: UInt64, nowNanos: UInt64) -> Bool {
+        guard activeTarget?.generation == generation else { return false }
+        let needsPositiveFollowUp = pendingPositiveGrowth >= Self.heightChangeThreshold
+        isScrollActionPending = false
+        pendingPositiveGrowth = 0
+        if nowNanos > lastHeightChangeAtNanos {
+            lastHeightChangeAtNanos = nowNanos
+        }
+        return needsPositiveFollowUp
+    }
+
+    public nonisolated mutating func handleContentHeightChanged(
+        _ newHeight: CGFloat,
+        nowNanos: UInt64
+    ) -> ReaderFloorAnchorAction {
+        guard newHeight.isFinite, newHeight > 0 else { return .none }
+        let previousHeight = lastObservedContentHeight
+        lastObservedContentHeight = newHeight
+        guard let target = activeTarget else { return .none }
+        if nowNanos >= startedAtNanos, (nowNanos - startedAtNanos) >= Self.maxSettleWindowNanos {
+            cancelActiveAnchor()
+            return .none
+        }
+        let signedDelta = previousHeight.map { newHeight - $0 } ?? Self.heightChangeThreshold
+        let absDelta = abs(signedDelta)
+        guard absDelta >= Self.heightChangeThreshold else { return .none }
+        lastHeightChangeAtNanos = nowNanos
+        if isScrollActionPending {
+            if signedDelta > 0 {
+                pendingPositiveGrowth += signedDelta
+            }
+            return .none
+        }
+        isScrollActionPending = true
+        pendingPositiveGrowth = 0
+        if target.isSubReply {
+            if signedDelta >= Self.largeHeightShiftThreshold,
+               twoPhaseEscalations < Self.maxTwoPhaseEscalations {
+                twoPhaseEscalations += 1
+                return .twoPhaseScroll(anchorId: target.anchorId, targetPostId: target.postId)
+            }
+            return .scroll(id: target.postId, anchor: .center)
+        }
+        return .scroll(id: target.postId, anchor: .top)
+    }
+
+    @discardableResult
+    public nonisolated mutating func expireIfSettled(nowNanos: UInt64) -> Bool {
+        guard activeTarget != nil, !isScrollActionPending else { return false }
+        let sinceStart = nowNanos >= startedAtNanos ? (nowNanos - startedAtNanos) : 0
+        let sinceLastHeight = nowNanos >= lastHeightChangeAtNanos ? (nowNanos - lastHeightChangeAtNanos) : 0
+        if sinceStart >= Self.maxSettleWindowNanos || sinceLastHeight >= Self.quietSettleWindowNanos {
+            cancelActiveAnchor()
+            return true
+        }
+        return false
+    }
+
+    public nonisolated mutating func cancelActiveAnchor() {
+        activeTarget = nil
+        isScrollActionPending = false
+        pendingPositiveGrowth = 0
+        twoPhaseEscalations = 0
+    }
+}
+
+/// 非可观测楼层锚定运行时协调器：持有 `ReaderFloorAnchorState` 与可取消协程任务，驱动 `ScrollViewProxy` 精准定位，零触发视图 `body` 重绘。
+@MainActor
+public final class ReaderFloorAnchorController {
+    private var state = ReaderFloorAnchorState()
+    private var scrollTask: Task<Void, Never>?
+    private var settleTask: Task<Void, Never>?
+
+    public init() {}
+
+    isolated deinit {
+        scrollTask?.cancel()
+        settleTask?.cancel()
+    }
+
+    public func handleFocusPostIdChanged(_ newFocusPostId: Int?) {
+        cancelTasks()
+        state.handleFocusPostIdChanged(newFocusPostId)
+    }
+
+    public func consumeInitialFocusIfNeeded(
+        focusPostId: Int?,
+        reading: FloorReading,
+        proxy: ScrollViewProxy,
+        expansionStore: CommentFloorExpansionStore,
+        onConsumed: (@MainActor (Int) -> Void)? = nil
+    ) {
+        let now = CommitClock.nowNanos()
+        guard let started = state.consumeInitialFocusIfNeeded(
+            focusPostId: focusPostId,
+            in: reading,
+            nowNanos: now
+        ) else {
+            return
+        }
+        expandTargetRepliesIfNeeded(postId: started.target.postId, reading: reading, expansionStore: expansionStore)
+        onConsumed?(started.target.postId)
+        execute(started.action, generation: started.target.generation, proxy: proxy)
+    }
+
+    public func jump(
+        to targetPostId: Int,
+        reading: FloorReading,
+        proxy: ScrollViewProxy,
+        expansionStore: CommentFloorExpansionStore
+    ) {
+        let now = CommitClock.nowNanos()
+        guard let started = state.beginJump(to: targetPostId, in: reading, nowNanos: now) else {
+            return
+        }
+        expandTargetRepliesIfNeeded(postId: started.target.postId, reading: reading, expansionStore: expansionStore)
+        execute(started.action, generation: started.target.generation, proxy: proxy)
+    }
+
+    public func handleScrollPhaseChanged(_ newPhase: ScrollPhase) {
+        if ReaderFloorAnchorState.isUserDrivenScrollPhase(newPhase) {
+            cancel()
+        }
+    }
+
+    public func handleContentHeightChanged(_ newHeight: CGFloat, proxy: ScrollViewProxy) {
+        let now = CommitClock.nowNanos()
+        let action = state.handleContentHeightChanged(newHeight, nowNanos: now)
+        guard let generation = state.activeTarget?.generation else {
+            cancelTasks()
+            return
+        }
+        switch action {
+        case .none:
+            scheduleSettleExpirationCheck(generation: generation)
+        case .scroll, .twoPhaseScroll:
+            execute(action, generation: generation, proxy: proxy)
+        }
+    }
+
+    public func cancel() {
+        cancelTasks()
+        state.cancelActiveAnchor()
+    }
+
+    private func cancelTasks() {
+        scrollTask?.cancel()
+        scrollTask = nil
+        settleTask?.cancel()
+        settleTask = nil
+    }
+
+    private func expandTargetRepliesIfNeeded(
+        postId: Int,
+        reading: FloorReading,
+        expansionStore: CommentFloorExpansionStore
+    ) {
+        guard let floorIndex = reading.floorIndexByPostMap[postId],
+              reading.floors.indices.contains(floorIndex) else {
+            return
+        }
+        let thread = reading.floors[floorIndex].thread
+        expansionStore.expandRepliesIfNeededForTarget(
+            postId: postId,
+            anchorId: thread.anchor.id,
+            replies: thread.replies
+        )
+    }
+
+    private func execute(
+        _ action: ReaderFloorAnchorAction,
+        generation: UInt64,
+        proxy: ScrollViewProxy
+    ) {
+        scrollTask?.cancel()
+        switch action {
+        case .none:
+            return
+        case .scroll(let id, let anchor):
+            scrollTask = Task { @MainActor [weak self] in
+                await Task.yield()
+                guard !Task.isCancelled,
+                      let self,
+                      self.state.activeTarget?.generation == generation else {
+                    return
+                }
+                self.performNonAnimatedScroll(proxy: proxy, id: id, anchor: anchor)
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled,
+                      self.state.activeTarget?.generation == generation else {
+                    return
+                }
+                let grewDuringAction = self.state.markScrollActionCompleted(
+                    generation: generation,
+                    nowNanos: CommitClock.nowNanos()
+                )
+                if grewDuringAction {
+                    self.performNonAnimatedScroll(proxy: proxy, id: id, anchor: anchor)
+                }
+                self.scheduleSettleExpirationCheck(generation: generation)
+            }
+        case .twoPhaseScroll(let anchorId, let targetPostId):
+            scrollTask = Task { @MainActor [weak self] in
+                await Task.yield()
+                guard !Task.isCancelled,
+                      let self,
+                      self.state.activeTarget?.generation == generation else {
+                    return
+                }
+                self.performNonAnimatedScroll(proxy: proxy, id: anchorId, anchor: .top)
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled,
+                      self.state.activeTarget?.generation == generation else {
+                    return
+                }
+                if self.state.consumePendingLargePositiveGrowth(generation: generation) {
+                    self.performNonAnimatedScroll(proxy: proxy, id: anchorId, anchor: .top)
+                    try? await Task.sleep(for: .milliseconds(50))
+                    guard !Task.isCancelled,
+                          self.state.activeTarget?.generation == generation else {
+                        return
+                    }
+                    _ = self.state.consumePendingLargePositiveGrowth(generation: generation)
+                }
+                self.performNonAnimatedScroll(proxy: proxy, id: targetPostId, anchor: .center)
+                try? await Task.sleep(for: .milliseconds(50))
+                guard !Task.isCancelled,
+                      self.state.activeTarget?.generation == generation else {
+                    return
+                }
+                let grewDuringStepTwo = self.state.markScrollActionCompleted(
+                    generation: generation,
+                    nowNanos: CommitClock.nowNanos()
+                )
+                if grewDuringStepTwo {
+                    self.performNonAnimatedScroll(proxy: proxy, id: targetPostId, anchor: .center)
+                }
+                self.scheduleSettleExpirationCheck(generation: generation)
+            }
+        }
+    }
+
+    private func scheduleSettleExpirationCheck(generation: UInt64) {
+        settleTask?.cancel()
+        settleTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(200))
+                guard !Task.isCancelled,
+                      let self,
+                      self.state.activeTarget?.generation == generation else {
+                    return
+                }
+                if self.state.expireIfSettled(nowNanos: CommitClock.nowNanos()) {
+                    return
+                }
+            }
+        }
+    }
+
+    private func performNonAnimatedScroll(
+        proxy: ScrollViewProxy,
+        id: Int,
+        anchor: UnitPoint
+    ) {
+        var tx = Transaction(animation: nil)
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            proxy.scrollTo(id, anchor: anchor)
+        }
     }
 }
 

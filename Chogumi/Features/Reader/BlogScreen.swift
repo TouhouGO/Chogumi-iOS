@@ -9,6 +9,7 @@ import SwiftUI
 private struct BlogScrollMetrics: Equatable {
     let offsetY: CGFloat
     let readingProgress: Double
+    let contentHeightRounded: Int
 }
 
 struct BlogScreen: View {
@@ -25,7 +26,8 @@ struct BlogScreen: View {
     @State private var mastheadCollapseThreshold: CGFloat = ReaderLayoutMetrics.indexMastheadCollapseThreshold
     @State private var lastScrollOffsetY: CGFloat = 0
     @State private var readingProgress: Double = 0
-    @State private var didScrollToFocusPost = false
+    @State private var floorAnchorController = ReaderFloorAnchorController()
+    @Namespace private var replyDockNamespace
 
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -140,6 +142,7 @@ struct BlogScreen: View {
             model.startIfNeeded()
         }
         .onDisappear {
+            floorAnchorController.cancel()
             model.flushDraftsOnDisappear()
         }
     }
@@ -229,6 +232,9 @@ struct BlogScreen: View {
                 .padding(.bottom, ChogumiSpacing.xxl)
                 .coordinateSpace(.named("blog-scroll-content"))
             }
+            .onScrollPhaseChange { _, newPhase, _ in
+                floorAnchorController.handleScrollPhaseChanged(newPhase)
+            }
             .onScrollGeometryChange(for: BlogScrollMetrics.self) { geometry in
                 let offsetY = geometry.contentOffset.y + geometry.contentInsets.top
                 let progress = BlogReadingPresentation.readingProgress(
@@ -236,8 +242,14 @@ struct BlogScreen: View {
                     contentHeight: geometry.contentSize.height,
                     viewportHeight: geometry.containerSize.height
                 )
-                return BlogScrollMetrics(offsetY: offsetY, readingProgress: progress)
-            } action: { _, nextMetrics in
+                let height = geometry.contentSize.height
+                let roundedHeight = height.isFinite ? Int(height.rounded()) : 0
+                return BlogScrollMetrics(
+                    offsetY: offsetY,
+                    readingProgress: progress,
+                    contentHeightRounded: roundedHeight
+                )
+            } action: { previousMetrics, nextMetrics in
                 lastScrollOffsetY = nextMetrics.offsetY
                 let nextProgress = nextMetrics.readingProgress
                 if abs(nextProgress - readingProgress) >= 0.005 || nextProgress == 0 || nextProgress == 1 {
@@ -249,55 +261,44 @@ struct BlogScreen: View {
                         threshold: mastheadCollapseThreshold
                     )
                 )
+                if previousMetrics.contentHeightRounded != nextMetrics.contentHeightRounded {
+                    floorAnchorController.handleContentHeightChanged(
+                        CGFloat(nextMetrics.contentHeightRounded),
+                        proxy: proxy
+                    )
+                }
             }
             .overlay(alignment: .top) {
                 readingProgressRail
             }
-            .scrollDismissesKeyboard(.interactively)
             .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollEdgeEffectHidden(true, for: .bottom)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 ChogumiReplyThumbDock(
-                    isExpanded: $model.composerState.isExpanded,
-                    text: Binding(
-                        get: { model.composerState.text },
-                        set: { model.handleDraftTextChanged($0) }
-                    ),
-                    replyTarget: model.composerState.replyTarget,
-                    placeholder: "写下读后感或留言…支持 BBCode 与表情",
-                    navigationTitle: "发表留言",
-                    isSending: model.composerState.isSending,
+                    composer: model.composerStore,
                     jumpReturnTitle: model.quoteJumpState.returnPillTitle,
+                    zoomNamespace: replyDockNamespace,
                     container: container,
-                    onClearReplyTarget: {
-                        model.selectReplyTarget(nil)
-                    },
-                    onSubmit: {
-                        model.requestSubmitReply()
+                    onOpenComposer: {
+                        floorAnchorController.cancel()
                     },
                     onJumpReturn: {
                         guard let originId = model.quoteJumpState.consumeReturn() else { return }
                         scrollToPost(originId, proxy: proxy, reading: reading)
-                    },
-                    isTurnstilePresented: $model.isTurnstilePresented,
-                    onTurnstileVerified: { token in
-                        model.completeTurnstile(token: token)
-                    },
-                    onTurnstileCancel: {
-                        model.cancelTurnstile()
                     }
                 )
             }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .chogumiNoticeBottomInset(ReaderLayoutMetrics.replyDockNoticeExtraInset)
             .chogumiCanvasBackground()
             .refreshable {
                 await model.reload()
             }
-            .onChange(of: reading.floors.count) { _, _ in
+            .onChange(of: focusPostId.flatMap { reading.floorIndexByPostMap[$0] }) { _, _ in
                 scrollToFocusedFloorIfNeeded(proxy: proxy, reading: reading)
             }
-            .onChange(of: focusPostId) { _, _ in
-                didScrollToFocusPost = false
+            .onChange(of: focusPostId) { _, nextFocusPostId in
+                floorAnchorController.handleFocusPostIdChanged(nextFocusPostId)
                 model.quoteJumpState.clear()
                 scrollToFocusedFloorIfNeeded(proxy: proxy, reading: reading)
             }
@@ -305,6 +306,29 @@ struct BlogScreen: View {
                 scrollToFocusedFloorIfNeeded(proxy: proxy, reading: reading)
             }
         }
+        .chogumiReplyComposerSheet(
+            composer: model.composerStore,
+            placeholder: "写下读后感或留言…支持 BBCode 与表情",
+            navigationTitle: "发表留言",
+            zoomNamespace: replyDockNamespace,
+            container: container,
+            onDraftTextChanged: { text in
+                model.handleDraftTextChanged(text)
+            },
+            onClearReplyTarget: {
+                model.selectReplyTarget(nil)
+            },
+            onSubmit: {
+                model.requestSubmitReply()
+            },
+            isTurnstilePresented: $model.isTurnstilePresented,
+            onTurnstileVerified: { token in
+                model.completeTurnstile(token: token)
+            },
+            onTurnstileCancel: {
+                model.cancelTurnstile()
+            }
+        )
     }
 
     private var readingProgressRail: some View {
@@ -592,68 +616,72 @@ struct BlogScreen: View {
                     .padding(.horizontal, ChogumiReadingMetrics.horizontalMargin)
                     .padding(.vertical, ChogumiSpacing.lg)
                 } else {
+                    let firstFloorAnchorId = reading.floors.first?.thread.anchor.id
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(reading.floors.enumerated()), id: \.element.thread.anchor.id) { index, floor in
-                            if index > 0 {
-                                ChogumiCommentFloorDivider()
-                            }
-
-                            ChogumiCommentFloorView(
-                                thread: floor.thread,
-                                contentKeyPrefix: "blog-comment-\(String(blogId))",
-                                opCreatorId: (details.author?.id ?? 0) > 0 ? details.author?.id : nil,
-                                opBadgeTitle: "作者",
-                                floorNumber: floor.number,
-                                highlightedPostId: activeHighlightPostId,
-                                allowedReactions: reactionsOf(surface: model.surface),
-                                isReplyDisabled: model.composerState.isSending,
-                                quoteTargets: reading.quoteTargets,
-                                onQuoteTapWithOrigin: { targetPostId, originPostId, originFloor in
-                                    model.quoteJumpState.jump(
-                                        from: originPostId,
-                                        originFloorLabel: originFloor,
-                                        to: targetPostId
-                                    )
-                                    scrollToPost(targetPostId, proxy: proxy, reading: reading)
-                                },
-                                expansionStore: floorExpansionStore,
-                                container: container,
-                                onOpenUser: navigation.onOpenUser,
-                                onRoute: { route in
-                                    navigation.dispatch(route)
-                                },
-                                onOpenExternalURL: navigation.onOpenExternalURL,
-                                onReply: { item in
-                                    let author = userDisplayNameOf(
-                                        username: item.creatorUsername,
-                                        nickname: item.creatorNickname,
-                                        uid: item.creatorId
-                                    )
-                                    model.selectReplyTarget(
-                                        ReaderReplyTarget(
-                                            postId: item.id,
-                                            replyToId: floor.thread.anchor.id,
-                                            floorLabel: "#\(String(floor.number))",
-                                            authorName: author,
-                                            rawQuoteContent: item.content
-                                        )
-                                    )
-                                },
-                                onShowReactionUsers: { commentId, value in
-                                    reactionUsersState.open(commentId: commentId, value: value)
-                                },
-                                webURL: { item in
-                                    BgmWeb.floorURL(
-                                        surface: model.surface,
-                                        postId: item.id,
-                                        isPost: false
-                                    ).flatMap(URL.init(string:))
-                                },
-                                surface: model.surface,
-                                onModerate: { action in
-                                    moderationController.perform(action)
+                        ForEach(reading.floors, id: \.thread.anchor.id) { floor in
+                            VStack(alignment: .leading, spacing: 0) {
+                                if floor.thread.anchor.id != firstFloorAnchorId {
+                                    ChogumiCommentFloorDivider()
                                 }
-                            )
+
+                                ChogumiCommentFloorView(
+                                    thread: floor.thread,
+                                    contentKeyPrefix: "blog-comment-\(String(blogId))",
+                                    opCreatorId: (details.author?.id ?? 0) > 0 ? details.author?.id : nil,
+                                    opBadgeTitle: "作者",
+                                    floorNumber: floor.number,
+                                    highlightedPostId: activeHighlightPostId,
+                                    allowedReactions: reactionsOf(surface: model.surface),
+                                    isReplyDisabled: model.composerStore.isSending,
+                                    quoteTargets: reading.quoteTargets,
+                                    onQuoteTapWithOrigin: { targetPostId, originPostId, originFloor in
+                                        model.quoteJumpState.jump(
+                                            from: originPostId,
+                                            originFloorLabel: originFloor,
+                                            to: targetPostId
+                                        )
+                                        scrollToPost(targetPostId, proxy: proxy, reading: reading)
+                                    },
+                                    expansionStore: floorExpansionStore,
+                                    container: container,
+                                    onOpenUser: navigation.onOpenUser,
+                                    onRoute: { route in
+                                        navigation.dispatch(route)
+                                    },
+                                    onOpenExternalURL: navigation.onOpenExternalURL,
+                                    onReply: { item in
+                                        floorAnchorController.cancel()
+                                        let author = userDisplayNameOf(
+                                            username: item.creatorUsername,
+                                            nickname: item.creatorNickname,
+                                            uid: item.creatorId
+                                        )
+                                        model.selectReplyTarget(
+                                            ReaderReplyTarget(
+                                                postId: item.id,
+                                                replyToId: floor.thread.anchor.id,
+                                                floorLabel: "#\(String(floor.number))",
+                                                authorName: author,
+                                                rawQuoteContent: item.content
+                                            )
+                                        )
+                                    },
+                                    onShowReactionUsers: { commentId, value in
+                                        reactionUsersState.open(commentId: commentId, value: value)
+                                    },
+                                    webURL: { item in
+                                        BgmWeb.floorURL(
+                                            surface: model.surface,
+                                            postId: item.id,
+                                            isPost: false
+                                        ).flatMap(URL.init(string:))
+                                    },
+                                    surface: model.surface,
+                                    onModerate: { action in
+                                        moderationController.perform(action)
+                                    }
+                                )
+                            }
                             .id(floor.thread.anchor.id)
                         }
                     }
@@ -669,6 +697,7 @@ struct BlogScreen: View {
             Section("留言排序") {
                 ForEach(TopicSort.allCases, id: \.self) { option in
                     Button {
+                        floorAnchorController.cancel()
                         withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion, allowCrossFade: false)) {
                             model.sort = option
                         }
@@ -689,6 +718,7 @@ struct BlogScreen: View {
             Divider()
 
             Button {
+                floorAnchorController.cancel()
                 withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion, allowCrossFade: false)) {
                     model.authorOnly.toggle()
                 }
@@ -783,34 +813,23 @@ struct BlogScreen: View {
     // MARK: - 楼层定位
 
     private func scrollToPost(_ targetPostId: Int, proxy: ScrollViewProxy, reading: FloorReading) {
-        guard let floorIndex = reading.floorIndexByPostMap[targetPostId],
-              reading.floors.indices.contains(floorIndex) else {
-            return
-        }
-        let thread = reading.floors[floorIndex].thread
-        let anchorId = thread.anchor.id
-        floorExpansionStore.expandRepliesIfNeededForTarget(
-            postId: targetPostId,
-            anchorId: anchorId,
-            replies: thread.replies
+        floorAnchorController.jump(
+            to: targetPostId,
+            reading: reading,
+            proxy: proxy,
+            expansionStore: floorExpansionStore
         )
-        proxy.scrollTo(anchorId, anchor: .top)
-        if targetPostId != anchorId {
-            Task { @MainActor in
-                proxy.scrollTo(targetPostId, anchor: .center)
-            }
-        }
     }
 
     private func scrollToFocusedFloorIfNeeded(proxy: ScrollViewProxy, reading: FloorReading) {
-        guard !didScrollToFocusPost,
-              let focusPostId,
-              reading.floorIndexByPostMap[focusPostId] != nil else {
-            return
+        floorAnchorController.consumeInitialFocusIfNeeded(
+            focusPostId: focusPostId,
+            reading: reading,
+            proxy: proxy,
+            expansionStore: floorExpansionStore
+        ) { focusedId in
+            model.quoteJumpState.focusDeepLink(postId: focusedId)
         }
-        didScrollToFocusPost = true
-        model.quoteJumpState.focusDeepLink(postId: focusPostId)
-        scrollToPost(focusPostId, proxy: proxy, reading: reading)
     }
 }
 

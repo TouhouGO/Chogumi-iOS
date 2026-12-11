@@ -212,4 +212,110 @@ final class CommunityMonoIndexAndNoticeModelsTests: XCTestCase {
         XCTAssertTrue(IndexDetailsBo(id: 2, title: "他人未收藏", isCollected: false, isOwn: false).canToggleCollection)
         XCTAssertTrue(IndexDetailsBo(id: 2, title: "他人已收藏", isCollected: true, isOwn: false).canToggleCollection)
     }
+
+    func testFloorReadingCacheReusesQuoteTargetsAndTracksSubReplyArrival() {
+        let opening = CommentThreadBo(
+            anchor: CommentItemBo(
+                id: 1001, mainId: 477_931, relatedId: 0,
+                creatorId: 10, creatorNickname: "楼主", creatorUsername: "op", creatorAvatar: nil,
+                content: "主楼正文发布公告", createdAtMillis: 1_000, state: .normal
+            ),
+            replies: []
+        )
+        let floor5Anchor = CommentItemBo(
+            id: 5000, mainId: 477_931, relatedId: 0,
+            creatorId: 20, creatorNickname: "班友A", creatorUsername: "usera", creatorAvatar: nil,
+            content: "很好用，提两个体验建议", createdAtMillis: 2_000, state: .normal
+        )
+        let floor5Sub1 = CommentItemBo(
+            id: 5001, mainId: 477_931, relatedId: 5000,
+            creatorId: 10, creatorNickname: "楼主", creatorUsername: "op", creatorAvatar: nil,
+            content: quoteOf(author: "班友A", content: floor5Anchor.content) + "收到，先记录一下",
+            createdAtMillis: 3_000, state: .normal
+        )
+        let threadsInitial = [
+            opening,
+            CommentThreadBo(anchor: floor5Anchor, replies: [floor5Sub1]),
+        ]
+
+        var cache = FloorReadingCache(firstIsPost: true)
+        XCTAssertTrue(
+            cache.update(
+                threads: threadsInitial,
+                opCreatorId: 10,
+                sort: .floor,
+                opOnly: false,
+                blocked: BlockedUsers.none
+            )
+        )
+        XCTAssertEqual(cache.reading.quoteTargets[5001], 5000)
+        XCTAssertEqual(cache.reading.floorIndexByPostMap[5001], 1)
+        XCTAssertNil(cache.reading.floorIndexByPostMap[5005])
+
+        // 相同输入二次调用直接命中缓存，不产生无效变更通知
+        XCTAssertFalse(
+            cache.update(
+                threads: threadsInitial,
+                opCreatorId: 10,
+                sort: .floor,
+                opOnly: false,
+                blocked: BlockedUsers.none
+            )
+        )
+
+        // 仅切换排序或仅贴贴变化时正确刷新 reading 且保留准确引用反查表
+        XCTAssertTrue(
+            cache.update(
+                threads: threadsInitial,
+                opCreatorId: 10,
+                sort: .latest,
+                opOnly: false,
+                blocked: BlockedUsers.none
+            )
+        )
+        XCTAssertEqual(cache.reading.quoteTargets[5001], 5000)
+
+        let reactedAnchor = CommentItemBo(
+            id: 5000, mainId: 477_931, relatedId: 0,
+            creatorId: 20, creatorNickname: "班友A", creatorUsername: "usera", creatorAvatar: nil,
+            content: "很好用，提两个体验建议", createdAtMillis: 2_000, state: .normal,
+            reactions: [CommentReactionBo(value: 79, others: [], selected: true)]
+        )
+        let threadsReacted = [opening, CommentThreadBo(anchor: reactedAnchor, replies: [floor5Sub1])]
+        XCTAssertEqual(quotablePostsOf(threadsInitial), quotablePostsOf(threadsReacted))
+        XCTAssertTrue(
+            cache.update(
+                threads: threadsReacted,
+                opCreatorId: 10,
+                sort: .floor,
+                opOnly: false,
+                blocked: BlockedUsers.none
+            )
+        )
+        XCTAssertEqual(cache.reading.quoteTargets[5001], 5000)
+
+        // 主楼数量不变但新楼中楼到达时，floorIndexByPostMap 立刻命中新子回复 ID
+        let floor5Sub5 = CommentItemBo(
+            id: 5005, mainId: 477_931, relatedId: 5000,
+            creatorId: 10, creatorNickname: "楼主", creatorUsername: "op", creatorAvatar: nil,
+            content: quoteOf(author: "班友A", content: floor5Anchor.content) + "已修复",
+            createdAtMillis: 4_000, state: .normal
+        )
+        let threadsWithNewSub = [
+            opening,
+            CommentThreadBo(anchor: reactedAnchor, replies: [floor5Sub1, floor5Sub5]),
+        ]
+        XCTAssertEqual(threadsWithNewSub.count, threadsInitial.count)
+        XCTAssertTrue(
+            cache.update(
+                threads: threadsWithNewSub,
+                opCreatorId: 10,
+                sort: .floor,
+                opOnly: false,
+                blocked: BlockedUsers.none
+            )
+        )
+        XCTAssertEqual(cache.reading.floorIndexByPostMap[5005], 1)
+        XCTAssertEqual(cache.reading.quoteTargets[5005], 5000)
+    }
 }

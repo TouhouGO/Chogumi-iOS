@@ -14,16 +14,27 @@ final class TopicViewModel {
     let topicId: Int
     let container: AppContainer
 
-    private(set) var topicLoad: Load<TopicDetailBo> = .pending
-    private(set) var blockedUsers: BlockedUsers?
+    private(set) var topicLoad: Load<TopicDetailBo> = .pending {
+        didSet { refreshReading() }
+    }
+    private(set) var blockedUsers: BlockedUsers? {
+        didSet { refreshReading() }
+    }
     private(set) var isRefreshing = false
 
-    var sort: TopicSort = .floor
-    var opOnly = false
+    var sort: TopicSort = .floor {
+        didSet { refreshReading() }
+    }
+    var opOnly = false {
+        didSet { refreshReading() }
+    }
+
+    private(set) var reading: FloorReading = FloorReading(firstIsPost: true)
+    @ObservationIgnored private var readingCache = FloorReadingCache(firstIsPost: true)
 
     // MARK: 折叠式回复拇指坞状态（常态收拢，仅右下角单枚回复钮）
 
-    var composerState = ReaderReplyComposerState()
+    let composerStore = ReaderReplyComposerStore()
     var quoteJumpState = QuoteJumpReturnState()
     var isTurnstilePresented = false
 
@@ -68,6 +79,7 @@ final class TopicViewModel {
     @ObservationIgnored private var draftPersistenceGate = ReaderDraftPersistenceGate()
     @ObservationIgnored private var editingSession: SessionState?
     @ObservationIgnored private var pendingReplySubmit: PendingTopicReplySubmit?
+    @ObservationIgnored private var cachedDraftTargetQuote: (target: ReaderReplyTarget, quote: String?, excerpt: String)?
 
     #if DEBUG
     @ObservationIgnored private let isPreviewFixture: Bool
@@ -97,6 +109,7 @@ final class TopicViewModel {
         self.topicLoad = .ready(detail, fromCache: true)
         self.blockedUsers = BlockedUsers.none
         self.isPreviewFixture = true
+        refreshReading()
     }
     #endif
 
@@ -134,43 +147,22 @@ final class TopicViewModel {
         IndexTarget(category: indexCategoryOf(topicType), id: topicId)
     }
 
-    var reading: FloorReading {
-        guard let topic else {
-            return FloorReading(
-                threads: [],
-                firstIsPost: true,
-                sort: sort,
-                opOnly: opOnly,
-                blocked: blockedUsers
-            )
-        }
-        let quotablePosts = topic.threads.flatMap { thread in
-            ([thread.anchor] + thread.replies).map { item in
-                QuotablePost(
-                    id: item.id,
-                    threadId: thread.anchor.id,
-                    author: userDisplayNameOf(
-                        username: item.creatorUsername,
-                        nickname: item.creatorNickname,
-                        uid: item.creatorId
-                    ),
-                    content: item.content
-                )
-            }
-        }
-        return FloorReading(
-            threads: topic.threads,
-            allQuoteTargets: resolveQuoteTargets(quotablePosts),
-            opCreatorId: topic.creatorId > 0 ? topic.creatorId : nil,
-            firstIsPost: true,
+    private func refreshReading() {
+        let threads = topic?.threads ?? []
+        let opCreatorId = topic.flatMap { $0.creatorId > 0 ? $0.creatorId : nil }
+        if readingCache.update(
+            threads: threads,
+            opCreatorId: opCreatorId,
             sort: sort,
             opOnly: opOnly,
             blocked: blockedUsers
-        )
+        ) {
+            reading = readingCache.reading
+        }
     }
 
     var activeDraftPostId: Int {
-        composerState.replyTarget?.postId ?? 0
+        composerStore.replyTarget?.postId ?? 0
     }
 
     // MARK: - 生命周期与会话联动
@@ -211,7 +203,8 @@ final class TopicViewModel {
         draftPersistenceGate.reset()
         editPostGeneration &+= 1
         editingSession = container.isAuthenticated ? container.sessionState : nil
-        composerState = ReaderReplyComposerState()
+        composerStore.reset()
+        cachedDraftTargetQuote = nil
         isTurnstilePresented = false
         pendingReplySubmit = nil
         editingPost = nil
@@ -333,24 +326,25 @@ final class TopicViewModel {
     // MARK: - 折叠式回复输入与草稿管理
 
     func selectReplyTarget(_ target: ReaderReplyTarget?) {
-        guard !composerState.isSending else { return }
-        if target == composerState.replyTarget {
+        guard !composerStore.isSending else { return }
+        if target == composerStore.replyTarget {
             if target != nil {
-                composerState.isExpanded = true
+                composerStore.isExpanded = true
             }
             return
         }
         let sessionGen = draftSessionGeneration
-        let previousDraft = makeCurrentTopicDraft(text: composerState.text)
+        let previousDraft = makeCurrentTopicDraft(text: composerStore.text)
         let shouldPersistPrevious = draftPersistenceGate.beginTargetTransition()
         draftRestoreTask?.cancel()
         isTurnstilePresented = false
         pendingReplySubmit = nil
-        composerState.replyTarget = target
+        composerStore.replyTarget = target
+        cachedDraftTargetQuote = nil
         if target != nil {
-            composerState.isExpanded = true
+            composerStore.isExpanded = true
         }
-        composerState.text = ""
+        composerStore.text = ""
         composerEditGeneration &+= 1
         let editGen = composerEditGeneration
         if shouldPersistPrevious,
@@ -371,7 +365,7 @@ final class TopicViewModel {
             await persistToAwait?.value
             guard !Task.isCancelled, let self,
                   self.draftSessionGeneration == sessionGen,
-                  !self.composerState.isSending else { return }
+                  !self.composerStore.isSending else { return }
             await self.restoreDraftForCurrentTarget(
                 expectedGeneration: sessionGen,
                 expectedEditGeneration: editGen
@@ -380,8 +374,8 @@ final class TopicViewModel {
     }
 
     func handleDraftTextChanged(_ text: String) {
-        guard !composerState.isSending else { return }
-        composerState.text = text
+        guard !composerStore.isSending else { return }
+        composerStore.text = text
         composerEditGeneration &+= 1
         draftPersistenceGate.markUserEdited()
         guard container.isAuthenticated else { return }
@@ -403,7 +397,7 @@ final class TopicViewModel {
            let expectedSession,
            case .authenticated = expectedSession {
             stageOrBufferTopicDraft(
-                makeCurrentTopicDraft(text: composerState.text),
+                makeCurrentTopicDraft(text: composerStore.text),
                 expectedSession: expectedSession,
                 scheduleDebounce: false
             )
@@ -415,16 +409,16 @@ final class TopicViewModel {
     }
 
     func requestSubmitReply() {
-        let submittedRawText = composerState.text
+        let submittedRawText = composerStore.text
         let trimmed = submittedRawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !composerState.isSending else { return }
+        guard !trimmed.isEmpty, !composerStore.isSending else { return }
 
         container.makeLoginGate().run { [weak self] in
-            guard let self, !self.composerState.isSending else { return }
-            let currentRawText = self.composerState.text
+            guard let self, !self.composerStore.isSending else { return }
+            let currentRawText = self.composerStore.text
             let currentTrimmed = currentRawText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !currentTrimmed.isEmpty else { return }
-            let submittedTarget = self.composerState.replyTarget
+            let submittedTarget = self.composerStore.replyTarget
             let replyTo = submittedTarget?.replyToId ?? 0
             let draftPostId = submittedTarget?.postId ?? 0
             let sessionGen = self.draftSessionGeneration
@@ -465,7 +459,7 @@ final class TopicViewModel {
         pendingReplySubmit = nil
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty,
-              !composerState.isSending,
+              !composerStore.isSending,
               payload.sessionGen == draftSessionGeneration else {
             return
         }
@@ -473,10 +467,10 @@ final class TopicViewModel {
     }
 
     private func submitReply(payload: PendingTopicReplySubmit, turnstileToken: String) {
-        composerState.isSending = true
+        composerStore.isSending = true
         Task { [weak self] in
             guard let self else { return }
-            defer { self.composerState.isSending = false }
+            defer { self.composerStore.isSending = false }
             do {
                 let validation = try await self.draftHelper.bindIfNeeded(
                     expectedSession: payload.expectedSession
@@ -514,9 +508,10 @@ final class TopicViewModel {
                         postId: payload.draftPostId
                     )
                     if self.draftSessionGeneration == payload.sessionGen,
-                       self.composerState.text == payload.submittedRawText,
-                       self.composerState.replyTarget == payload.submittedTarget {
-                        self.composerState.resetAfterSubmit()
+                       self.composerStore.text == payload.submittedRawText,
+                       self.composerStore.replyTarget == payload.submittedTarget {
+                        self.composerStore.resetAfterSubmit()
+                        self.cachedDraftTargetQuote = nil
                         self.composerEditGeneration &+= 1
                         self.draftPersistenceGate.reset()
                         if payload.submittedTarget != nil {
@@ -527,7 +522,7 @@ final class TopicViewModel {
                                 await persistToAwait?.value
                                 guard !Task.isCancelled, let self,
                                       self.draftSessionGeneration == payload.sessionGen,
-                                      !self.composerState.isSending else { return }
+                                      !self.composerStore.isSending else { return }
                                 await self.restoreDraftForCurrentTarget(
                                     expectedGeneration: payload.sessionGen,
                                     expectedEditGeneration: restoredEditGen
@@ -653,11 +648,28 @@ final class TopicViewModel {
     }
 
     private func makeCurrentTopicDraft(text: String) -> TopicReplyDraft {
-        let target = composerState.replyTarget
-        let quoteText: String? = if let target, target.postId != target.replyToId {
-            quoteOf(author: target.authorName, content: target.rawQuoteContent)
+        let target = composerStore.replyTarget
+        let quoteText: String?
+        let quoteExcerpt: String?
+        if let target {
+            if let cached = cachedDraftTargetQuote, cached.target == target {
+                quoteText = cached.quote
+                quoteExcerpt = cached.excerpt
+            } else {
+                let computedQuote: String? = target.postId != target.replyToId
+                    ? quoteOf(author: target.authorName, content: target.rawQuoteContent)
+                    : nil
+                let computedExcerpt = CommentFloorQuotePresentation.sanitizedExcerpt(
+                    from: target.rawQuoteContent,
+                    maxLength: 80
+                )
+                cachedDraftTargetQuote = (target: target, quote: computedQuote, excerpt: computedExcerpt)
+                quoteText = computedQuote
+                quoteExcerpt = computedExcerpt
+            }
         } else {
-            nil
+            quoteText = nil
+            quoteExcerpt = nil
         }
         return TopicReplyDraft(
             topicType: topicType,
@@ -667,7 +679,7 @@ final class TopicViewModel {
             replyTo: target?.replyToId ?? 0,
             floor: target?.floorLabel,
             quoteAuthor: target?.authorName,
-            quoteExcerpt: target.map { CommentFloorQuotePresentation.sanitizedExcerpt(from: $0.rawQuoteContent, maxLength: 80) },
+            quoteExcerpt: quoteExcerpt,
             quote: quoteText,
             text: text,
             updatedAtMillis: container.appTime.nowMillis
@@ -844,7 +856,7 @@ final class TopicViewModel {
            composerEditGeneration == expectedEditGeneration,
            activeDraftPostId == targetPostId,
            owner.session.sessionState == container.sessionState {
-            composerState.text = loaded?.text ?? ""
+            composerStore.text = loaded?.text ?? ""
             draftPersistenceGate.markRestored()
             editingSession = owner.session.sessionState
         }

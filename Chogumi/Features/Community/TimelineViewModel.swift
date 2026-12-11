@@ -22,7 +22,9 @@ final class TimelineViewModel {
     private(set) var friendIds: Set<Int> = []
     private(set) var scanningModes: Set<TimelineMode> = []
     private(set) var resumeAfterIds: [TimelineMode: Int64] = [:]
-    private(set) var blockedUsers: BlockedUsers?
+    private(set) var blockedUsers: BlockedUsers? {
+        didSet { refreshDetailReading() }
+    }
 
     // MARK: 删除动态
 
@@ -43,13 +45,25 @@ final class TimelineViewModel {
 
     // MARK: 动态详情面板（回复楼层 / 贴贴 / 折叠回复坞）
 
-    private(set) var detailState = TimelineDetailState()
-    private(set) var detailFallbackItem: TimelineItemBo?
-    private(set) var detailRepliesLoad: Load<[CommentThreadBo]> = .pending
+    private(set) var detailState = TimelineDetailState() {
+        didSet { refreshDetailReading() }
+    }
+    private(set) var detailFallbackItem: TimelineItemBo? {
+        didSet { refreshDetailReading() }
+    }
+    private(set) var detailRepliesLoad: Load<[CommentThreadBo]> = .pending {
+        didSet { refreshDetailReading() }
+    }
     private(set) var isRefreshingDetailReplies = false
-    var detailReplySort: TopicSort = .floor
-    var detailReplyOpOnly = false
-    var detailReplyComposer = ReaderReplyComposerState()
+    var detailReplySort: TopicSort = .floor {
+        didSet { refreshDetailReading() }
+    }
+    var detailReplyOpOnly = false {
+        didSet { refreshDetailReading() }
+    }
+    private(set) var detailReading: FloorReading = FloorReading(firstIsPost: false)
+    @ObservationIgnored private var detailReadingCache = FloorReadingCache(firstIsPost: false)
+    let detailReplyComposer = ReaderReplyComposerStore()
     var detailQuoteJumpState = QuoteJumpReturnState()
     var isDetailReplyTurnstilePresented = false
 
@@ -219,32 +233,18 @@ final class TimelineViewModel {
         detailState.id != nil && activeDetailItem != nil
     }
 
-    var detailReading: FloorReading {
+    private func refreshDetailReading() {
         let threads = detailRepliesLoad.valueOrNil ?? []
         let opCreatorId = activeDetailItem?.uid
-        let quotablePosts = threads.flatMap { thread in
-            ([thread.anchor] + thread.replies).map { item in
-                QuotablePost(
-                    id: item.id,
-                    threadId: thread.anchor.id,
-                    author: userDisplayNameOf(
-                        username: item.creatorUsername,
-                        nickname: item.creatorNickname,
-                        uid: item.creatorId
-                    ),
-                    content: item.content
-                )
-            }
-        }
-        return FloorReading(
+        if detailReadingCache.update(
             threads: threads,
-            allQuoteTargets: resolveQuoteTargets(quotablePosts),
             opCreatorId: opCreatorId,
-            firstIsPost: false,
             sort: detailReplySort,
             opOnly: detailReplyOpOnly,
             blocked: blockedUsers
-        )
+        ) {
+            detailReading = detailReadingCache.reading
+        }
     }
 
     // MARK: - 生命周期与流观察
@@ -306,7 +306,7 @@ final class TimelineViewModel {
             return
         }
         if let detailId = detailState.id {
-            detailReplyComposer = ReaderReplyComposerState()
+            detailReplyComposer.reset()
             restoreReplyDraft(
                 timelineId: detailId,
                 postId: 0,
@@ -642,7 +642,7 @@ final class TimelineViewModel {
         detailRepliesLoad = .pending
         detailReplySort = .floor
         detailReplyOpOnly = false
-        detailReplyComposer = ReaderReplyComposerState()
+        detailReplyComposer.reset()
         detailQuoteJumpState.clear()
         replyDraftGate.reset()
         replyEditingSession = nil
@@ -662,7 +662,7 @@ final class TimelineViewModel {
         replyEditingSession = nil
         detailState = detailState.closed()
         detailFallbackItem = nil
-        detailReplyComposer = ReaderReplyComposerState()
+        detailReplyComposer.reset()
         detailQuoteJumpState.clear()
         isDetailReplyTurnstilePresented = false
         pendingReplySubmitPayload = nil
@@ -774,6 +774,7 @@ final class TimelineViewModel {
 
     func handleDetailReplyTextChanged(_ next: String) {
         guard !detailReplyComposer.isSending, let timelineId = detailState.id else { return }
+        detailReplyComposer.text = next
         replyDraftGate.markUserEdited()
         guard let session = container.accountSession, session.isAuthenticated else { return }
         replyEditingSession = session.sessionState

@@ -357,4 +357,144 @@ final class ReaderPresentationTests: XCTestCase {
         XCTAssertGreaterThan(ReaderLayoutMetrics.blogReferenceDividerHeight, 0)
         XCTAssertGreaterThan(ReaderLayoutMetrics.parentPillPosterSize.height, ReaderLayoutMetrics.parentPillPosterSize.width)
     }
+
+    @MainActor
+    func testReaderReplyComposerStoreTracksHasUnsentDraftIndependentlyAndResetsCleanly() {
+        let store = ReaderReplyComposerStore()
+        XCTAssertFalse(store.isExpanded)
+        XCTAssertFalse(store.hasUnsentDraft)
+        XCTAssertFalse(store.canSubmit)
+
+        store.text = "   \n  "
+        XCTAssertFalse(store.hasUnsentDraft)
+        XCTAssertFalse(store.canSubmit)
+
+        store.text = "你"
+        XCTAssertTrue(store.hasUnsentDraft)
+        XCTAssertTrue(store.canSubmit)
+
+        store.text = "你好，测试连续打字"
+        XCTAssertTrue(store.hasUnsentDraft)
+
+        store.isExpanded = true
+        store.isSending = true
+        XCTAssertFalse(store.canSubmit)
+
+        store.resetAfterSubmit()
+        XCTAssertFalse(store.isExpanded)
+        XCTAssertNil(store.replyTarget)
+        XCTAssertEqual(store.text, "")
+        XCTAssertFalse(store.hasUnsentDraft)
+        XCTAssertFalse(store.isSending)
+    }
+
+    func testReaderFloorAnchorStateHandlesSubReplyTwoPhaseImageGrowthSettleAndUserCancel() {
+        let opening = CommentThreadBo(
+            anchor: CommentItemBo(
+                id: 1001, mainId: 477_931, relatedId: 0,
+                creatorId: 1, creatorNickname: "OP", creatorUsername: "op", creatorAvatar: nil,
+                content: "主楼", createdAtMillis: 1, state: .normal
+            )
+        )
+        let floor5Anchor = CommentItemBo(
+            id: 5000, mainId: 477_931, relatedId: 0,
+            creatorId: 2, creatorNickname: "U", creatorUsername: "u", creatorAvatar: nil,
+            content: "#5 主楼", createdAtMillis: 2, state: .normal
+        )
+        let floor5Sub1 = CommentItemBo(
+            id: 5001, mainId: 477_931, relatedId: 5000,
+            creatorId: 1, creatorNickname: "OP", creatorUsername: "op", creatorAvatar: nil,
+            content: "#5-1", createdAtMillis: 3, state: .normal
+        )
+        let floor5Sub5 = CommentItemBo(
+            id: 5005, mainId: 477_931, relatedId: 5000,
+            creatorId: 1, creatorNickname: "OP", creatorUsername: "op", creatorAvatar: nil,
+            content: "#5-5", createdAtMillis: 4, state: .normal
+        )
+
+        let staleReading = FloorReading(
+            threads: [opening, CommentThreadBo(anchor: floor5Anchor, replies: [floor5Sub1])],
+            firstIsPost: true,
+            blocked: BlockedUsers.none
+        )
+        let freshReading = FloorReading(
+            threads: [opening, CommentThreadBo(anchor: floor5Anchor, replies: [floor5Sub1, floor5Sub5])],
+            firstIsPost: true,
+            blocked: BlockedUsers.none
+        )
+
+        var anchor = ReaderFloorAnchorState()
+        let t0: UInt64 = 1_000_000_000
+
+        // 缓存旧数据尚无 #5-5：不得提前消费 focusPostId
+        XCTAssertNil(anchor.consumeInitialFocusIfNeeded(focusPostId: 5005, in: staleReading, nowNanos: t0))
+        XCTAssertNil(anchor.consumedFocusPostId)
+
+        // 网络补全 #5-5 后首次消费：楼中楼走两阶段定位（先主楼 5000 再子回复 5005）
+        let started = anchor.consumeInitialFocusIfNeeded(focusPostId: 5005, in: freshReading, nowNanos: t0)
+        XCTAssertEqual(started?.action, .twoPhaseScroll(anchorId: 5000, targetPostId: 5005))
+        XCTAssertEqual(anchor.consumedFocusPostId, 5005)
+        XCTAssertTrue(anchor.isScrollActionPending)
+
+        // 同一 focusPostId 再次触发（例如关闭弹窗或页面重现）绝不重复跳楼
+        XCTAssertNil(anchor.consumeInitialFocusIfNeeded(focusPostId: 5005, in: freshReading, nowNanos: t0 + 10_000_000))
+
+        // 两阶段进行中：第一步遇到首楼大图大幅增高 >= 320pt，消费大增高标记供第一步二次对齐
+        XCTAssertEqual(anchor.handleContentHeightChanged(2400, nowNanos: t0 + 15_000_000), .none)
+        XCTAssertEqual(anchor.handleContentHeightChanged(3200, nowNanos: t0 + 25_000_000), .none)
+        XCTAssertTrue(anchor.consumePendingLargePositiveGrowth(generation: started!.target.generation))
+        XCTAssertFalse(anchor.consumePendingLargePositiveGrowth(generation: started!.target.generation))
+
+        // 第二步自身滚动触发的 LazyVStack 负向缩高回声（3200 -> 2600）被吸收，不回弹也不触发二次追赶
+        XCTAssertEqual(anchor.handleContentHeightChanged(2600, nowNanos: t0 + 40_000_000), .none)
+        XCTAssertFalse(anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 60_000_000))
+        XCTAssertFalse(anchor.isScrollActionPending)
+
+        // 首楼图片异步回填增高 +240pt：直接平稳重锚到子回复 5005（并吸收自身回声）
+        XCTAssertEqual(
+            anchor.handleContentHeightChanged(2840, nowNanos: t0 + 250_000_000),
+            .scroll(id: 5005, anchor: .center)
+        )
+        XCTAssertFalse(anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 300_000_000))
+        // 小于 4pt 抖动忽略
+        XCTAssertEqual(anchor.handleContentHeightChanged(2842, nowNanos: t0 + 320_000_000), .none)
+
+        // 负向大幅缩高（-600pt，例如 LazyVStack 卸载上方估算行）绝不升级回主楼 .top 形成乒乓震荡
+        XCTAssertEqual(
+            anchor.handleContentHeightChanged(2240, nowNanos: t0 + 400_000_000),
+            .scroll(id: 5005, anchor: .center)
+        )
+        XCTAssertFalse(anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 450_000_000))
+
+        // 正向单帧巨幅增高 >= 320pt（首楼远程大图回填）：自动升级为两阶段重锚（受上限保护）
+        XCTAssertEqual(
+            anchor.handleContentHeightChanged(2900, nowNanos: t0 + 500_000_000),
+            .twoPhaseScroll(anchorId: 5000, targetPostId: 5005)
+        )
+        _ = anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 560_000_000)
+
+        // 静默窗口未到（< 1.2s）不释放，达到 1.2s 自动释放
+        XCTAssertFalse(anchor.expireIfSettled(nowNanos: t0 + 1_400_000_000))
+        XCTAssertTrue(anchor.expireIfSettled(nowNanos: t0 + 1_800_000_000))
+        XCTAssertNil(anchor.activeTarget)
+        XCTAssertEqual(anchor.handleContentHeightChanged(3800, nowNanos: t0 + 1_900_000_000), .none)
+
+        // 用户手动触摸/拖滚阶段判定与立即让权
+        XCTAssertTrue(ReaderFloorAnchorState.isUserDrivenScrollPhase(.tracking))
+        XCTAssertTrue(ReaderFloorAnchorState.isUserDrivenScrollPhase(.interacting))
+        XCTAssertTrue(ReaderFloorAnchorState.isUserDrivenScrollPhase(.decelerating))
+        XCTAssertFalse(ReaderFloorAnchorState.isUserDrivenScrollPhase(.idle))
+        XCTAssertFalse(ReaderFloorAnchorState.isUserDrivenScrollPhase(.animating))
+
+        let quoteJump = anchor.beginJump(to: 5000, in: freshReading, nowNanos: t0 + 2_000_000_000)
+        XCTAssertEqual(quoteJump?.action, .scroll(id: 5000, anchor: .top))
+        anchor.cancelActiveAnchor()
+        XCTAssertNil(anchor.activeTarget)
+        XCTAssertEqual(anchor.handleContentHeightChanged(4200, nowNanos: t0 + 2_100_000_000), .none)
+
+        // 切换新 focusPostId 后重新允许一次性定位
+        anchor.handleFocusPostIdChanged(5000)
+        let refocused = anchor.consumeInitialFocusIfNeeded(focusPostId: 5000, in: freshReading, nowNanos: t0 + 3_000_000_000)
+        XCTAssertEqual(refocused?.action, .scroll(id: 5000, anchor: .top))
+    }
 }

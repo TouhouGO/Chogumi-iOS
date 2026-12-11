@@ -15,8 +15,9 @@ struct TimelineDetailSheetView: View {
     @State private var reactionUsersState = ReactionUsersState()
     @State private var isReactionPopoverPresented = false
     @State private var floorExpansionStore = CommentFloorExpansionStore()
+    @State private var floorAnchorController = ReaderFloorAnchorController()
+    @Namespace private var replyDockNamespace
     @Environment(\.openURL) private var openURL
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(
         model: TimelineViewModel,
@@ -53,6 +54,15 @@ struct TimelineDetailSheetView: View {
                     }
                     .padding(.bottom, ChogumiSpacing.xxl)
                 }
+                .onScrollPhaseChange { _, newPhase, _ in
+                    floorAnchorController.handleScrollPhaseChanged(newPhase)
+                }
+                .onScrollGeometryChange(for: Int.self) { geometry in
+                    let height = geometry.contentSize.height
+                    return height.isFinite ? Int(height.rounded()) : 0
+                } action: { _, nextHeight in
+                    floorAnchorController.handleContentHeightChanged(CGFloat(nextHeight), proxy: proxy)
+                }
                 .scrollEdgeEffectStyle(.soft, for: .top)
                 .scrollEdgeEffectHidden(true, for: .bottom)
                 .refreshable {
@@ -60,42 +70,58 @@ struct TimelineDetailSheetView: View {
                 }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     ChogumiReplyThumbDock(
-                        isExpanded: $model.detailReplyComposer.isExpanded,
-                        text: Binding(
-                            get: { model.detailReplyComposer.text },
-                            set: { next in
-                                model.detailReplyComposer.text = next
-                                model.handleDetailReplyTextChanged(next)
-                            }
-                        ),
-                        replyTarget: model.detailReplyComposer.replyTarget,
-                        placeholder: "回复这条动态…支持 BBCode 与表情",
-                        navigationTitle: "回复动态",
-                        isSending: model.detailReplyComposer.isSending,
+                        composer: model.detailReplyComposer,
                         jumpReturnTitle: model.detailQuoteJumpState.returnPillTitle,
+                        zoomNamespace: replyDockNamespace,
                         container: container,
-                        onClearReplyTarget: {
-                            model.selectDetailReplyTarget(nil)
-                        },
-                        onSubmit: {
-                            model.requestSubmitDetailReply()
+                        onOpenComposer: {
+                            floorAnchorController.cancel()
                         },
                         onJumpReturn: {
                             if let originId = model.detailQuoteJumpState.consumeReturn() {
-                                withAnimation(ChogumiMotion.resolved(ChogumiMotion.indicator, reducedMotion: reduceMotion)) {
-                                    proxy.scrollTo(originId, anchor: .center)
-                                }
+                                floorAnchorController.jump(
+                                    to: originId,
+                                    reading: reading,
+                                    proxy: proxy,
+                                    expansionStore: floorExpansionStore
+                                )
                             }
-                        },
-                        isTurnstilePresented: $model.isDetailReplyTurnstilePresented,
-                        onTurnstileVerified: { token in
-                            model.completeDetailReplyTurnstile(token: token)
-                        },
-                        onTurnstileCancel: {
-                            model.cancelDetailReplyTurnstile()
                         }
                     )
                 }
+                .ignoresSafeArea(.keyboard, edges: .bottom)
+            }
+            .chogumiReplyComposerSheet(
+                composer: model.detailReplyComposer,
+                placeholder: "回复这条动态…支持 BBCode 与表情",
+                navigationTitle: "回复动态",
+                zoomNamespace: replyDockNamespace,
+                container: container,
+                onDraftTextChanged: { next in
+                    model.handleDetailReplyTextChanged(next)
+                },
+                onClearReplyTarget: {
+                    model.selectDetailReplyTarget(nil)
+                },
+                onSubmit: {
+                    model.requestSubmitDetailReply()
+                },
+                isTurnstilePresented: $model.isDetailReplyTurnstilePresented,
+                onTurnstileVerified: { token in
+                    model.completeDetailReplyTurnstile(token: token)
+                },
+                onTurnstileCancel: {
+                    model.cancelDetailReplyTurnstile()
+                }
+            )
+            .onChange(of: model.detailReplySort) { _, _ in
+                floorAnchorController.cancel()
+            }
+            .onChange(of: model.detailReplyOpOnly) { _, _ in
+                floorAnchorController.cancel()
+            }
+            .onDisappear {
+                floorAnchorController.cancel()
             }
             .chogumiNoticeBottomInset(ReaderLayoutMetrics.replyDockNoticeExtraInset)
             .chogumiCanvasBackground()
@@ -554,72 +580,79 @@ struct TimelineDetailSheetView: View {
                 )
                 .padding(.vertical, ChogumiSpacing.lg)
             } else {
+                let firstFloorAnchorId = reading.floors.first?.thread.anchor.id
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(reading.floors.enumerated()), id: \.element.thread.anchor.id) { index, floor in
-                        if index > 0 {
-                            ChogumiCommentFloorDivider()
-                        }
-                        ChogumiCommentFloorView(
-                            thread: floor.thread,
-                            contentKeyPrefix: "tl-reply-\(String(item.id))",
-                            opCreatorId: item.uid,
-                            opBadgeTitle: "作者",
-                            floorNumber: floor.number,
-                            highlightedPostId: model.detailQuoteJumpState.highlightedPostId,
-                            allowedReactions: reactionsOf(surface: .timeline(timelineId: item.id)),
-                            isReplyDisabled: model.detailReplyComposer.isSending,
-                            quoteTargets: reading.quoteTargets,
-                            onQuoteTapWithOrigin: { targetPostId, originPostId, originFloor in
-                                model.detailQuoteJumpState.jump(
-                                    from: originPostId,
-                                    originFloorLabel: originFloor,
-                                    to: targetPostId
-                                )
-                                withAnimation(ChogumiMotion.resolved(ChogumiMotion.indicator, reducedMotion: reduceMotion)) {
-                                    proxy.scrollTo(targetPostId, anchor: .center)
-                                }
-                            },
-                            expansionStore: floorExpansionStore,
-                            container: container,
-                            onOpenUser: { userKey in
-                                model.closeDetail()
-                                navigation.onOpenUser(userKey)
-                            },
-                            onRoute: { route in
-                                model.closeDetail()
-                                navigation.dispatch(route)
-                            },
-                            onOpenExternalURL: { url in
-                                if let external = navigation.onOpenExternalURL {
-                                    external(url)
-                                } else {
-                                    openURL(url)
-                                }
-                            },
-                            onReply: { comment in
-                                let authorName = userDisplayNameOf(
-                                    username: comment.creatorUsername,
-                                    nickname: comment.creatorNickname,
-                                    uid: comment.creatorId
-                                )
-                                model.selectDetailReplyTarget(
-                                    ReaderReplyTarget(
-                                        postId: comment.id,
-                                        replyToId: floor.thread.anchor.id,
-                                        floorLabel: "#\(String(floor.number))",
-                                        authorName: authorName,
-                                        rawQuoteContent: comment.content
-                                    )
-                                )
-                            },
-                            onShowReactionUsers: { commentId, value in
-                                reactionUsersState.open(commentId: commentId, value: value)
-                            },
-                            surface: .timeline(timelineId: item.id),
-                            onModerate: { action in
-                                moderationController.perform(action)
+                    ForEach(reading.floors, id: \.thread.anchor.id) { floor in
+                        VStack(alignment: .leading, spacing: 0) {
+                            if floor.thread.anchor.id != firstFloorAnchorId {
+                                ChogumiCommentFloorDivider()
                             }
-                        )
+                            ChogumiCommentFloorView(
+                                thread: floor.thread,
+                                contentKeyPrefix: "tl-reply-\(String(item.id))",
+                                opCreatorId: item.uid,
+                                opBadgeTitle: "作者",
+                                floorNumber: floor.number,
+                                highlightedPostId: model.detailQuoteJumpState.highlightedPostId,
+                                allowedReactions: reactionsOf(surface: .timeline(timelineId: item.id)),
+                                isReplyDisabled: model.detailReplyComposer.isSending,
+                                quoteTargets: reading.quoteTargets,
+                                onQuoteTapWithOrigin: { targetPostId, originPostId, originFloor in
+                                    model.detailQuoteJumpState.jump(
+                                        from: originPostId,
+                                        originFloorLabel: originFloor,
+                                        to: targetPostId
+                                    )
+                                    floorAnchorController.jump(
+                                        to: targetPostId,
+                                        reading: reading,
+                                        proxy: proxy,
+                                        expansionStore: floorExpansionStore
+                                    )
+                                },
+                                expansionStore: floorExpansionStore,
+                                container: container,
+                                onOpenUser: { userKey in
+                                    model.closeDetail()
+                                    navigation.onOpenUser(userKey)
+                                },
+                                onRoute: { route in
+                                    model.closeDetail()
+                                    navigation.dispatch(route)
+                                },
+                                onOpenExternalURL: { url in
+                                    if let external = navigation.onOpenExternalURL {
+                                        external(url)
+                                    } else {
+                                        openURL(url)
+                                    }
+                                },
+                                onReply: { comment in
+                                    floorAnchorController.cancel()
+                                    let authorName = userDisplayNameOf(
+                                        username: comment.creatorUsername,
+                                        nickname: comment.creatorNickname,
+                                        uid: comment.creatorId
+                                    )
+                                    model.selectDetailReplyTarget(
+                                        ReaderReplyTarget(
+                                            postId: comment.id,
+                                            replyToId: floor.thread.anchor.id,
+                                            floorLabel: "#\(String(floor.number))",
+                                            authorName: authorName,
+                                            rawQuoteContent: comment.content
+                                        )
+                                    )
+                                },
+                                onShowReactionUsers: { commentId, value in
+                                    reactionUsersState.open(commentId: commentId, value: value)
+                                },
+                                surface: .timeline(timelineId: item.id),
+                                onModerate: { action in
+                                    moderationController.perform(action)
+                                }
+                            )
+                        }
                         .id(floor.thread.anchor.id)
                     }
                 }
