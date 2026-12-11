@@ -215,6 +215,7 @@ class CheckCommunitySuiteTests(unittest.TestCase):
         """
         detail_hits = check_file_content("Chogumi/Features/Community/TimelineDetailSheetView.swift", bad_detail)
         self.assertTrue(any("TimelineDetailContentPresentation.resolve(" in h for h in detail_hits), detail_hits)
+        self.assertTrue(any("TimelineDetailContentPresentation.targetCommentBBCode(" in h for h in detail_hits), detail_hits)
         self.assertTrue(any("target.description" in h for h in detail_hits), detail_hits)
 
         status_sheet_hits = check_file_content(

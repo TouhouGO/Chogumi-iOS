@@ -268,11 +268,14 @@ struct TimelineDetailSheetView: View {
     }
 
     @ViewBuilder
-    private func detailBodySection(_ bodyBBCode: String) -> some View {
+    private func detailBodySection(
+        _ bodyBBCode: String,
+        contentKey: String? = nil
+    ) -> some View {
         if !bodyBBCode.isEmpty {
             BBCodeView(
                 source: bodyBBCode,
-                contentKey: "tl-detail-\(String(item.id))",
+                contentKey: contentKey ?? "tl-detail-\(String(item.id))",
                 textSize: container.preferences?.readingTextSize ?? .standard,
                 maskStore: container.bbCodeMaskStore,
                 imageAspectCache: container.bbCodeImageAspectCache,
@@ -297,8 +300,21 @@ struct TimelineDetailSheetView: View {
     private func detailTargetsSection(_ detailContent: TimelineDetailContentPresentation) -> some View {
         if !detailContent.targets.isEmpty {
             VStack(alignment: .leading, spacing: ChogumiSpacing.xs) {
-                ForEach(Array(detailContent.targets.enumerated()), id: \.offset) { _, target in
-                    detailTargetJumpCard(target, shape: detailContent.shape)
+                ForEach(Array(detailContent.targets.enumerated()), id: \.offset) { index, target in
+                    VStack(alignment: .leading, spacing: ChogumiSpacing.xs) {
+                        detailTargetJumpCard(target, shape: detailContent.shape)
+
+                        let perTargetComment = TimelineDetailContentPresentation.targetCommentBBCode(
+                            for: target,
+                            shape: detailContent.shape
+                        )
+                        if !perTargetComment.isEmpty {
+                            detailBodySection(
+                                perTargetComment,
+                                contentKey: "tl-detail-\(String(item.id))-target-\(String(index))"
+                            )
+                        }
+                    }
                 }
             }
         }

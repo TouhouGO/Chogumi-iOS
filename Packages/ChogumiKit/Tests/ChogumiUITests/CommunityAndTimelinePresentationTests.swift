@@ -765,7 +765,7 @@ final class CommunityAndTimelinePresentationTests: XCTestCase {
             "第 12 话 真正的勇者"
         )
 
-        // 3. Batch subject strip preserves ALL targets instead of dropping targets[1...].
+        // 3. Batch subject strip preserves ALL targets AND per-target BBCode comments.
         let subjectB = SubjectBo(id: 102, type: .anime, name: "Dungeon Meshi", nameCn: "迷宫饭")
         let stripItem = TimelineItemBo(
             id: 1003,
@@ -776,8 +776,18 @@ final class CommunityAndTimelinePresentationTests: XCTestCase {
             createdAtMillis: Self.nowMillis,
             text: "",
             targets: [
-                TimelineTargetBo(title: "葬送的芙莉莲", url: "/subject/101", subject: subjectA),
-                TimelineTargetBo(title: "迷宫饭", url: "/subject/102", subject: subjectB),
+                TimelineTargetBo(
+                    title: "葬送的芙莉莲",
+                    url: "/subject/101",
+                    subject: subjectA,
+                    description: "  第一部评语 [b]好看[/b]  "
+                ),
+                TimelineTargetBo(
+                    title: "迷宫饭",
+                    url: "/subject/102",
+                    subject: subjectB,
+                    description: "第二部评语"
+                ),
             ],
             batch: true
         )
@@ -785,6 +795,18 @@ final class CommunityAndTimelinePresentationTests: XCTestCase {
         XCTAssertEqual(stripDetail.shape, .strip)
         XCTAssertEqual(stripDetail.targets.count, 2)
         XCTAssertEqual(stripDetail.headerVerbText, "看过 2 部动画")
+        XCTAssertEqual(
+            TimelineDetailContentPresentation.targetCommentBBCode(for: stripDetail.targets[0], shape: .strip),
+            "第一部评语 [b]好看[/b]"
+        )
+        XCTAssertEqual(
+            TimelineDetailContentPresentation.targetCommentBBCode(for: stripDetail.targets[1], shape: .strip),
+            "第二部评语"
+        )
+        XCTAssertEqual(
+            TimelineDetailContentPresentation.targetCommentBBCode(for: subjectDetail.targets[0], shape: .subject),
+            ""
+        )
 
         // 4. Multi-friend addition preserves ALL friends and exposes cleaned sign subtitle.
         let friendItem = TimelineItemBo(

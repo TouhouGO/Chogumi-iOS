@@ -114,6 +114,7 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
     ],
     "Chogumi/Features/Community/TimelineDetailSheetView.swift": [
         ("TimelineDetailContentPresentation.resolve(", "TimelineDetailSheetView must project full BBCode body and all targets via TimelineDetailContentPresentation.resolve"),
+        ("TimelineDetailContentPresentation.targetCommentBBCode(", "TimelineDetailSheetView must render per-target batch collection BBCode comments via TimelineDetailContentPresentation.targetCommentBBCode"),
         ("ChogumiCommentFloorView", "TimelineDetailSheetView replies must reuse ChogumiCommentFloorView"),
         ("CommentFloorReactionsRowView", "TimelineDetailSheetView must reuse CommentFloorReactionsRowView"),
         ("ChogumiReactionPickerGridView", "TimelineDetailSheetView must reuse ChogumiReactionPickerGridView"),

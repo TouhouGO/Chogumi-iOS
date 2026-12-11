@@ -806,6 +806,17 @@ public struct TimelineDetailContentPresentation: Equatable, Sendable {
             return ""
         }
     }
+
+    /// 详情页单个关联目标附带的完整 BBCode 评语：
+    /// 仅在 `.strip` 批量收藏（`item.text` 恒为空、每部作品各自持有 `collection.comment`）时返回，
+    /// 其余形态正文已收口至 `bodyBBCode` 或 `targetSubtitle`，避免重复渲染。
+    public nonisolated static func targetCommentBBCode(
+        for target: TimelineTargetBo,
+        shape: TimelineShape
+    ) -> String {
+        guard shape == .strip else { return "" }
+        return target.description.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 }
 
 // MARK: - 动态详情半屏纯状态
