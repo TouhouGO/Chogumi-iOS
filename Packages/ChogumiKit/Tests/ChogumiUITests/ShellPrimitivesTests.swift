@@ -1029,6 +1029,45 @@ final class ShellPrimitivesTests: XCTestCase {
         XCTAssertEqual(multiRange.displayedText, String(repeating: mask, count: 4))
         XCTAssertEqual(multiRange.caretUTF16Offset, 2)
 
+        // 组合音标触发字形簇重分词：在 "ab" 的 a 与 b 之间插入 U+0301 合并成 2 个字形簇 "áb"，
+        // 光标必须落回索引 1（而非合并前数组长度 2），随后键入 "X" 应落成 "áXb" 而非 "ábX"。
+        let combiningInsert = ChogumiMaskedTextBuffer.applyMaskedEdit(
+            plainText: "ab",
+            ranges: [.init(location: 1, length: 0)],
+            replacement: "\u{0301}"
+        )
+        XCTAssertEqual(combiningInsert.plainText, "a\u{0301}b")
+        XCTAssertEqual(combiningInsert.displayedText, String(repeating: mask, count: 2))
+        XCTAssertEqual(combiningInsert.caretUTF16Offset, 1)
+
+        let followUpInsert = ChogumiMaskedTextBuffer.applyMaskedEdit(
+            plainText: combiningInsert.plainText,
+            ranges: [.init(location: combiningInsert.caretUTF16Offset, length: 0)],
+            replacement: "X"
+        )
+        XCTAssertEqual(followUpInsert.plainText, "a\u{0301}Xb")
+        XCTAssertEqual(followUpInsert.displayedText, String(repeating: mask, count: 3))
+        XCTAssertEqual(followUpInsert.caretUTF16Offset, 2)
+
+        // 删除中间字符后前后两个区域指示符合成为单一旗帜字形簇（"🇺X🇸b" 4 字符删掉 "X" -> "🇺🇸b" 2 字符）同样准确重算光标。
+        let combiningDelete = ChogumiMaskedTextBuffer.applyMaskedEdit(
+            plainText: "\u{1F1FA}X\u{1F1F8}b",
+            ranges: [.init(location: 1, length: 1)],
+            replacement: ""
+        )
+        XCTAssertEqual(combiningDelete.plainText, "\u{1F1FA}\u{1F1F8}b")
+        XCTAssertEqual(combiningDelete.displayedText, String(repeating: mask, count: 2))
+        XCTAssertEqual(combiningDelete.caretUTF16Offset, 1)
+
+        let imeCombining = ChogumiMaskedTextBuffer.reconcileCommittedMaskedDisplay(
+            previousPlainText: "ab",
+            displayedText: "\(mask)\u{0301}\(mask)",
+            caretUTF16Offset: 2
+        )
+        XCTAssertEqual(imeCombining.plainText, "a\u{0301}b")
+        XCTAssertEqual(imeCombining.displayedText, String(repeating: mask, count: 2))
+        XCTAssertEqual(imeCombining.caretUTF16Offset, 1)
+
         // 含 Emoji（2 个 UTF-16 码元 = 1 个掩码圆点）的明密文切换选区无损换算
         let emojiPwd = "a🔑b"
         let maskedSelToPlain = ChogumiMaskedTextBuffer.translateSelection(

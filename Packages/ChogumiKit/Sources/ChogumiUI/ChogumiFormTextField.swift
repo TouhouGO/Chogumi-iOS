@@ -222,18 +222,20 @@ public enum ChogumiMaskedTextBuffer {
         }
 
         let normalized = normalizeRanges(ranges, upperBound: chars.count)
-        let replacementChars = Array(sanitizedSingleLineReplacement(replacement))
+        let sanitizedReplacement = sanitizedSingleLineReplacement(replacement)
 
-        // 按从后往前次序处理：先删除后续多选区，再将首段替换为新输入，保持低位索引稳定。
+        // 按从后往前次序处理：先删除后续多选区，再拆出主替换区间前/后明文并拼接，
+        // 基于重新分词后的 `nextPlain` 与加性 UTF-16 插入终点换算光标，避免组合音标/ZWJ 重合字形簇时错位。
         for range in normalized.dropFirst().reversed() {
             chars.removeSubrange(range.lowerBound..<range.upperBound)
         }
         let primary = normalized[0]
-        chars.replaceSubrange(primary.lowerBound..<primary.upperBound, with: replacementChars)
-
-        let nextPlain = String(chars)
+        let prefixString = String(chars[0..<primary.lowerBound])
+        let suffixString = String(chars[primary.upperBound..<chars.count])
+        let nextPlain = prefixString + sanitizedReplacement + suffixString
         let nextDisplay = maskedString(for: nextPlain)
-        let nextCaret = min(chars.count, primary.lowerBound + replacementChars.count)
+        let insertionEndUTF16 = prefixString.utf16.count + sanitizedReplacement.utf16.count
+        let nextCaret = characterOffset(forPlainUTF16Offset: insertionEndUTF16, in: nextPlain)
         return EditResult(
             plainText: nextPlain,
             displayedText: nextDisplay,
@@ -253,30 +255,63 @@ public enum ChogumiMaskedTextBuffer {
 
         if let firstNonMask = dispChars.firstIndex(where: { $0 != maskCharacter }),
            let lastNonMask = dispChars.lastIndex(where: { $0 != maskCharacter }) {
-            let prefixMaskCount = min(firstNonMask, prevChars.count)
+            let firstScalars = dispChars[firstNonMask].unicodeScalars
+            let combinesIntoPrecedingMask = firstNonMask < prevChars.count
+                && firstScalars.first == maskScalar
+                && firstScalars.count > 1
+
+            let prefixMaskCount = min(
+                combinesIntoPrecedingMask ? firstNonMask + 1 : firstNonMask,
+                prevChars.count
+            )
             let trailingRawCount = dispChars.count - 1 - lastNonMask
             let trailingMaskCount = min(trailingRawCount, max(0, prevChars.count - prefixMaskCount))
 
-            let rawInserted = String(dispChars[firstNonMask...lastNonMask])
-            let sanitizedInserted = Array(sanitizedSingleLineReplacement(rawInserted))
+            let rawSpanString = String(dispChars[firstNonMask...lastNonMask])
+            let rawInserted: String = if combinesIntoPrecedingMask {
+                String(rawSpanString.unicodeScalars.dropFirst())
+            } else {
+                rawSpanString
+            }
+            let sanitizedInserted = sanitizedSingleLineReplacement(rawInserted)
             let suffixStart = prevChars.count - trailingMaskCount
-            let newChars = Array(prevChars[0..<prefixMaskCount])
-                + sanitizedInserted
-                + Array(prevChars[suffixStart..<prevChars.count])
+            let prefixString = String(prevChars[0..<prefixMaskCount])
+            let suffixString = String(prevChars[suffixStart..<prevChars.count])
+            let nextPlain = prefixString + sanitizedInserted + suffixString
 
-            let rawSpanCount = lastNonMask - firstNonMask + 1
-            let resolvedCaret: Int
-            if let caretUTF16Offset, sanitizedInserted.count == rawSpanCount {
+            let caretPlainUTF16: Int
+            if let caretUTF16Offset, sanitizedInserted == rawInserted {
                 let caretChar = characterOffset(
                     forPlainUTF16Offset: caretUTF16Offset,
                     in: displayedText
                 )
-                resolvedCaret = min(newChars.count, max(0, caretChar))
+                if caretChar <= firstNonMask {
+                    caretPlainUTF16 = plainUTF16Offset(
+                        forCharacterOffset: min(caretChar, prefixMaskCount),
+                        in: prefixString
+                    )
+                } else if caretChar <= lastNonMask + 1 {
+                    let spanPrefix = String(dispChars[firstNonMask..<caretChar])
+                    let insertedPrefix: String = if combinesIntoPrecedingMask {
+                        String(spanPrefix.unicodeScalars.dropFirst())
+                    } else {
+                        spanPrefix
+                    }
+                    caretPlainUTF16 = prefixString.utf16.count + insertedPrefix.utf16.count
+                } else {
+                    let suffixOffset = min(caretChar - (lastNonMask + 1), trailingMaskCount)
+                    caretPlainUTF16 = prefixString.utf16.count
+                        + sanitizedInserted.utf16.count
+                        + plainUTF16Offset(forCharacterOffset: suffixOffset, in: suffixString)
+                }
             } else {
-                resolvedCaret = min(newChars.count, prefixMaskCount + sanitizedInserted.count)
+                caretPlainUTF16 = prefixString.utf16.count + sanitizedInserted.utf16.count
             }
 
-            let nextPlain = String(newChars)
+            let resolvedCaret = characterOffset(
+                forPlainUTF16Offset: caretPlainUTF16,
+                in: nextPlain
+            )
             return EditResult(
                 plainText: nextPlain,
                 displayedText: maskedString(for: nextPlain),
@@ -298,27 +333,35 @@ public enum ChogumiMaskedTextBuffer {
             let keepTotal = dispChars.count
             let caretChar = min(keepTotal, max(0, caretUTF16Offset ?? keepTotal))
             let suffixCount = keepTotal - caretChar
-            let newChars = Array(prevChars[0..<caretChar])
-                + Array(prevChars[(prevChars.count - suffixCount)..<prevChars.count])
-            let nextPlain = String(newChars)
+            let prefixString = String(prevChars[0..<caretChar])
+            let suffixString = String(prevChars[(prevChars.count - suffixCount)..<prevChars.count])
+            let nextPlain = prefixString + suffixString
+            let resolvedCaret = characterOffset(
+                forPlainUTF16Offset: prefixString.utf16.count,
+                in: nextPlain
+            )
             return EditResult(
                 plainText: nextPlain,
                 displayedText: maskedString(for: nextPlain),
-                caretUTF16Offset: caretChar
+                caretUTF16Offset: resolvedCaret
             )
         }
 
         let insertedCount = dispChars.count - prevChars.count
         let caretChar = min(dispChars.count, max(insertedCount, caretUTF16Offset ?? dispChars.count))
         let prefixCount = min(prevChars.count, max(0, caretChar - insertedCount))
-        let newChars = Array(prevChars[0..<prefixCount])
-            + Array(repeating: maskCharacter, count: insertedCount)
-            + Array(prevChars[prefixCount..<prevChars.count])
-        let nextPlain = String(newChars)
+        let prefixString = String(prevChars[0..<prefixCount])
+        let insertedBullets = String(repeating: maskCharacter, count: insertedCount)
+        let suffixString = String(prevChars[prefixCount..<prevChars.count])
+        let nextPlain = prefixString + insertedBullets + suffixString
+        let resolvedCaret = characterOffset(
+            forPlainUTF16Offset: prefixString.utf16.count + insertedBullets.utf16.count,
+            in: nextPlain
+        )
         return EditResult(
             plainText: nextPlain,
             displayedText: maskedString(for: nextPlain),
-            caretUTF16Offset: min(newChars.count, prefixCount + insertedCount)
+            caretUTF16Offset: resolvedCaret
         )
     }
 
