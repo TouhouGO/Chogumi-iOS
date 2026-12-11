@@ -16,58 +16,70 @@ public struct ChogumiFormFieldConfiguration: Equatable, Sendable {
     public let isSecureTextEntry: Bool
     public let disablesPredictiveTraits: Bool
     public let usesMonospacedDigits: Bool
+    public let suppressesPasswordAutoFill: Bool
 
     public init(
         isSecureTextEntry: Bool,
         disablesPredictiveTraits: Bool,
-        usesMonospacedDigits: Bool = false
+        usesMonospacedDigits: Bool = false,
+        suppressesPasswordAutoFill: Bool = false
     ) {
         self.isSecureTextEntry = isSecureTextEntry
         self.disablesPredictiveTraits = disablesPredictiveTraits
         self.usesMonospacedDigits = usesMonospacedDigits
+        self.suppressesPasswordAutoFill = suppressesPasswordAutoFill
     }
 
-    /// 统一收口登录与代理表单全部单行凭据输入框的键盘与预测属性：
+    /// 统一收口登录与代理表单全部单行凭据输入框的键盘、预测与自动填充属性：
     /// - 验证码与凭据字段禁用自动大写、自动纠错、拼写检查与行内预测，**绝不使用 `.asciiCapable` 也绝不重写 `textInputMode` 强切输入法**
     ///   （规避第三方中文输入法与 iOS 27+ 输入法控制器在 `becomeFirstResponder` / `isSecureTextEntry` 切换时的 `UIKeyboardTaskQueue` XPC 死锁）；
+    /// - 凭据与密文字段（邮箱、明/密文密码、Access Token、代理用户名）统一标记 `suppressesPasswordAutoFill: true`，
+    ///   在 UIKit 侧映射为 `.oneTimeCode`，以彻底阻断 iOS 27.2+ 系统密码自动填充启发式（`kb-autofill-key` / `AuthenticationServices.AutoFill`）对含密文表单配对字段的挂接与卡死（传 `nil` / `""` / `.URL` 等在实测中均会被系统启发式重新覆盖）；
     /// - 密码框始终由单一 `UITextField` 原地切换 `isSecureTextEntry`，严禁双框 `ZStack` 并存。
     public static func resolve(_ kind: Kind) -> Self {
         switch kind {
         case .email:
             Self(
                 isSecureTextEntry: false,
-                disablesPredictiveTraits: true
+                disablesPredictiveTraits: true,
+                suppressesPasswordAutoFill: true
             )
         case .password(let isRevealed):
             Self(
                 isSecureTextEntry: !isRevealed,
-                disablesPredictiveTraits: true
+                disablesPredictiveTraits: true,
+                suppressesPasswordAutoFill: true
             )
         case .captcha:
             Self(
                 isSecureTextEntry: false,
-                disablesPredictiveTraits: true
+                disablesPredictiveTraits: true,
+                suppressesPasswordAutoFill: false
             )
         case .accessToken:
             Self(
                 isSecureTextEntry: true,
-                disablesPredictiveTraits: true
+                disablesPredictiveTraits: true,
+                suppressesPasswordAutoFill: true
             )
         case .proxyHost:
             Self(
                 isSecureTextEntry: false,
-                disablesPredictiveTraits: true
+                disablesPredictiveTraits: true,
+                suppressesPasswordAutoFill: false
             )
         case .proxyPort:
             Self(
                 isSecureTextEntry: false,
                 disablesPredictiveTraits: true,
-                usesMonospacedDigits: true
+                usesMonospacedDigits: true,
+                suppressesPasswordAutoFill: false
             )
         case .proxyUsername:
             Self(
                 isSecureTextEntry: false,
-                disablesPredictiveTraits: true
+                disablesPredictiveTraits: true,
+                suppressesPasswordAutoFill: true
             )
         }
     }
@@ -155,6 +167,14 @@ public enum ChogumiFormTextSyncPolicy {
 
 #if canImport(UIKit)
 import UIKit
+
+extension ChogumiFormFieldConfiguration {
+    /// 解析实际应用到 `UITextField` 的 `UITextContentType`：
+    /// 凭据与密文字段统一落到 `.oneTimeCode` 以彻底抑制 iOS 27.2+ 密码自动填充启发式挂载。
+    public func resolvedTextContentType(requested: UITextContentType?) -> UITextContentType? {
+        suppressesPasswordAutoFill ? .oneTimeCode : requested
+    }
+}
 
 /// 轻量级非 `@Observable` 的原生 `UITextField` 焦点组：
 /// - 用户点按输入框由 UIKit `UITextField` 原生接管 First Responder，零 SwiftUI `@FocusState` 双向协调重入；
@@ -469,8 +489,10 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
             textField.keyboardType = keyboardType
             needsInputReload = true
         }
-        if textField.textContentType != textContentType {
-            textField.textContentType = textContentType
+        let targetTextContentType = configuration.resolvedTextContentType(requested: textContentType)
+        if textField.textContentType != targetTextContentType {
+            textField.textContentType = targetTextContentType
+            needsInputReload = true
         }
         if textField.returnKeyType != returnKeyType {
             textField.returnKeyType = returnKeyType

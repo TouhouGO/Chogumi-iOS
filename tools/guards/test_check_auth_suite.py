@@ -228,7 +228,9 @@ class CheckAuthSuiteTests(unittest.TestCase):
             override public var textInputMode: UITextInputMode? {
                 UITextInputMode.activeInputModes.first
             }
-            func applySecureTextEntry(_ secure: Bool) {}
+            func applySecureTextEntry(_ secure: Bool) {
+                textContentType = .password
+            }
         }
         """
         hits = check_auth_suite.check_file_content(check_auth_suite.FORM_TEXT_FIELD_REL, bad_field)
@@ -236,6 +238,40 @@ class CheckAuthSuiteTests(unittest.TestCase):
         self.assertTrue(any("textInputMode" in h and "override" in h for h in hits), hits)
         self.assertTrue(any("ChogumiFormTextFieldLayout.resolvedSize(" in h for h in hits), hits)
         self.assertTrue(any("scheduleDeferredInputViewReload(" in h for h in hits), hits)
+        self.assertTrue(any("suppressesPasswordAutoFill" in h for h in hits), hits)
+        self.assertTrue(any(".oneTimeCode" in h for h in hits), hits)
+        self.assertTrue(any("textContentType" in h and "hardcode credential" in h for h in hits), hits)
+
+    def test_login_and_settings_network_reject_credential_text_content_types(self) -> None:
+        bad_login = """
+        struct LoginScreen: View {
+            var body: some View {
+                ChogumiFormTextField(text: $email, prompt: "邮箱地址", fieldID: .email, focusGroup: focusGroup, configuration: .resolve(.email), textContentType: .emailAddress)
+                ChogumiFormTextField(text: $pwd, prompt: "密码", fieldID: .password, focusGroup: focusGroup, configuration: .resolve(.password(isRevealed: false)), textContentType: .password)
+            }
+        }
+        """
+        login_hits = check_auth_suite.check_file_content(check_auth_suite.LOGIN_SCREEN_REL, bad_login)
+        self.assertEqual(
+            sum(1 for h in login_hits if "credential `textContentType`" in h),
+            2,
+            login_hits,
+        )
+
+        bad_network = """
+        struct SettingsNetworkView: View {
+            var body: some View {
+                ChogumiFormTextField(text: $user, prompt: "用户名", fieldID: .username, focusGroup: focusGroup, configuration: .resolve(.proxyUsername), textContentType: .username)
+                ChogumiFormTextField(text: $pwd, prompt: "密码", fieldID: .password, focusGroup: focusGroup, configuration: .resolve(.password(isRevealed: false)), textContentType: .newPassword)
+            }
+        }
+        """
+        network_hits = check_auth_suite.check_file_content(check_auth_suite.SETTINGS_NETWORK_REL, bad_network)
+        self.assertEqual(
+            sum(1 for h in network_hits if "credential `textContentType`" in h),
+            2,
+            network_hits,
+        )
 
     def test_synthetic_compliant_repo_passes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -420,9 +456,14 @@ class CheckAuthSuiteTests(unittest.TestCase):
                 root,
                 check_auth_suite.FORM_TEXT_FIELD_REL,
                 """
-                public struct ChogumiFormFieldConfiguration: Equatable {}
+                public struct ChogumiFormFieldConfiguration: Equatable {
+                    public let suppressesPasswordAutoFill: Bool = true
+                }
                 public final class ChogumiFormFocusGroup<FieldID: Hashable> {}
                 public struct ChogumiFormTextField<FieldID: Hashable> {
+                    private var resolvedTextContentType: UITextContentType? {
+                        configuration.suppressesPasswordAutoFill ? .oneTimeCode : textContentType
+                    }
                     func size() {
                         _ = ChogumiFormTextFieldLayout.resolvedSize(proposedWidth: nil, proposedHeight: nil, intrinsicSize: .zero, minHeight: 44)
                     }
