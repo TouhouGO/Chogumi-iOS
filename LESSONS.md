@@ -16,6 +16,12 @@ Chogumi iOS 的代码由 agent 写、审、合。每批合入之后复盘一次�
 
 ## 在看的
 
+> **登录与网络代理表单的密文字段严禁启用 UIKit `UITextField.isSecureTextEntry = true`，必须保持 `isSecureTextEntry = false` + `.oneTimeCode` 并经 `ChogumiMaskedTextBuffer` 在应用内完成圆点视觉掩码与安全加固。** 仅给邮箱与密码框设置 `UITextContentType.oneTimeCode` 只能阻断非密文邮箱框的自动填充启发式与第三方密码管理器挂接；在 `iOS 27.3 RC` 真机上，只要密码框仍开启 `UITextField.isSecureTextEntry = true`，UIKit 仍会强制进入系统安全输入与密码自动填充路径导致主线程卡死，而同页已设为 `isSecureTextEntry = false` + `.oneTimeCode` 的邮箱框完全正常。
+> - 出事：`v0.1.2` Pre-release（仅设 `.oneTimeCode` 仍保留 `isSecureTextEntry = true`）在社区真机对比实测中，`iOS 27.0.1` 解除卡死但发现密码框仍可拉起苹果自带密码管理器，`iOS 27.3 RC` 邮箱框完全解除卡死但点击密码框仍旧卡死；同面板内唯一残余差异变量即为 `isSecureTextEntry = true`。
+> - 修好：在 `ChogumiFormFieldConfiguration` 将密文配置改为 `masksTextVisually`，新增纯跨平台 `ChogumiMaskedTextBuffer` 实现单 UTF-16 码元圆点（U+2022）映射、单/多选区编辑、换行清洗、含 Emoji/组合字符的明密文切换选区无损换算与第三方中文输入法 `setMarkedText`/`unmarkText` 落字归并；`ChogumiFormTextField` 永久锁死 `textField.isSecureTextEntry = false`，在 `ChogumiPassthroughTextField` 叠加密文态 `canPerformAction` 白名单（仅放行粘贴/选择/全选/删除，屏蔽拷贝/剪切/分享/查询/写作工具）、禁用拖拽与三指编辑手势、关闭数学补全与写作工具，并将 VoiceOver `accessibilityValue` 脱敏为「`N` 个字符」；覆盖 `LoginScreen`（密码、Access Token）与 `SettingsNetworkView`（代理密码），由 `check_auth_suite.py`（A9）、`ShellPrimitivesTests`（含 iOS 27.2 UIKit 行为单测）与临时 `iOS 27.2` 模拟器实机交互与系统日志验证锁死。
+> - Done right：`ChogumiFormFieldConfiguration.masksTextVisually`、`ChogumiMaskedTextBuffer`、`ChogumiPassthroughTextField.applyVisualMasking`、`ChogumiFormTextField`
+> - Seen 1×（2026-12-11）
+
 > **动态列表与详情的文案来源、多目标集合与触控热区必须共享单一投影与最小热区边界，禁止在详情只读 `item.text` / `targets.first` 或把整行作品区包进跳作品按钮。** Bangumi 收藏与日志动态的正文实际落在 `target.description`（`item.text` 为空），且批量收藏与多好友动态包含多个 `targets`；若详情页仅渲染 `item.text` 并在首张跳转卡内用 2 行纯文本截断 `target.description`，会造成列表可见全文、点进详情反被截断且丢失后续目标；同时把整行作品（封面 + 标题 + 留白）全包进 `Button` 会把无评语或单行短评动态的绝大部分面积变成跳作品区，导致用户难以点开动态详情。
 > - 出事：社区用户反馈 `v0.1.0` 动态页列表中可见完整内容，点进动态详情反而看不全，且单行短评/无评语动态点击后大概率误跳作品页而非动态详情。
 > - 修好：抽离纯投影 `TimelineDetailContentPresentation.resolve(_:)` 统一提取完整 BBCode 正文（含 `target.description` 与日志摘要）和全量 `targets`，删除 `detailTargetJumpCard` 内 2 行 `Text(verbatim: target.description)` 截断；`TimelineRowView` 经 `subjectPosterJumpButton` 将跳目标热区严格收敛至左侧封面/头像/图标块，右侧标题、元信息、留白与短评均直开动态详情；并由 `check_community_suite.py`、`CommunityAndTimelinePresentationTests` 与临时 `iOS 27.2` 模拟器实机复验锁死。
