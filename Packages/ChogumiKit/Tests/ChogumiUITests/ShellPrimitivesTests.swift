@@ -913,49 +913,49 @@ final class ShellPrimitivesTests: XCTestCase {
     }
 
     func testFormFieldConfigurationKeyboardBottomOverlapAndResponderHandoff() {
-        // 1. 单实例原生表单输入框配置：密码框通过单一实例切换 isSecureTextEntry，全部凭据字段关闭预测、
-        // 抑制 iOS 27.2+ 密码自动填充启发式（映射为 .oneTimeCode），且不使用 asciiCapable / textInputMode 强切。
+        // 1. 单实例原生表单输入框配置：密文字段经 masksTextVisually 原地视觉掩码（底层 UITextField 永不开 isSecureTextEntry），
+        // 全部凭据字段关闭预测、抑制 iOS 27.2+ 密码自动填充启发式（映射为 .oneTimeCode），且不使用 asciiCapable / textInputMode 强切。
         let emailCfg = ChogumiFormFieldConfiguration.resolve(.email)
-        XCTAssertFalse(emailCfg.isSecureTextEntry)
+        XCTAssertFalse(emailCfg.masksTextVisually)
         XCTAssertTrue(emailCfg.disablesPredictiveTraits)
         XCTAssertFalse(emailCfg.usesMonospacedDigits)
         XCTAssertTrue(emailCfg.suppressesPasswordAutoFill)
 
         let hiddenPwdCfg = ChogumiFormFieldConfiguration.resolve(.password(isRevealed: false))
-        XCTAssertTrue(hiddenPwdCfg.isSecureTextEntry)
+        XCTAssertTrue(hiddenPwdCfg.masksTextVisually)
         XCTAssertTrue(hiddenPwdCfg.disablesPredictiveTraits)
         XCTAssertFalse(hiddenPwdCfg.usesMonospacedDigits)
         XCTAssertTrue(hiddenPwdCfg.suppressesPasswordAutoFill)
 
         let revealedPwdCfg = ChogumiFormFieldConfiguration.resolve(.password(isRevealed: true))
-        XCTAssertFalse(revealedPwdCfg.isSecureTextEntry)
+        XCTAssertFalse(revealedPwdCfg.masksTextVisually)
         XCTAssertTrue(revealedPwdCfg.disablesPredictiveTraits)
         XCTAssertTrue(revealedPwdCfg.suppressesPasswordAutoFill)
 
         let captchaCfg = ChogumiFormFieldConfiguration.resolve(.captcha)
-        XCTAssertFalse(captchaCfg.isSecureTextEntry)
+        XCTAssertFalse(captchaCfg.masksTextVisually)
         XCTAssertTrue(captchaCfg.disablesPredictiveTraits)
         XCTAssertFalse(captchaCfg.suppressesPasswordAutoFill)
 
         let tokenCfg = ChogumiFormFieldConfiguration.resolve(.accessToken)
-        XCTAssertTrue(tokenCfg.isSecureTextEntry)
+        XCTAssertTrue(tokenCfg.masksTextVisually)
         XCTAssertTrue(tokenCfg.disablesPredictiveTraits)
         XCTAssertTrue(tokenCfg.suppressesPasswordAutoFill)
 
         let hostCfg = ChogumiFormFieldConfiguration.resolve(.proxyHost)
-        XCTAssertFalse(hostCfg.isSecureTextEntry)
+        XCTAssertFalse(hostCfg.masksTextVisually)
         XCTAssertTrue(hostCfg.disablesPredictiveTraits)
         XCTAssertFalse(hostCfg.usesMonospacedDigits)
         XCTAssertFalse(hostCfg.suppressesPasswordAutoFill)
 
         let portCfg = ChogumiFormFieldConfiguration.resolve(.proxyPort)
-        XCTAssertFalse(portCfg.isSecureTextEntry)
+        XCTAssertFalse(portCfg.masksTextVisually)
         XCTAssertTrue(portCfg.disablesPredictiveTraits)
         XCTAssertTrue(portCfg.usesMonospacedDigits)
         XCTAssertFalse(portCfg.suppressesPasswordAutoFill)
 
         let usernameCfg = ChogumiFormFieldConfiguration.resolve(.proxyUsername)
-        XCTAssertFalse(usernameCfg.isSecureTextEntry)
+        XCTAssertFalse(usernameCfg.masksTextVisually)
         XCTAssertTrue(usernameCfg.disablesPredictiveTraits)
         XCTAssertTrue(usernameCfg.suppressesPasswordAutoFill)
 
@@ -970,6 +970,132 @@ final class ShellPrimitivesTests: XCTestCase {
         XCTAssertEqual(hostCfg.resolvedTextContentType(requested: .URL), .URL)
         XCTAssertNil(portCfg.resolvedTextContentType(requested: nil))
         #endif
+
+        // 1a. 自绘密文掩码缓冲引擎：追加、中间插入、退格、选区替换、多选区、换行清洗、Unicode/Emoji 选区换算与 IME 归并。
+        let mask = String(ChogumiMaskedTextBuffer.maskCharacter)
+        XCTAssertEqual(ChogumiMaskedTextBuffer.maskedString(for: ""), "")
+        XCTAssertEqual(ChogumiMaskedTextBuffer.maskedString(for: "a🔑b"), String(repeating: mask, count: 3))
+        XCTAssertEqual(ChogumiMaskedTextBuffer.displayedText(for: "secret", masksVisually: false), "secret")
+        XCTAssertEqual(
+            ChogumiMaskedTextBuffer.displayedText(for: "secret", masksVisually: true),
+            String(repeating: mask, count: 6)
+        )
+        XCTAssertNil(ChogumiMaskedTextBuffer.accessibilityMaskedSummary(characterCount: 0))
+        XCTAssertEqual(ChogumiMaskedTextBuffer.accessibilityMaskedSummary(characterCount: 8), "8 个字符")
+
+        // 末尾追加 -> 中间插入 -> 退格 -> 选区粘贴带换行 Token -> 多选区替换
+        let step1 = ChogumiMaskedTextBuffer.applyMaskedEdit(
+            plainText: "",
+            ranges: [.init(location: 0, length: 0)],
+            replacement: "ab"
+        )
+        XCTAssertEqual(step1.plainText, "ab")
+        XCTAssertEqual(step1.displayedText, String(repeating: mask, count: 2))
+        XCTAssertEqual(step1.caretUTF16Offset, 2)
+
+        let step2 = ChogumiMaskedTextBuffer.applyMaskedEdit(
+            plainText: step1.plainText,
+            ranges: [.init(location: 1, length: 0)],
+            replacement: "🔑"
+        )
+        XCTAssertEqual(step2.plainText, "a🔑b")
+        XCTAssertEqual(step2.displayedText, String(repeating: mask, count: 3))
+        XCTAssertEqual(step2.caretUTF16Offset, 2)
+
+        let step3 = ChogumiMaskedTextBuffer.applyMaskedEdit(
+            plainText: step2.plainText,
+            ranges: [.init(location: 1, length: 1)],
+            replacement: ""
+        )
+        XCTAssertEqual(step3.plainText, "ab")
+        XCTAssertEqual(step3.displayedText, String(repeating: mask, count: 2))
+        XCTAssertEqual(step3.caretUTF16Offset, 1)
+
+        let pasted = ChogumiMaskedTextBuffer.applyMaskedEdit(
+            plainText: "old",
+            ranges: [.init(location: 0, length: 3)],
+            replacement: "tok_123\r\n456\n"
+        )
+        XCTAssertEqual(pasted.plainText, "tok_123456")
+        XCTAssertEqual(pasted.displayedText, String(repeating: mask, count: 10))
+        XCTAssertEqual(pasted.caretUTF16Offset, 10)
+
+        let multiRange = ChogumiMaskedTextBuffer.applyMaskedEdit(
+            plainText: "abcdef",
+            ranges: [.init(location: 4, length: 2), .init(location: 1, length: 1)],
+            replacement: "X"
+        )
+        XCTAssertEqual(multiRange.plainText, "aXcd")
+        XCTAssertEqual(multiRange.displayedText, String(repeating: mask, count: 4))
+        XCTAssertEqual(multiRange.caretUTF16Offset, 2)
+
+        // 含 Emoji（2 个 UTF-16 码元 = 1 个掩码圆点）的明密文切换选区无损换算
+        let emojiPwd = "a🔑b"
+        let maskedSelToPlain = ChogumiMaskedTextBuffer.translateSelection(
+            .init(location: 1, length: 1),
+            in: emojiPwd,
+            fromMasked: true,
+            toMasked: false
+        )
+        XCTAssertEqual(maskedSelToPlain, .init(location: 1, length: 2))
+        let plainSelBackToMasked = ChogumiMaskedTextBuffer.translateSelection(
+            maskedSelToPlain,
+            in: emojiPwd,
+            fromMasked: false,
+            toMasked: true
+        )
+        XCTAssertEqual(plainSelBackToMasked, .init(location: 1, length: 1))
+        // 光标位于代理对中间偏移时安全对齐到完整字形簇边界而不崩溃
+        XCTAssertEqual(
+            ChogumiMaskedTextBuffer.characterOffset(forPlainUTF16Offset: 2, in: emojiPwd),
+            2
+        )
+
+        // 第三方中文输入法 setMarkedText -> unmarkText 归并：末尾追加、中间插入、选区替换、纯圆点退格
+        let imeAppend = ChogumiMaskedTextBuffer.reconcileCommittedMaskedDisplay(
+            previousPlainText: "ab",
+            displayedText: "\(mask)\(mask)你",
+            caretUTF16Offset: 3
+        )
+        XCTAssertEqual(imeAppend.plainText, "ab你")
+        XCTAssertEqual(imeAppend.displayedText, String(repeating: mask, count: 3))
+        XCTAssertEqual(imeAppend.caretUTF16Offset, 3)
+
+        let imeMiddle = ChogumiMaskedTextBuffer.reconcileCommittedMaskedDisplay(
+            previousPlainText: "abcd",
+            displayedText: "\(mask)\(mask)好\(mask)\(mask)",
+            caretUTF16Offset: 3
+        )
+        XCTAssertEqual(imeMiddle.plainText, "ab好cd")
+        XCTAssertEqual(imeMiddle.displayedText, String(repeating: mask, count: 5))
+        XCTAssertEqual(imeMiddle.caretUTF16Offset, 3)
+
+        let imeReplace = ChogumiMaskedTextBuffer.reconcileCommittedMaskedDisplay(
+            previousPlainText: "abcd",
+            displayedText: "\(mask)X\(mask)",
+            caretUTF16Offset: 2
+        )
+        XCTAssertEqual(imeReplace.plainText, "aXd")
+        XCTAssertEqual(imeReplace.displayedText, String(repeating: mask, count: 3))
+        XCTAssertEqual(imeReplace.caretUTF16Offset, 2)
+
+        let imeDelete = ChogumiMaskedTextBuffer.reconcileCommittedMaskedDisplay(
+            previousPlainText: "abcd",
+            displayedText: "\(mask)\(mask)\(mask)",
+            caretUTF16Offset: 2
+        )
+        XCTAssertEqual(imeDelete.plainText, "abd")
+        XCTAssertEqual(imeDelete.displayedText, String(repeating: mask, count: 3))
+        XCTAssertEqual(imeDelete.caretUTF16Offset, 2)
+
+        let imeEmoji = ChogumiMaskedTextBuffer.reconcileCommittedMaskedDisplay(
+            previousPlainText: "ab",
+            displayedText: "\(mask)\(mask)🔑",
+            caretUTF16Offset: 4
+        )
+        XCTAssertEqual(imeEmoji.plainText, "ab🔑")
+        XCTAssertEqual(imeEmoji.displayedText, String(repeating: mask, count: 3))
+        XCTAssertEqual(imeEmoji.caretUTF16Offset, 3)
 
         // 1b. 单行原生表单输入框尺寸解析：竖直方向过滤 .infinity / NaN，水平方向保留有限与 .infinity 提案。
         let infiniteProbe = ChogumiFormTextFieldLayout.resolvedSize(
@@ -1121,6 +1247,95 @@ final class ShellPrimitivesTests: XCTestCase {
             .applyBindingToField("")
         )
     }
+
+    #if canImport(UIKit)
+    @MainActor
+    func testPassthroughTextFieldVisualMaskingBlocksCopyAndKeepsSecureTextEntryDisabled() {
+        var boundPassword = ""
+        let binding = Binding<String>(
+            get: { boundPassword },
+            set: { boundPassword = $0 }
+        )
+        let focusGroup = ChogumiFormFocusGroup<String>()
+        let representable = ChogumiFormTextField(
+            text: binding,
+            prompt: "密码",
+            fieldID: "password",
+            focusGroup: focusGroup,
+            configuration: .resolve(.password(isRevealed: false))
+        )
+        let coordinator = representable.makeCoordinator()
+        let textField = ChogumiPassthroughTextField(frame: CGRect(x: 0, y: 0, width: 240, height: 44))
+        textField.isSecureTextEntry = false
+        textField.delegate = coordinator
+        textField.applyVisualMasking(true, plainText: "", preserveSelection: false) { work in
+            coordinator.performProgrammaticMutation(work)
+        }
+
+        XCTAssertFalse(textField.isSecureTextEntry)
+        XCTAssertTrue(textField.isVisuallyMasked)
+        XCTAssertNil(textField.accessibilityValue)
+        XCTAssertEqual(textField.editingInteractionConfiguration, .none)
+        if let dragInteraction = textField.textDragInteraction {
+            XCTAssertFalse(dragInteraction.isEnabled)
+        }
+        XCTAssertFalse(
+            textField.canPerformAction(#selector(UIResponderStandardEditActions.copy(_:)), withSender: nil)
+        )
+        XCTAssertFalse(
+            textField.canPerformAction(#selector(UIResponderStandardEditActions.cut(_:)), withSender: nil)
+        )
+        XCTAssertFalse(
+            textField.canPerformAction(
+                #selector(UIResponderStandardEditActions.showWritingTools(_:)),
+                withSender: nil
+            )
+        )
+
+        let mask = String(ChogumiMaskedTextBuffer.maskCharacter)
+        // 模拟粘贴含换行符的密码与中间插入/退格
+        let allowPaste = coordinator.textField(
+            textField,
+            shouldChangeCharactersInRanges: [NSValue(range: NSRange(location: 0, length: 0))],
+            replacementString: "myP@ss\n"
+        )
+        XCTAssertFalse(allowPaste)
+        XCTAssertEqual(boundPassword, "myP@ss")
+        XCTAssertEqual(textField.text, String(repeating: mask, count: 6))
+        XCTAssertEqual(textField.accessibilityValue, "6 个字符")
+        XCTAssertFalse(textField.isSecureTextEntry)
+
+        let allowInsert = coordinator.textField(
+            textField,
+            shouldChangeCharactersInRanges: [NSValue(range: NSRange(location: 2, length: 0))],
+            replacementString: "99"
+        )
+        XCTAssertFalse(allowInsert)
+        XCTAssertEqual(boundPassword, "my99P@ss")
+        XCTAssertEqual(textField.text, String(repeating: mask, count: 8))
+        XCTAssertEqual(textField.accessibilityValue, "8 个字符")
+
+        // 原地切换为明文态：显示真实明文，底层 isSecureTextEntry 仍为 false，恢复拖拽与编辑手势
+        textField.applyVisualMasking(false, plainText: boundPassword, preserveSelection: true) { work in
+            coordinator.performProgrammaticMutation(work)
+        }
+        XCTAssertFalse(textField.isSecureTextEntry)
+        XCTAssertFalse(textField.isVisuallyMasked)
+        XCTAssertEqual(textField.text, "my99P@ss")
+        if let dragInteraction = textField.textDragInteraction {
+            XCTAssertTrue(dragInteraction.isEnabled)
+        }
+
+        // 原地切回密文态：恢复纯圆点掩码与 0 明文残留
+        textField.applyVisualMasking(true, plainText: boundPassword, preserveSelection: true) { work in
+            coordinator.performProgrammaticMutation(work)
+        }
+        XCTAssertFalse(textField.isSecureTextEntry)
+        XCTAssertTrue(textField.isVisuallyMasked)
+        XCTAssertEqual(textField.text, String(repeating: mask, count: 8))
+        XCTAssertEqual(textField.accessibilityValue, "8 个字符")
+    }
+    #endif
 
     // MARK: - Root Tab Retap Scroll-To-Top / Refresh Policy & Scroll Store
 

@@ -222,13 +222,15 @@ class CheckAuthSuiteTests(unittest.TestCase):
         container_hits = check_auth_suite.check_file_content(check_auth_suite.LAUNCH_FLOW_REL, container_only_ignore)
         self.assertTrue(any("third-party IME XPC handshakes" in h for h in container_hits), container_hits)
 
-    def test_form_text_field_rejects_text_input_mode_override_and_active_input_modes(self) -> None:
+    def test_form_text_field_rejects_text_input_mode_override_active_input_modes_and_native_secure_entry(self) -> None:
         bad_field = """
         public final class ChogumiPassthroughTextField: UITextField {
             override public var textInputMode: UITextInputMode? {
                 UITextInputMode.activeInputModes.first
             }
             func applySecureTextEntry(_ secure: Bool) {
+                isSecureTextEntry = secure
+                isSecureTextEntry = true
                 textContentType = .password
             }
         }
@@ -241,6 +243,17 @@ class CheckAuthSuiteTests(unittest.TestCase):
         self.assertTrue(any("suppressesPasswordAutoFill" in h for h in hits), hits)
         self.assertTrue(any(".oneTimeCode" in h for h in hits), hits)
         self.assertTrue(any("textContentType" in h and "hardcode credential" in h for h in hits), hits)
+        self.assertTrue(any("ChogumiMaskedTextBuffer" in h for h in hits), hits)
+        self.assertTrue(any("masksTextVisually" in h for h in hits), hits)
+        self.assertTrue(any("applyVisualMasking(" in h for h in hits), hits)
+        self.assertTrue(any("textField.isSecureTextEntry = false" in h for h in hits), hits)
+        self.assertTrue(any("canPerformAction(" in h for h in hits), hits)
+        self.assertEqual(
+            sum(1 for h in hits if "never enable UIKit `isSecureTextEntry = true`" in h),
+            2,
+            hits,
+        )
+        self.assertTrue(any("must use `applyVisualMasking`" in h for h in hits), hits)
 
     def test_login_and_settings_network_reject_credential_text_content_types(self) -> None:
         bad_login = """
@@ -457,12 +470,17 @@ class CheckAuthSuiteTests(unittest.TestCase):
                 check_auth_suite.FORM_TEXT_FIELD_REL,
                 """
                 public struct ChogumiFormFieldConfiguration: Equatable {
+                    public let masksTextVisually: Bool = true
                     public let suppressesPasswordAutoFill: Bool = true
                 }
+                public enum ChogumiMaskedTextBuffer {}
                 public final class ChogumiFormFocusGroup<FieldID: Hashable> {}
                 public struct ChogumiFormTextField<FieldID: Hashable> {
                     private var resolvedTextContentType: UITextContentType? {
                         configuration.suppressesPasswordAutoFill ? .oneTimeCode : textContentType
+                    }
+                    func setup(_ textField: UITextField) {
+                        textField.isSecureTextEntry = false
                     }
                     func size() {
                         _ = ChogumiFormTextFieldLayout.resolvedSize(proposedWidth: nil, proposedHeight: nil, intrinsicSize: .zero, minHeight: 44)
@@ -475,7 +493,8 @@ class CheckAuthSuiteTests(unittest.TestCase):
                     }
                 }
                 final class ChogumiPassthroughTextField {
-                    func applySecureTextEntry(_ secure: Bool) {}
+                    override public func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool { false }
+                    func applyVisualMasking(_ masked: Bool) {}
                 }
                 """,
             )
