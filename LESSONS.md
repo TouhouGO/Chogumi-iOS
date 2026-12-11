@@ -16,6 +16,12 @@ Chogumi iOS 的代码由 agent 写、审、合。每批合入之后复盘一次�
 
 ## 在看的
 
+> **动态列表与详情的文案来源、多目标集合与触控热区必须共享单一投影与最小热区边界，禁止在详情只读 `item.text` / `targets.first` 或把整行作品区包进跳作品按钮。** Bangumi 收藏与日志动态的正文实际落在 `target.description`（`item.text` 为空），且批量收藏与多好友动态包含多个 `targets`；若详情页仅渲染 `item.text` 并在首张跳转卡内用 2 行纯文本截断 `target.description`，会造成列表可见全文、点进详情反被截断且丢失后续目标；同时把整行作品（封面 + 标题 + 留白）全包进 `Button` 会把无评语或单行短评动态的绝大部分面积变成跳作品区，导致用户难以点开动态详情。
+> - 出事：社区用户反馈 `v0.1.0` 动态页列表中可见完整内容，点进动态详情反而看不全，且单行短评/无评语动态点击后大概率误跳作品页而非动态详情。
+> - 修好：抽离纯投影 `TimelineDetailContentPresentation.resolve(_:)` 统一提取完整 BBCode 正文（含 `target.description` 与日志摘要）和全量 `targets`，删除 `detailTargetJumpCard` 内 2 行 `Text(verbatim: target.description)` 截断；`TimelineRowView` 经 `subjectPosterJumpButton` 将跳目标热区严格收敛至左侧封面/头像/图标块，右侧标题、元信息、留白与短评均直开动态详情；并由 `check_community_suite.py`、`CommunityAndTimelinePresentationTests` 与临时 `iOS 27.2` 模拟器实机复验锁死。
+> - Done right：`TimelineDetailContentPresentation`、`TimelineDetailSheetView`、`TimelineRowView.subjectPosterJumpButton`
+> - Seen 1×（2026-12-11）
+
 > **含 `isSecureTextEntry == true` 的凭据表单必须对密文框及其配对账号/邮箱框统一应用 `UITextContentType.oneTimeCode` 压制系统密码自动填充启发式；仅传 `nil`、`""`、`none` 或 `.URL` 均会被 iOS 27.2+ 启发式重新挂接 `Passwords`（`kb-autofill-key`）。** 在 iOS 27.2+ 上，UIKit 会根据同表单内是否存在密文框与占位符语义自动触发 `AuthenticationServices.AutoFill` 密码自动填充；在自签/侧载证书缺少对应 Associated Domains 或特定系统版本下，触发该自动填充流程可导致主线程直接卡死无法输入与取消，而同页不触发自动填充的验证码框与代理地址框完全正常。此外，新启动模拟器的首轮 `kbd` 冷启动日志偶尔也会打印单次 `Keyboard queue task timeout`，排查真机输入卡死时不可把冷启动模拟器日志直接等同于真机根因，必须以同页不同字段的对比复现矩阵收口。
 > - 出事：社区用户在 `iOS 27.2.1`（`v0.1.0`）与 `iOS 27.3 RC`（`v0.1.0` 及移除 `textInputMode` 后的 `v0.1.1` Pre-release）上使用苹果自带键盘点击登录页「邮箱地址」或「密码」均直接卡死，而同一面板内的「验证码」框与网络设置的「代理地址」框完全正常；在 `iOS 27.2` 模拟器实测 10 组 `UITextContentType` 组合证实，仅当配对账号/邮箱框与密文框同时设为 `.oneTimeCode` 时才能彻底消除 `Passwords`（`kb-autofill-key`）挂接，只设密码框或传 `nil`/`""`/`none`/`.URL`/`.flightNumber`/`.dateTime` 均无效。
 > - 修好：在共享原语 `ChogumiFormFieldConfiguration` 新增 `suppressesPasswordAutoFill` 并在 UIKit 侧经 `resolvedTextContentType(requested:)` 强制映射为 `.oneTimeCode`，一次性覆盖 `LoginScreen`（邮箱、明/密文密码、Access Token）与兄弟模块 `SettingsNetworkView`（代理用户名、代理明/密文密码）全部凭据入口，移除调用方 `.emailAddress`/`.username`/`.password` 透传；由 `ShellPrimitivesTests`（含 iOS UIKit 单测）、`check_auth_suite.py`（A9）静态门禁及临时 `iOS 27.2` 模拟器全入口实时界面树复验锁死。
