@@ -268,6 +268,14 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
             "scheduleDeferredInputViewReload(",
             "[A9] ChogumiFormTextField must defer `reloadInputViews()` off `updateUIView` layout passes via `scheduleDeferredInputViewReload`",
         ),
+        (
+            "suppressesPasswordAutoFill",
+            "[A9] ChogumiFormFieldConfiguration must expose `suppressesPasswordAutoFill` to opt credential and secure fields out of iOS Password AutoFill heuristics on iOS 27.2+",
+        ),
+        (
+            ".oneTimeCode",
+            "[A9] ChogumiFormTextField must resolve `suppressesPasswordAutoFill` fields to `UITextContentType.oneTimeCode` so iOS 27.2+ Password AutoFill heuristics (`kb-autofill-key`) do not attach and freeze credential inputs",
+        ),
     ],
 }
 
@@ -311,6 +319,10 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
             re.compile(r"\.onGeometryChange\s*\("),
             "[A9] LoginScreen must not attach synchronous `.onGeometryChange` layout probes (read keyboard frame via async-coalesced `UIResponder.keyboardWillChangeFrameNotification` instead)",
         ),
+        (
+            re.compile(r"\btextContentType\s*(?::|=|\()\s*\.(?:emailAddress|username|password|newPassword)\b"),
+            "[A9] LoginScreen must not pass credential `textContentType` (`.emailAddress` / `.username` / `.password` / `.newPassword`); rely on `ChogumiFormFieldConfiguration.resolve(...)` to suppress iOS 27.2+ Password AutoFill heuristics via `.oneTimeCode`",
+        ),
     ],
     SETTINGS_NETWORK_REL: [
         (
@@ -320,6 +332,10 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (
             re.compile(r"\.asciiCapable\b"),
             "[A9] SettingsNetworkView must never use `.asciiCapable`",
+        ),
+        (
+            re.compile(r"\btextContentType\s*(?::|=|\()\s*\.(?:emailAddress|username|password|newPassword)\b"),
+            "[A9] SettingsNetworkView must not pass credential `textContentType` (`.emailAddress` / `.username` / `.password` / `.newPassword`); rely on `ChogumiFormFieldConfiguration.resolve(...)` to suppress iOS 27.2+ Password AutoFill heuristics via `.oneTimeCode`",
         ),
     ],
     FORM_TEXT_FIELD_REL: [
@@ -338,6 +354,10 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (
             re.compile(r"\boverride\b[^\n{]*\bvar\s+textInputMode\b"),
             "[A9] ChogumiPassthroughTextField must never override `UIResponder.textInputMode` to force cross-IME mode switches mid-becomeFirstResponder",
+        ),
+        (
+            re.compile(r"\btextContentType\s*(?::|=|\()\s*\.(?:emailAddress|username|password|newPassword)\b"),
+            "[A9] ChogumiFormTextField must never hardcode credential `textContentType` (`.emailAddress` / `.username` / `.password` / `.newPassword`)",
         ),
     ],
     LOGIN_COVER_WALL_REL: [

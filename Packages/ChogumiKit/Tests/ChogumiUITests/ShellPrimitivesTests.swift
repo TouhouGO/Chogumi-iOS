@@ -4,6 +4,9 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 import UniformTypeIdentifiers
 import XCTest
 
@@ -910,42 +913,63 @@ final class ShellPrimitivesTests: XCTestCase {
     }
 
     func testFormFieldConfigurationKeyboardBottomOverlapAndResponderHandoff() {
-        // 1. 单实例原生表单输入框配置：密码框通过单一实例切换 isSecureTextEntry，全部凭据字段关闭预测且不使用 asciiCapable / textInputMode 强切。
+        // 1. 单实例原生表单输入框配置：密码框通过单一实例切换 isSecureTextEntry，全部凭据字段关闭预测、
+        // 抑制 iOS 27.2+ 密码自动填充启发式（映射为 .oneTimeCode），且不使用 asciiCapable / textInputMode 强切。
         let emailCfg = ChogumiFormFieldConfiguration.resolve(.email)
         XCTAssertFalse(emailCfg.isSecureTextEntry)
         XCTAssertTrue(emailCfg.disablesPredictiveTraits)
         XCTAssertFalse(emailCfg.usesMonospacedDigits)
+        XCTAssertTrue(emailCfg.suppressesPasswordAutoFill)
 
         let hiddenPwdCfg = ChogumiFormFieldConfiguration.resolve(.password(isRevealed: false))
         XCTAssertTrue(hiddenPwdCfg.isSecureTextEntry)
         XCTAssertTrue(hiddenPwdCfg.disablesPredictiveTraits)
         XCTAssertFalse(hiddenPwdCfg.usesMonospacedDigits)
+        XCTAssertTrue(hiddenPwdCfg.suppressesPasswordAutoFill)
 
         let revealedPwdCfg = ChogumiFormFieldConfiguration.resolve(.password(isRevealed: true))
         XCTAssertFalse(revealedPwdCfg.isSecureTextEntry)
         XCTAssertTrue(revealedPwdCfg.disablesPredictiveTraits)
+        XCTAssertTrue(revealedPwdCfg.suppressesPasswordAutoFill)
 
         let captchaCfg = ChogumiFormFieldConfiguration.resolve(.captcha)
         XCTAssertFalse(captchaCfg.isSecureTextEntry)
         XCTAssertTrue(captchaCfg.disablesPredictiveTraits)
+        XCTAssertFalse(captchaCfg.suppressesPasswordAutoFill)
 
         let tokenCfg = ChogumiFormFieldConfiguration.resolve(.accessToken)
         XCTAssertTrue(tokenCfg.isSecureTextEntry)
         XCTAssertTrue(tokenCfg.disablesPredictiveTraits)
+        XCTAssertTrue(tokenCfg.suppressesPasswordAutoFill)
 
         let hostCfg = ChogumiFormFieldConfiguration.resolve(.proxyHost)
         XCTAssertFalse(hostCfg.isSecureTextEntry)
         XCTAssertTrue(hostCfg.disablesPredictiveTraits)
         XCTAssertFalse(hostCfg.usesMonospacedDigits)
+        XCTAssertFalse(hostCfg.suppressesPasswordAutoFill)
 
         let portCfg = ChogumiFormFieldConfiguration.resolve(.proxyPort)
         XCTAssertFalse(portCfg.isSecureTextEntry)
         XCTAssertTrue(portCfg.disablesPredictiveTraits)
         XCTAssertTrue(portCfg.usesMonospacedDigits)
+        XCTAssertFalse(portCfg.suppressesPasswordAutoFill)
 
         let usernameCfg = ChogumiFormFieldConfiguration.resolve(.proxyUsername)
         XCTAssertFalse(usernameCfg.isSecureTextEntry)
         XCTAssertTrue(usernameCfg.disablesPredictiveTraits)
+        XCTAssertTrue(usernameCfg.suppressesPasswordAutoFill)
+
+        #if canImport(UIKit)
+        XCTAssertEqual(emailCfg.resolvedTextContentType(requested: nil), .oneTimeCode)
+        XCTAssertEqual(emailCfg.resolvedTextContentType(requested: .emailAddress), .oneTimeCode)
+        XCTAssertEqual(hiddenPwdCfg.resolvedTextContentType(requested: .password), .oneTimeCode)
+        XCTAssertEqual(revealedPwdCfg.resolvedTextContentType(requested: .password), .oneTimeCode)
+        XCTAssertEqual(tokenCfg.resolvedTextContentType(requested: nil), .oneTimeCode)
+        XCTAssertEqual(usernameCfg.resolvedTextContentType(requested: .username), .oneTimeCode)
+        XCTAssertNil(captchaCfg.resolvedTextContentType(requested: nil))
+        XCTAssertEqual(hostCfg.resolvedTextContentType(requested: .URL), .URL)
+        XCTAssertNil(portCfg.resolvedTextContentType(requested: nil))
+        #endif
 
         // 1b. 单行原生表单输入框尺寸解析：竖直方向过滤 .infinity / NaN，水平方向保留有限与 .infinity 提案。
         let infiniteProbe = ChogumiFormTextFieldLayout.resolvedSize(
