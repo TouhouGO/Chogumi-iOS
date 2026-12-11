@@ -13,75 +13,384 @@ public struct ChogumiFormFieldConfiguration: Equatable, Sendable {
         case proxyUsername
     }
 
-    public let isSecureTextEntry: Bool
+    public let masksTextVisually: Bool
     public let disablesPredictiveTraits: Bool
     public let usesMonospacedDigits: Bool
     public let suppressesPasswordAutoFill: Bool
 
     public init(
-        isSecureTextEntry: Bool,
+        masksTextVisually: Bool,
         disablesPredictiveTraits: Bool,
         usesMonospacedDigits: Bool = false,
         suppressesPasswordAutoFill: Bool = false
     ) {
-        self.isSecureTextEntry = isSecureTextEntry
+        self.masksTextVisually = masksTextVisually
         self.disablesPredictiveTraits = disablesPredictiveTraits
         self.usesMonospacedDigits = usesMonospacedDigits
         self.suppressesPasswordAutoFill = suppressesPasswordAutoFill
     }
 
-    /// 统一收口登录与代理表单全部单行凭据输入框的键盘、预测与自动填充属性：
-    /// - 验证码与凭据字段禁用自动大写、自动纠错、拼写检查与行内预测，**绝不使用 `.asciiCapable` 也绝不重写 `textInputMode` 强切输入法**
-    ///   （规避第三方中文输入法与 iOS 27+ 输入法控制器在 `becomeFirstResponder` / `isSecureTextEntry` 切换时的 `UIKeyboardTaskQueue` XPC 死锁）；
-    /// - 凭据与密文字段（邮箱、明/密文密码、Access Token、代理用户名）统一标记 `suppressesPasswordAutoFill: true`，
-    ///   在 UIKit 侧映射为 `.oneTimeCode`，以彻底阻断 iOS 27.2+ 系统密码自动填充启发式（`kb-autofill-key` / `AuthenticationServices.AutoFill`）对含密文表单配对字段的挂接与卡死（传 `nil` / `""` / `.URL` 等在实测中均会被系统启发式重新覆盖）；
-    /// - 密码框始终由单一 `UITextField` 原地切换 `isSecureTextEntry`，严禁双框 `ZStack` 并存。
+    /// 统一收口登录与代理表单全部单行凭据输入框的视觉掩码、预测与自动填充属性：
+    /// - 密文字段（密码、Access Token）经 `masksTextVisually` 在应用内完成圆点视觉掩码，底层 `UITextField.isSecureTextEntry`
+    ///   永久保持 `false`，彻底规避 iOS 27+ 系统安全候选流（`App->InputUI->kbd` secure candidate flow）导致的跨版本输入卡死；
+    /// - 验证码与凭据字段禁用自动大写、自动纠错、拼写检查、行内预测、数学表达式补全与写作工具，绝不使用 `.asciiCapable`
+    ///   也绝不重写 `textInputMode` 强切输入法；
+    /// - 凭据字段（邮箱、明/密文密码、Access Token、代理用户名）统一标记 `suppressesPasswordAutoFill: true`，
+    ///   在 UIKit 侧映射为 `.oneTimeCode`，彻底阻断系统密码自动填充启发式挂接；
+    /// - 密码框始终由单一 `UITextField` 原地切换视觉掩码与明文态，严禁双框 `ZStack` 并存。
     public static func resolve(_ kind: Kind) -> Self {
         switch kind {
         case .email:
             Self(
-                isSecureTextEntry: false,
+                masksTextVisually: false,
                 disablesPredictiveTraits: true,
                 suppressesPasswordAutoFill: true
             )
         case .password(let isRevealed):
             Self(
-                isSecureTextEntry: !isRevealed,
+                masksTextVisually: !isRevealed,
                 disablesPredictiveTraits: true,
                 suppressesPasswordAutoFill: true
             )
         case .captcha:
             Self(
-                isSecureTextEntry: false,
+                masksTextVisually: false,
                 disablesPredictiveTraits: true,
                 suppressesPasswordAutoFill: false
             )
         case .accessToken:
             Self(
-                isSecureTextEntry: true,
+                masksTextVisually: true,
                 disablesPredictiveTraits: true,
                 suppressesPasswordAutoFill: true
             )
         case .proxyHost:
             Self(
-                isSecureTextEntry: false,
+                masksTextVisually: false,
                 disablesPredictiveTraits: true,
                 suppressesPasswordAutoFill: false
             )
         case .proxyPort:
             Self(
-                isSecureTextEntry: false,
+                masksTextVisually: false,
                 disablesPredictiveTraits: true,
                 usesMonospacedDigits: true,
                 suppressesPasswordAutoFill: false
             )
         case .proxyUsername:
             Self(
-                isSecureTextEntry: false,
+                masksTextVisually: false,
                 disablesPredictiveTraits: true,
                 suppressesPasswordAutoFill: true
             )
         }
+    }
+}
+
+/// 跨平台纯值密文视觉掩码缓冲引擎：
+/// - 将真实明文按 Swift `Character`（扩展字形簇）1:1 映射为单 UTF-16 码元圆点（U+2022），
+///   使掩码显示串的 UTF-16 偏移与 `Array(plainText)` 索引严格一一对应；
+/// - 完整覆盖单段/多段插入、中间插入、退格、选区替换、粘贴清洗换行符、明密文原地切换时的选区/光标无损换算、
+///   第三方中文输入法 `setMarkedText`/`unmarkText` 预编辑落字归并，以及 VoiceOver 隐私脱敏摘要。
+public enum ChogumiMaskedTextBuffer {
+    public struct UTF16Range: Equatable, Sendable {
+        public let location: Int
+        public let length: Int
+
+        public init(location: Int, length: Int) {
+            self.location = location
+            self.length = length
+        }
+    }
+
+    public struct EditResult: Equatable, Sendable {
+        public let plainText: String
+        public let displayedText: String
+        /// 下一步光标位置（相对 `displayedText` 的 UTF-16 偏移）。
+        public let caretUTF16Offset: Int
+
+        public init(plainText: String, displayedText: String, caretUTF16Offset: Int) {
+            self.plainText = plainText
+            self.displayedText = displayedText
+            self.caretUTF16Offset = caretUTF16Offset
+        }
+    }
+
+    /// 密码掩码圆点字形（U+2022，固定占 1 个 UTF-16 码元，仅作密文视觉掩码而非文案分隔符）。
+    public static let maskScalar: Unicode.Scalar = "\u{2022}"
+    public static let maskCharacter: Character = Character(maskScalar)
+
+    public static func maskedString(for plainText: String) -> String {
+        guard !plainText.isEmpty else { return "" }
+        return String(repeating: maskCharacter, count: plainText.count)
+    }
+
+    public static func displayedText(for plainText: String, masksVisually: Bool) -> String {
+        masksVisually ? maskedString(for: plainText) : plainText
+    }
+
+    /// VoiceOver 在密文态下仅朗读字符数，不暴露任何明文或逐个朗读圆点符号。
+    public static func accessibilityMaskedSummary(characterCount: Int) -> String? {
+        guard characterCount > 0 else { return nil }
+        return "\(characterCount) 个字符"
+    }
+
+    /// 单行凭据框过滤粘贴带入的换行符，避免在密文中混入不可见断行。
+    public static func sanitizedSingleLineReplacement(_ replacement: String) -> String {
+        guard replacement.contains(where: { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }) else {
+            return replacement
+        }
+        return replacement
+            .replacingOccurrences(of: "\r\n", with: "")
+            .replacingOccurrences(of: "\n", with: "")
+            .replacingOccurrences(of: "\r", with: "")
+    }
+
+    /// 将真实明文中的 UTF-16 偏移安全换算为 `Character` 索引（对多码元 emoji / 组合音标绝不越界或截断代理对）。
+    public static func characterOffset(forPlainUTF16Offset utf16Offset: Int, in plainText: String) -> Int {
+        let clamped = max(0, min(utf16Offset, plainText.utf16.count))
+        var consumedUTF16 = 0
+        var charIndex = 0
+        for character in plainText {
+            let charUTF16Count = character.utf16.count
+            if clamped < consumedUTF16 + charUTF16Count {
+                return clamped == consumedUTF16 ? charIndex : charIndex + 1
+            }
+            consumedUTF16 += charUTF16Count
+            charIndex += 1
+        }
+        return charIndex
+    }
+
+    /// 将 `Character` 索引安全换算为真实明文中的 UTF-16 偏移。
+    public static func plainUTF16Offset(forCharacterOffset characterOffset: Int, in plainText: String) -> Int {
+        let clamped = max(0, characterOffset)
+        var consumedUTF16 = 0
+        var charIndex = 0
+        for character in plainText {
+            if charIndex == clamped { break }
+            consumedUTF16 += character.utf16.count
+            charIndex += 1
+        }
+        return consumedUTF16
+    }
+
+    /// 明密文原地切换时，将当前选区/光标在「掩码 UTF-16 偏移」与「明文 UTF-16 偏移」之间无损换算。
+    public static func translateSelection(
+        _ selection: UTF16Range,
+        in plainText: String,
+        fromMasked: Bool,
+        toMasked: Bool
+    ) -> UTF16Range {
+        let totalChars = plainText.count
+        let rawStart = max(0, selection.location)
+        let rawEnd = max(rawStart, selection.location + max(0, selection.length))
+
+        let startChar: Int = if fromMasked {
+            min(rawStart, totalChars)
+        } else {
+            characterOffset(forPlainUTF16Offset: rawStart, in: plainText)
+        }
+        let endChar: Int = if fromMasked {
+            min(rawEnd, totalChars)
+        } else {
+            characterOffset(forPlainUTF16Offset: rawEnd, in: plainText)
+        }
+
+        if toMasked {
+            return UTF16Range(location: startChar, length: max(0, endChar - startChar))
+        }
+        let targetStart = plainUTF16Offset(forCharacterOffset: startChar, in: plainText)
+        let targetEnd = plainUTF16Offset(forCharacterOffset: endChar, in: plainText)
+        return UTF16Range(location: targetStart, length: max(0, targetEnd - targetStart))
+    }
+
+    /// 处理掩码态下来自 `shouldChangeCharactersInRanges` 的一次或多次区间编辑。
+    public static func applyMaskedEdit(
+        plainText: String,
+        ranges: [UTF16Range],
+        replacement: String
+    ) -> EditResult {
+        var chars = Array(plainText)
+        guard !ranges.isEmpty else {
+            let masked = maskedString(for: plainText)
+            return EditResult(
+                plainText: plainText,
+                displayedText: masked,
+                caretUTF16Offset: chars.count
+            )
+        }
+
+        let normalized = normalizeRanges(ranges, upperBound: chars.count)
+        let sanitizedReplacement = sanitizedSingleLineReplacement(replacement)
+
+        // 按从后往前次序处理：先删除后续多选区，再拆出主替换区间前/后明文并拼接，
+        // 基于重新分词后的 `nextPlain` 与加性 UTF-16 插入终点换算光标，避免组合音标/ZWJ 重合字形簇时错位。
+        for range in normalized.dropFirst().reversed() {
+            chars.removeSubrange(range.lowerBound..<range.upperBound)
+        }
+        let primary = normalized[0]
+        let prefixString = String(chars[0..<primary.lowerBound])
+        let suffixString = String(chars[primary.upperBound..<chars.count])
+        let nextPlain = prefixString + sanitizedReplacement + suffixString
+        let nextDisplay = maskedString(for: nextPlain)
+        let insertionEndUTF16 = prefixString.utf16.count + sanitizedReplacement.utf16.count
+        let nextCaret = characterOffset(forPlainUTF16Offset: insertionEndUTF16, in: nextPlain)
+        return EditResult(
+            plainText: nextPlain,
+            displayedText: nextDisplay,
+            caretUTF16Offset: nextCaret
+        )
+    }
+
+    /// 归并中文/日文输入法 `setMarkedText` 落字后或直接变更 `textField.text` 产生的已提交显示文本，
+    /// 保留原有前后未改动位置的真实明文，将新增片段纳入真实明文并重新生成纯圆点掩码。
+    public static func reconcileCommittedMaskedDisplay(
+        previousPlainText: String,
+        displayedText: String,
+        caretUTF16Offset: Int?
+    ) -> EditResult {
+        let prevChars = Array(previousPlainText)
+        let dispChars = Array(displayedText)
+
+        if let firstNonMask = dispChars.firstIndex(where: { $0 != maskCharacter }),
+           let lastNonMask = dispChars.lastIndex(where: { $0 != maskCharacter }) {
+            let firstScalars = dispChars[firstNonMask].unicodeScalars
+            let combinesIntoPrecedingMask = firstNonMask < prevChars.count
+                && firstScalars.first == maskScalar
+                && firstScalars.count > 1
+
+            let prefixMaskCount = min(
+                combinesIntoPrecedingMask ? firstNonMask + 1 : firstNonMask,
+                prevChars.count
+            )
+            let trailingRawCount = dispChars.count - 1 - lastNonMask
+            let trailingMaskCount = min(trailingRawCount, max(0, prevChars.count - prefixMaskCount))
+
+            let rawSpanString = String(dispChars[firstNonMask...lastNonMask])
+            let rawInserted: String = if combinesIntoPrecedingMask {
+                String(rawSpanString.unicodeScalars.dropFirst())
+            } else {
+                rawSpanString
+            }
+            let sanitizedInserted = sanitizedSingleLineReplacement(rawInserted)
+            let suffixStart = prevChars.count - trailingMaskCount
+            let prefixString = String(prevChars[0..<prefixMaskCount])
+            let suffixString = String(prevChars[suffixStart..<prevChars.count])
+            let nextPlain = prefixString + sanitizedInserted + suffixString
+
+            let caretPlainUTF16: Int
+            if let caretUTF16Offset, sanitizedInserted == rawInserted {
+                let caretChar = characterOffset(
+                    forPlainUTF16Offset: caretUTF16Offset,
+                    in: displayedText
+                )
+                if caretChar <= firstNonMask {
+                    caretPlainUTF16 = plainUTF16Offset(
+                        forCharacterOffset: min(caretChar, prefixMaskCount),
+                        in: prefixString
+                    )
+                } else if caretChar <= lastNonMask + 1 {
+                    let spanPrefix = String(dispChars[firstNonMask..<caretChar])
+                    let insertedPrefix: String = if combinesIntoPrecedingMask {
+                        String(spanPrefix.unicodeScalars.dropFirst())
+                    } else {
+                        spanPrefix
+                    }
+                    caretPlainUTF16 = prefixString.utf16.count + insertedPrefix.utf16.count
+                } else {
+                    let suffixOffset = min(caretChar - (lastNonMask + 1), trailingMaskCount)
+                    caretPlainUTF16 = prefixString.utf16.count
+                        + sanitizedInserted.utf16.count
+                        + plainUTF16Offset(forCharacterOffset: suffixOffset, in: suffixString)
+                }
+            } else {
+                caretPlainUTF16 = prefixString.utf16.count + sanitizedInserted.utf16.count
+            }
+
+            let resolvedCaret = characterOffset(
+                forPlainUTF16Offset: caretPlainUTF16,
+                in: nextPlain
+            )
+            return EditResult(
+                plainText: nextPlain,
+                displayedText: maskedString(for: nextPlain),
+                caretUTF16Offset: resolvedCaret
+            )
+        }
+
+        // 显示串全部为圆点：未变化、发生删除或直接插入了圆点字符本身。
+        if dispChars.count == prevChars.count {
+            let caret = min(prevChars.count, max(0, caretUTF16Offset ?? prevChars.count))
+            return EditResult(
+                plainText: previousPlainText,
+                displayedText: maskedString(for: previousPlainText),
+                caretUTF16Offset: caret
+            )
+        }
+
+        if dispChars.count < prevChars.count {
+            let keepTotal = dispChars.count
+            let caretChar = min(keepTotal, max(0, caretUTF16Offset ?? keepTotal))
+            let suffixCount = keepTotal - caretChar
+            let prefixString = String(prevChars[0..<caretChar])
+            let suffixString = String(prevChars[(prevChars.count - suffixCount)..<prevChars.count])
+            let nextPlain = prefixString + suffixString
+            let resolvedCaret = characterOffset(
+                forPlainUTF16Offset: prefixString.utf16.count,
+                in: nextPlain
+            )
+            return EditResult(
+                plainText: nextPlain,
+                displayedText: maskedString(for: nextPlain),
+                caretUTF16Offset: resolvedCaret
+            )
+        }
+
+        let insertedCount = dispChars.count - prevChars.count
+        let caretChar = min(dispChars.count, max(insertedCount, caretUTF16Offset ?? dispChars.count))
+        let prefixCount = min(prevChars.count, max(0, caretChar - insertedCount))
+        let prefixString = String(prevChars[0..<prefixCount])
+        let insertedBullets = String(repeating: maskCharacter, count: insertedCount)
+        let suffixString = String(prevChars[prefixCount..<prevChars.count])
+        let nextPlain = prefixString + insertedBullets + suffixString
+        let resolvedCaret = characterOffset(
+            forPlainUTF16Offset: prefixString.utf16.count + insertedBullets.utf16.count,
+            in: nextPlain
+        )
+        return EditResult(
+            plainText: nextPlain,
+            displayedText: maskedString(for: nextPlain),
+            caretUTF16Offset: resolvedCaret
+        )
+    }
+
+    private static func normalizeRanges(
+        _ ranges: [UTF16Range],
+        upperBound: Int
+    ) -> [Range<Int>] {
+        let clamped = ranges.map { range -> Range<Int> in
+            let start = max(0, min(range.location, upperBound))
+            let end = max(start, min(range.location + max(0, range.length), upperBound))
+            return start..<end
+        }
+        .sorted { lhs, rhs in
+            if lhs.lowerBound != rhs.lowerBound {
+                return lhs.lowerBound < rhs.lowerBound
+            }
+            return lhs.upperBound < rhs.upperBound
+        }
+
+        var merged: [Range<Int>] = []
+        merged.reserveCapacity(clamped.count)
+        for range in clamped {
+            if let last = merged.last, range.lowerBound <= last.upperBound {
+                merged[merged.count - 1] = last.lowerBound..<max(last.upperBound, range.upperBound)
+            } else {
+                merged.append(range)
+            }
+        }
+        return merged
     }
 }
 
@@ -120,7 +429,7 @@ public enum ChogumiFormTextFieldLayout {
 
 /// 明密文原地切换前固化输入法预编辑文本（`unmarkText()`）后的跨帧同步凭据：
 /// - `updateUIView` 内禁止同步回写 SwiftUI `@Binding`，因此记录切换当帧尚未刷新的 `staleBindingText` 与新固化文本 `committedText`；
-/// - 在下一主运行循环完成回写前阻止旧 `Binding` 反向覆盖 `UITextField.text`，若外部主动重置 `Binding` 则立即放行新值。
+/// - 在下一主运行循环完成回写前阻止旧 `Binding` 反向覆盖缓冲明文，若外部主动重置 `Binding` 则立即放行新值。
 public struct ChogumiFormPendingCompositionCommit: Equatable, Sendable {
     public let staleBindingText: String
     public let committedText: String
@@ -274,14 +583,58 @@ public final class ChogumiFormFocusGroup<FieldID: Hashable> {
     }
 }
 
-/// 支持全高触控内边距与原地无损明密文切换的原生 `UITextField`（严禁重写 `textInputMode` 或同步查询 `activeInputModes` 强切输入法）。
+/// 支持全高触控内边距与应用内原地无损视觉掩码的原生 `UITextField`：
+/// - 底层 `isSecureTextEntry` 永久保持 `false`，由 `ChogumiMaskedTextBuffer` 在应用内完成圆点掩码，
+///   彻底规避 iOS 27+ 系统安全候选流导致的卡死，同时禁用密文态拷贝/剪切/拖拽/写作工具/三指撤销并脱敏 VoiceOver；
+/// - 严禁重写 `textInputMode` 或同步查询 `activeInputModes` 强切输入法。
 public final class ChogumiPassthroughTextField: UITextField {
+    private static let maskedAllowedEditActions: Set<Selector> = [
+        #selector(UIResponderStandardEditActions.paste(_:)),
+        #selector(UIResponderStandardEditActions.select(_:)),
+        #selector(UIResponderStandardEditActions.selectAll(_:)),
+        #selector(UIResponderStandardEditActions.delete(_:)),
+    ]
+
     var horizontalInsets: UIEdgeInsets = .zero {
         didSet {
             if oldValue != horizontalInsets {
                 setNeedsLayout()
             }
         }
+    }
+
+    public private(set) var isVisuallyMasked: Bool = false {
+        didSet {
+            textDragInteraction?.isEnabled = !isVisuallyMasked
+        }
+    }
+
+    var maskedCharacterCount: Int = 0
+
+    override public var accessibilityValue: String? {
+        get {
+            if isVisuallyMasked {
+                return ChogumiMaskedTextBuffer.accessibilityMaskedSummary(
+                    characterCount: maskedCharacterCount
+                )
+            }
+            return super.accessibilityValue
+        }
+        set {
+            super.accessibilityValue = newValue
+        }
+    }
+
+    override public var editingInteractionConfiguration: UIEditingInteractionConfiguration {
+        isVisuallyMasked ? .none : super.editingInteractionConfiguration
+    }
+
+    override public func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if isVisuallyMasked {
+            guard Self.maskedAllowedEditActions.contains(action) else { return false }
+            return super.canPerformAction(action, withSender: sender)
+        }
+        return super.canPerformAction(action, withSender: sender)
     }
 
     override public func textRect(forBounds bounds: CGRect) -> CGRect {
@@ -296,33 +649,57 @@ public final class ChogumiPassthroughTextField: UITextField {
         bounds.inset(by: horizontalInsets)
     }
 
-    /// 在同一 `UITextField` 实例上原地切换 `isSecureTextEntry`，保留已输入文本与光标位置，
-    /// 清除聚焦态明文切回密文时的 `clearsOnInsertion` 副作用，全程不销毁视图、不切换响应者。
-    func applySecureTextEntry(_ secure: Bool, performSilently: (() -> Void) -> Void) {
-        guard isSecureTextEntry != secure else { return }
+    /// 在同一 `UITextField` 实例上原地切换视觉掩码与明文态，按 `ChogumiMaskedTextBuffer` 无损换算光标与选区，
+    /// 始终不启用 UIKit `isSecureTextEntry`、不销毁视图、不切换响应者。
+    func applyVisualMasking(
+        _ masked: Bool,
+        plainText: String,
+        preserveSelection: Bool,
+        performSilently: (() -> Void) -> Void
+    ) {
+        let previousMasked = isVisuallyMasked
+        let existingSelection = preserveSelection ? currentUTF16Selection() : nil
+        let targetDisplay = ChogumiMaskedTextBuffer.displayedText(
+            for: plainText,
+            masksVisually: masked
+        )
+        isVisuallyMasked = masked
+        maskedCharacterCount = plainText.count
+
+        guard previousMasked != masked || (text ?? "") != targetDisplay else { return }
+
+        let translatedSelection = existingSelection.map {
+            ChogumiMaskedTextBuffer.translateSelection(
+                $0,
+                in: plainText,
+                fromMasked: previousMasked,
+                toMasked: masked
+            )
+        }
+
         performSilently {
-            let existingText = text ?? ""
-            let selectionOffsets: (start: Int, length: Int)? = selectedTextRange.map { range in
-                let start = offset(from: beginningOfDocument, to: range.start)
-                let length = offset(from: range.start, to: range.end)
-                return (start, length)
+            if (text ?? "") != targetDisplay {
+                text = targetDisplay
             }
-            isSecureTextEntry = secure
-            if secure, isFirstResponder, !existingText.isEmpty {
-                text = ""
-                insertText(existingText)
-                restoreSelectionOffsets(selectionOffsets)
-            } else if text != existingText {
-                text = existingText
-                restoreSelectionOffsets(selectionOffsets)
+            if let translatedSelection {
+                restoreUTF16Selection(translatedSelection)
             }
+        }
+        if masked {
+            undoManager?.removeAllActions()
         }
     }
 
-    private func restoreSelectionOffsets(_ offsets: (start: Int, length: Int)?) {
-        guard let offsets,
-              let startPos = position(from: beginningOfDocument, offset: offsets.start),
-              let endPos = position(from: startPos, offset: offsets.length),
+    func currentUTF16Selection() -> ChogumiMaskedTextBuffer.UTF16Range? {
+        guard let selectedTextRange else { return nil }
+        let start = offset(from: beginningOfDocument, to: selectedTextRange.start)
+        let length = offset(from: selectedTextRange.start, to: selectedTextRange.end)
+        return ChogumiMaskedTextBuffer.UTF16Range(location: start, length: length)
+    }
+
+    func restoreUTF16Selection(_ selection: ChogumiMaskedTextBuffer.UTF16Range) {
+        guard let startPos = position(from: beginningOfDocument, offset: selection.location),
+              let endPos = position(from: startPos, offset: selection.length),
               let restoredRange = textRange(from: startPos, to: endPos) else {
             return
         }
@@ -332,7 +709,8 @@ public final class ChogumiPassthroughTextField: UITextField {
 
 /// 登录与网络代理表单共用的单一实例原生 UIKit 文本输入框：
 /// - 彻底消除 SwiftUI `SecureField` + `TextField` 双框 `ZStack`、`@FocusState` 多框重入协调与外层 `.onTapGesture` 抢焦；
-/// - 严格保护 `markedTextRange != nil` 第三方中文输入法预编辑组合态，杜绝 `UIKeyboardTaskQueue` XPC 握手死锁。
+/// - 底层 `isSecureTextEntry` 永久关闭，密文通过 `ChogumiMaskedTextBuffer` 原地视觉掩码，
+///   彻底脱离 iOS 27+ 系统安全候选流与密码自动填充挂接，同时严格保护 `markedTextRange != nil` 第三方中文输入法预编辑组合态。
 public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
     @Binding private var text: String
     private let prompt: String
@@ -397,6 +775,7 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
         textField.backgroundColor = .clear
         textField.adjustsFontForContentSizeCategory = true
         textField.clearButtonMode = .never
+        textField.isSecureTextEntry = false
         textField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         textField.setContentHuggingPriority(.defaultLow, for: .horizontal)
         textField.delegate = context.coordinator
@@ -443,7 +822,14 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
         let inkPrimary = Self.resolveUIColor(ChogumiColors.inkPrimary, in: env)
         let inkTertiary = Self.resolveUIColor(ChogumiColors.inkTertiary, in: env)
         let accent = Self.resolveUIColor(ChogumiColors.accent, in: env)
-        let resolvedFont = Self.resolveBodyFont(monospacedDigits: configuration.usesMonospacedDigits)
+        let placeholderFont = Self.resolveBodyFont(
+            monospacedDigits: configuration.usesMonospacedDigits,
+            visualMaskBulletWeight: false
+        )
+        let textFont = Self.resolveBodyFont(
+            monospacedDigits: configuration.usesMonospacedDigits,
+            visualMaskBulletWeight: configuration.masksTextVisually
+        )
 
         textField.horizontalInsets = UIEdgeInsets(
             top: 0,
@@ -451,8 +837,8 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
             bottom: 0,
             right: trailingInset
         )
-        if textField.font != resolvedFont {
-            textField.font = resolvedFont
+        if textField.font != textFont {
+            textField.font = textFont
         }
         if textField.textColor != inkPrimary {
             textField.textColor = inkPrimary
@@ -466,15 +852,15 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
 
         if context.coordinator.lastPrompt != prompt
             || context.coordinator.lastPlaceholderColor != inkTertiary
-            || context.coordinator.lastPlaceholderFont != resolvedFont {
+            || context.coordinator.lastPlaceholderFont != placeholderFont {
             context.coordinator.lastPrompt = prompt
             context.coordinator.lastPlaceholderColor = inkTertiary
-            context.coordinator.lastPlaceholderFont = resolvedFont
+            context.coordinator.lastPlaceholderFont = placeholderFont
             textField.attributedPlaceholder = NSAttributedString(
                 string: prompt,
                 attributes: [
                     .foregroundColor: inkTertiary,
-                    .font: resolvedFont,
+                    .font: placeholderFont,
                 ]
             )
         }
@@ -521,6 +907,12 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
             if textField.inlinePredictionType != .no {
                 textField.inlinePredictionType = .no
             }
+            if textField.mathExpressionCompletionType != .no {
+                textField.mathExpressionCompletionType = .no
+            }
+            if textField.writingToolsBehavior != .none {
+                textField.writingToolsBehavior = .none
+            }
         } else {
             if textField.autocapitalizationType != .sentences {
                 textField.autocapitalizationType = .sentences
@@ -543,39 +935,78 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
             if textField.inlinePredictionType != .default {
                 textField.inlinePredictionType = .default
             }
+            if textField.mathExpressionCompletionType != .default {
+                textField.mathExpressionCompletionType = .default
+            }
+            if textField.writingToolsBehavior != .default {
+                textField.writingToolsBehavior = .default
+            }
+        }
+
+        if textField.isSecureTextEntry {
+            textField.isSecureTextEntry = false
         }
 
         if isInitialMount {
-            textField.isSecureTextEntry = configuration.isSecureTextEntry
+            context.coordinator.plainText = text
+            textField.applyVisualMasking(
+                configuration.masksTextVisually,
+                plainText: text,
+                preserveSelection: false
+            ) { work in
+                context.coordinator.performProgrammaticMutation(work)
+            }
         } else {
-            if textField.isSecureTextEntry != configuration.isSecureTextEntry,
-               textField.markedTextRange != nil {
-                context.coordinator.commitMarkedTextBeforeSecureToggle(
+            let isTogglingMask = textField.isVisuallyMasked != configuration.masksTextVisually
+            if isTogglingMask, textField.markedTextRange != nil {
+                context.coordinator.commitMarkedTextBeforeMaskToggle(
                     on: textField,
+                    wasMasked: textField.isVisuallyMasked,
                     currentBindingText: text
                 )
             }
-            textField.applySecureTextEntry(configuration.isSecureTextEntry) { work in
-                context.coordinator.performProgrammaticMutation(work)
-            }
-        }
 
-        // 第三方输入法拼音预编辑组合期间（markedTextRange != nil）及明密文切换刚固化预编辑文本待回写期间，
-        // 严禁从外部旧 Binding 反向覆写 textField.text。
-        switch ChogumiFormTextSyncPolicy.resolveDownwardSync(
-            fieldText: textField.text ?? "",
-            bindingText: text,
-            hasMarkedText: textField.markedTextRange != nil,
-            pendingCommit: context.coordinator.pendingCompositionCommit
-        ) {
-        case .keepFieldText(let clearPendingCommit):
-            if clearPendingCommit {
+            // 第三方输入法拼音预编辑组合期间（markedTextRange != nil）及明密文切换刚固化预编辑文本待回写期间，
+            // 严禁从外部旧 Binding 反向覆写缓冲明文与 textField.text。
+            let downwardDecision = ChogumiFormTextSyncPolicy.resolveDownwardSync(
+                fieldText: context.coordinator.plainText,
+                bindingText: text,
+                hasMarkedText: textField.markedTextRange != nil,
+                pendingCommit: context.coordinator.pendingCompositionCommit
+            )
+
+            switch downwardDecision {
+            case .keepFieldText(let clearPendingCommit):
+                if clearPendingCommit {
+                    context.coordinator.pendingCompositionCommit = nil
+                }
+                if isTogglingMask {
+                    textField.applyVisualMasking(
+                        configuration.masksTextVisually,
+                        plainText: context.coordinator.plainText,
+                        preserveSelection: true
+                    ) { work in
+                        context.coordinator.performProgrammaticMutation(work)
+                    }
+                } else if textField.markedTextRange == nil {
+                    textField.applyVisualMasking(
+                        configuration.masksTextVisually,
+                        plainText: context.coordinator.plainText,
+                        preserveSelection: false
+                    ) { work in
+                        context.coordinator.performProgrammaticMutation(work)
+                    }
+                }
+            case .applyBindingToField(let resolvedPlainText):
                 context.coordinator.pendingCompositionCommit = nil
-            }
-        case .applyBindingToField(let resolvedText):
-            context.coordinator.pendingCompositionCommit = nil
-            context.coordinator.performProgrammaticMutation {
-                textField.text = resolvedText
+                context.coordinator.plainText = resolvedPlainText
+                textField.applyVisualMasking(
+                    configuration.masksTextVisually,
+                    plainText: resolvedPlainText,
+                    preserveSelection: isTogglingMask
+                ) { work in
+                    context.coordinator.performProgrammaticMutation(work)
+                }
             }
         }
 
@@ -594,7 +1025,19 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
         )
     }
 
-    private static func resolveBodyFont(monospacedDigits: Bool) -> UIFont {
+    private static func resolveBodyFont(
+        monospacedDigits: Bool,
+        visualMaskBulletWeight: Bool
+    ) -> UIFont {
+        if visualMaskBulletWeight {
+            let baseTraits = UITraitCollection(preferredContentSizeCategory: .large)
+            let basePointSize = UIFont.preferredFont(
+                forTextStyle: .body,
+                compatibleWith: baseTraits
+            ).pointSize
+            let heavyFont = UIFont.systemFont(ofSize: basePointSize, weight: .heavy)
+            return UIFontMetrics(forTextStyle: .body).scaledFont(for: heavyFont)
+        }
         let base = UIFont.preferredFont(forTextStyle: .body)
         guard monospacedDigits else { return base }
         let descriptor = base.fontDescriptor.addingAttributes([
@@ -611,6 +1054,7 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
     @MainActor
     public final class Coordinator: NSObject, UITextFieldDelegate {
         var parent: ChogumiFormTextField
+        var plainText: String
         var lastPrompt: String?
         var lastPlaceholderColor: UIColor?
         var lastPlaceholderFont: UIFont?
@@ -621,6 +1065,7 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
 
         init(parent: ChogumiFormTextField) {
             self.parent = parent
+            self.plainText = parent.text
         }
 
         func invalidateDeferredCallbacks() {
@@ -651,38 +1096,67 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
             body()
         }
 
-        func commitMarkedTextBeforeSecureToggle(
-            on textField: UITextField,
+        func commitMarkedTextBeforeMaskToggle(
+            on textField: ChogumiPassthroughTextField,
+            wasMasked: Bool,
             currentBindingText: String
         ) {
             performProgrammaticMutation {
                 textField.unmarkText()
             }
-            let committed = textField.text ?? ""
-            guard committed != currentBindingText else {
+            let committedPlainText: String
+            if wasMasked {
+                let reconciled = ChogumiMaskedTextBuffer.reconcileCommittedMaskedDisplay(
+                    previousPlainText: plainText,
+                    displayedText: textField.text ?? "",
+                    caretUTF16Offset: textField.currentUTF16Selection()?.location
+                )
+                committedPlainText = reconciled.plainText
+                performProgrammaticMutation {
+                    if (textField.text ?? "") != reconciled.displayedText {
+                        textField.text = reconciled.displayedText
+                    }
+                    textField.restoreUTF16Selection(
+                        ChogumiMaskedTextBuffer.UTF16Range(
+                            location: reconciled.caretUTF16Offset,
+                            length: 0
+                        )
+                    )
+                }
+            } else {
+                committedPlainText = textField.text ?? ""
+            }
+            plainText = committedPlainText
+            textField.maskedCharacterCount = committedPlainText.count
+            guard committedPlainText != currentBindingText else {
                 pendingCompositionCommit = nil
                 return
             }
             pendingCompositionCommit = ChogumiFormPendingCompositionCommit(
                 staleBindingText: currentBindingText,
-                committedText: committed
+                committedText: committedPlainText
             )
             DispatchQueue.main.async { [weak self, weak textField] in
                 self?.flushPendingCompositionCommit(on: textField)
             }
         }
 
-        private func flushPendingCompositionCommit(on textField: UITextField?) {
+        private func flushPendingCompositionCommit(on textField: ChogumiPassthroughTextField?) {
             guard !isDismantled, let pending = pendingCompositionCommit else { return }
             pendingCompositionCommit = nil
             guard parent.text == pending.staleBindingText else { return }
             parent.text = pending.committedText
             let accepted = parent.text
-            if let textField,
-               textField.markedTextRange == nil,
-               (textField.text ?? "") != accepted {
+            plainText = accepted
+            guard let textField, textField.markedTextRange == nil else { return }
+            textField.maskedCharacterCount = accepted.count
+            let expectedDisplay = ChogumiMaskedTextBuffer.displayedText(
+                for: accepted,
+                masksVisually: parent.configuration.masksTextVisually
+            )
+            if (textField.text ?? "") != expectedDisplay {
                 performProgrammaticMutation {
-                    textField.text = accepted
+                    textField.text = expectedDisplay
                 }
             }
         }
@@ -694,32 +1168,137 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
                 }
             }
             pendingCompositionCommit = nil
-            let finalValue = textField.text ?? ""
-            if parent.text != finalValue {
-                parent.text = finalValue
+            let passthrough = textField as? ChogumiPassthroughTextField
+            let finalPlainText: String
+            if parent.configuration.masksTextVisually {
+                let reconciled = ChogumiMaskedTextBuffer.reconcileCommittedMaskedDisplay(
+                    previousPlainText: plainText,
+                    displayedText: textField.text ?? "",
+                    caretUTF16Offset: passthrough?.currentUTF16Selection()?.location
+                )
+                finalPlainText = reconciled.plainText
+            } else {
+                finalPlainText = textField.text ?? ""
+            }
+            plainText = finalPlainText
+            if parent.text != finalPlainText {
+                parent.text = finalPlainText
             }
             let accepted = parent.text
-            if textField.markedTextRange == nil, (textField.text ?? "") != accepted {
+            plainText = accepted
+            passthrough?.maskedCharacterCount = accepted.count
+            let expectedDisplay = ChogumiMaskedTextBuffer.displayedText(
+                for: accepted,
+                masksVisually: parent.configuration.masksTextVisually
+            )
+            if textField.markedTextRange == nil, (textField.text ?? "") != expectedDisplay {
                 performProgrammaticMutation {
-                    textField.text = accepted
+                    textField.text = expectedDisplay
                 }
             }
+        }
+
+        public func textField(
+            _ textField: UITextField,
+            shouldChangeCharactersInRanges ranges: [NSValue],
+            replacementString string: String
+        ) -> Bool {
+            guard parent.configuration.masksTextVisually else { return true }
+            // 中文/日文输入法正在组合预编辑文本时放行，待落字（markedTextRange == nil）后由 handleEditingChanged 归并掩码。
+            guard textField.markedTextRange == nil else { return true }
+
+            let passthrough = textField as? ChogumiPassthroughTextField
+            let currentDisplayed = textField.text ?? ""
+            let expectedMasked = ChogumiMaskedTextBuffer.maskedString(for: plainText)
+            if currentDisplayed != expectedMasked {
+                let reconciled = ChogumiMaskedTextBuffer.reconcileCommittedMaskedDisplay(
+                    previousPlainText: plainText,
+                    displayedText: currentDisplayed,
+                    caretUTF16Offset: passthrough?.currentUTF16Selection()?.location
+                )
+                plainText = reconciled.plainText
+            }
+
+            let utf16Ranges = ranges.map { value -> ChogumiMaskedTextBuffer.UTF16Range in
+                let nsRange = value.rangeValue
+                return ChogumiMaskedTextBuffer.UTF16Range(
+                    location: nsRange.location,
+                    length: nsRange.length
+                )
+            }
+            let edit = ChogumiMaskedTextBuffer.applyMaskedEdit(
+                plainText: plainText,
+                ranges: utf16Ranges,
+                replacement: string
+            )
+            pendingCompositionCommit = nil
+            plainText = edit.plainText
+            if parent.text != edit.plainText {
+                parent.text = edit.plainText
+            }
+            let accepted = parent.text
+            plainText = accepted
+            passthrough?.maskedCharacterCount = accepted.count
+
+            let finalDisplay = ChogumiMaskedTextBuffer.maskedString(for: accepted)
+            let finalCaret = min(edit.caretUTF16Offset, accepted.count)
+            performProgrammaticMutation {
+                textField.text = finalDisplay
+                passthrough?.restoreUTF16Selection(
+                    ChogumiMaskedTextBuffer.UTF16Range(location: finalCaret, length: 0)
+                )
+            }
+            textField.undoManager?.removeAllActions()
+            return false
         }
 
         @objc func handleEditingChanged(_ sender: UITextField) {
             guard !isProgrammaticMutation else { return }
             guard sender.markedTextRange == nil else { return }
             pendingCompositionCommit = nil
+            let passthrough = sender as? ChogumiPassthroughTextField
+
+            if parent.configuration.masksTextVisually {
+                let reconciled = ChogumiMaskedTextBuffer.reconcileCommittedMaskedDisplay(
+                    previousPlainText: plainText,
+                    displayedText: sender.text ?? "",
+                    caretUTF16Offset: passthrough?.currentUTF16Selection()?.location
+                )
+                plainText = reconciled.plainText
+                if parent.text != reconciled.plainText {
+                    parent.text = reconciled.plainText
+                }
+                let accepted = parent.text
+                plainText = accepted
+                passthrough?.maskedCharacterCount = accepted.count
+
+                let finalDisplay = ChogumiMaskedTextBuffer.maskedString(for: accepted)
+                let finalCaret = min(reconciled.caretUTF16Offset, accepted.count)
+                if sender.markedTextRange == nil, (sender.text ?? "") != finalDisplay {
+                    performProgrammaticMutation {
+                        sender.text = finalDisplay
+                        passthrough?.restoreUTF16Selection(
+                            ChogumiMaskedTextBuffer.UTF16Range(location: finalCaret, length: 0)
+                        )
+                    }
+                }
+                sender.undoManager?.removeAllActions()
+                return
+            }
+
             let current = sender.text ?? ""
+            plainText = current
             if parent.text != current {
                 parent.text = current
                 let accepted = parent.text
+                plainText = accepted
                 if sender.markedTextRange == nil, (sender.text ?? "") != accepted {
                     performProgrammaticMutation {
                         sender.text = accepted
                     }
                 }
             }
+            passthrough?.maskedCharacterCount = plainText.count
         }
 
         public func textFieldDidBeginEditing(_ textField: UITextField) {
@@ -733,9 +1312,16 @@ public struct ChogumiFormTextField<FieldID: Hashable>: UIViewRepresentable {
             }
             parent.focusGroup.noteResponderTransition()
             parent.onEditingEnded?()
-            if textField.markedTextRange == nil, (textField.text ?? "") != parent.text {
+            let passthrough = textField as? ChogumiPassthroughTextField
+            plainText = parent.text
+            passthrough?.maskedCharacterCount = plainText.count
+            let expectedDisplay = ChogumiMaskedTextBuffer.displayedText(
+                for: plainText,
+                masksVisually: parent.configuration.masksTextVisually
+            )
+            if textField.markedTextRange == nil, (textField.text ?? "") != expectedDisplay {
                 performProgrammaticMutation {
-                    textField.text = parent.text
+                    textField.text = expectedDisplay
                 }
             }
         }

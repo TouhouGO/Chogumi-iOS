@@ -114,7 +114,7 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ),
         (
             "beginResponderHandoff(",
-            "[A8] LoginScreen togglePasswordVisibility() must call `overlapState.beginResponderHandoff(now:)` so in-place isSecureTextEntry toggles never bounce the card",
+            "[A8] LoginScreen togglePasswordVisibility() must call `overlapState.beginResponderHandoff(now:)` so in-place visual mask toggles never bounce the card",
         ),
     ],
     SETTINGS_NETWORK_REL: [
@@ -237,6 +237,14 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
             "[A9] ChogumiFormTextField.swift must expose pure testable `ChogumiFormFieldConfiguration`",
         ),
         (
+            "public enum ChogumiMaskedTextBuffer",
+            "[A9] ChogumiFormTextField.swift must expose pure cross-platform `ChogumiMaskedTextBuffer` for in-app visual password masking without UIKit `isSecureTextEntry = true`",
+        ),
+        (
+            "masksTextVisually",
+            "[A9] ChogumiFormFieldConfiguration must express hidden password/token presentation via `masksTextVisually` instead of native `isSecureTextEntry`",
+        ),
+        (
             "public final class ChogumiFormFocusGroup<",
             "[A9] ChogumiFormTextField.swift must expose non-@Observable `ChogumiFormFocusGroup`",
         ),
@@ -250,15 +258,23 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ),
         (
             "textField.unmarkText()",
-            "[A9] ChogumiFormTextField must commit active `markedTextRange` via `unmarkText()` before toggling `isSecureTextEntry` so provisional IME input is never lost",
+            "[A9] ChogumiFormTextField must commit active `markedTextRange` via `unmarkText()` before toggling visual masking so provisional IME input is never lost",
         ),
         (
             "ChogumiFormTextSyncPolicy.resolveDownwardSync(",
             "[A9] ChogumiFormTextField must guard post-`unmarkText()` downward sync via `ChogumiFormTextSyncPolicy` so stale pre-flush Binding values do not overwrite committed composition text",
         ),
         (
-            "func applySecureTextEntry(",
-            "[A9] ChogumiPassthroughTextField must toggle `isSecureTextEntry` in-place on a single UITextField without swapping responders",
+            "func applyVisualMasking(",
+            "[A9] ChogumiPassthroughTextField must toggle in-app visual masking on a single UITextField without touching `isSecureTextEntry = true` or swapping responders",
+        ),
+        (
+            "textField.isSecureTextEntry = false",
+            "[A9] ChogumiFormTextField must explicitly keep `textField.isSecureTextEntry = false` permanently so UIKit never enters the iOS 27+ `App->InputUI->kbd` secure candidate / AutoFill flow",
+        ),
+        (
+            "override public func canPerformAction(",
+            "[A9] ChogumiPassthroughTextField must override `canPerformAction(_:withSender:)` to block copy/cut/share/lookup/writing-tools while visually masked",
         ),
         (
             "ChogumiFormTextFieldLayout.resolvedSize(",
@@ -270,7 +286,7 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ),
         (
             "suppressesPasswordAutoFill",
-            "[A9] ChogumiFormFieldConfiguration must expose `suppressesPasswordAutoFill` to opt credential and secure fields out of iOS Password AutoFill heuristics on iOS 27.2+",
+            "[A9] ChogumiFormFieldConfiguration must expose `suppressesPasswordAutoFill` to opt credential and masked fields out of iOS Password AutoFill heuristics on iOS 27.2+",
         ),
         (
             ".oneTimeCode",
@@ -323,6 +339,10 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
             re.compile(r"\btextContentType\s*(?::|=|\()\s*\.(?:emailAddress|username|password|newPassword)\b"),
             "[A9] LoginScreen must not pass credential `textContentType` (`.emailAddress` / `.username` / `.password` / `.newPassword`); rely on `ChogumiFormFieldConfiguration.resolve(...)` to suppress iOS 27.2+ Password AutoFill heuristics via `.oneTimeCode`",
         ),
+        (
+            re.compile(r"\bisSecureTextEntry[ \t]*=(?![ \t]*false\b)"),
+            "[A9] LoginScreen must never enable UIKit `isSecureTextEntry = true` (use `ChogumiFormTextField` visual masking to prevent iOS 27+ secure candidate flow deadlocks)",
+        ),
     ],
     SETTINGS_NETWORK_REL: [
         (
@@ -336,6 +356,10 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (
             re.compile(r"\btextContentType\s*(?::|=|\()\s*\.(?:emailAddress|username|password|newPassword)\b"),
             "[A9] SettingsNetworkView must not pass credential `textContentType` (`.emailAddress` / `.username` / `.password` / `.newPassword`); rely on `ChogumiFormFieldConfiguration.resolve(...)` to suppress iOS 27.2+ Password AutoFill heuristics via `.oneTimeCode`",
+        ),
+        (
+            re.compile(r"\bisSecureTextEntry[ \t]*=(?![ \t]*false\b)"),
+            "[A9] SettingsNetworkView must never enable UIKit `isSecureTextEntry = true` (use `ChogumiFormTextField` visual masking)",
         ),
     ],
     FORM_TEXT_FIELD_REL: [
@@ -358,6 +382,14 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (
             re.compile(r"\btextContentType\s*(?::|=|\()\s*\.(?:emailAddress|username|password|newPassword)\b"),
             "[A9] ChogumiFormTextField must never hardcode credential `textContentType` (`.emailAddress` / `.username` / `.password` / `.newPassword`)",
+        ),
+        (
+            re.compile(r"\bisSecureTextEntry[ \t]*=(?![ \t]*false\b)"),
+            "[A9] ChogumiFormTextField must never enable UIKit `isSecureTextEntry = true` or bind it dynamically (triggers iOS 27.3+ `App->InputUI->kbd` secure candidate flow deadlock even with `.oneTimeCode`; keep `isSecureTextEntry = false` and mask visually via `ChogumiMaskedTextBuffer`)",
+        ),
+        (
+            re.compile(r"\bfunc\s+applySecureTextEntry\b"),
+            "[A9] ChogumiPassthroughTextField must use `applyVisualMasking` rather than toggling native `isSecureTextEntry`",
         ),
     ],
     LOGIN_COVER_WALL_REL: [
