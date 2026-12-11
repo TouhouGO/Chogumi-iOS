@@ -97,6 +97,9 @@ class CheckReaderSuiteTests(unittest.TestCase):
         public struct ReaderReplyComposerState {
             public init(isExpanded: Bool = true) {}
         }
+        public final class ReaderReplyComposerStore {}
+        public struct ReaderFloorAnchorState {}
+        public final class ReaderFloorAnchorController {}
         public struct ReaderDraftPersistenceGate {}
         public enum IndexEntryPictureMode {}
         public struct ChogumiBinarySlidingSwitch {}
@@ -329,6 +332,55 @@ class CheckReaderSuiteTests(unittest.TestCase):
         mapper_hits = check_file_content("Packages/ChogumiKit/Sources/ChogumiData/CommunityMonoIndexAndNoticeMappers.swift", bad_mapper)
         self.assertTrue(any("isCollected: (collectedAt ?? 0) > 0" in h for h in mapper_hits), mapper_hits)
         self.assertTrue(any("collectedAt\\s*!=\\s*nil" in h for h in mapper_hits), mapper_hits)
+
+    def test_guards_cached_floor_reading_isolated_composer_and_floor_anchoring(self) -> None:
+        bad_topic_screen = """
+        struct TopicScreen {
+            var body: some View {
+                ScrollView {
+                    ForEach(Array(reading.replies.enumerated()), id: \\.element.id) { _, _ in EmptyView() }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge: .bottom) {
+                    Text(model.composerStore.text)
+                }
+            }
+        }
+        """
+        topic_hits = check_file_content("Chogumi/Features/Reader/TopicScreen.swift", bad_topic_screen)
+        joined_topic = "\n".join(topic_hits)
+        self.assertIn("composerStore", joined_topic)
+        self.assertIn("scrollDismissesKeyboard", joined_topic)
+        self.assertIn("enumerated", joined_topic)
+        self.assertIn(".chogumiReplyComposerSheet(", joined_topic)
+        self.assertIn(".ignoresSafeArea(.keyboard, edges: .bottom)", joined_topic)
+        self.assertIn("ReaderFloorAnchorController(", joined_topic)
+        self.assertIn(".onScrollPhaseChange", joined_topic)
+
+        bad_vm = """
+        final class TopicViewModel {
+            var reading: FloorReading {
+                FloorReading(allQuoteTargets: resolveQuoteTargets([]))
+            }
+        }
+        """
+        for rel in (
+            "Chogumi/Features/Reader/TopicViewModel.swift",
+            "Chogumi/Features/Reader/BlogViewModel.swift",
+            "Chogumi/Features/Reader/IndexViewModel.swift",
+            "Chogumi/Features/Community/TimelineViewModel.swift",
+        ):
+            vm_hits = check_file_content(rel, bad_vm)
+            joined_vm = "\n".join(vm_hits)
+            self.assertIn("FloorReadingCache(", joined_vm, (rel, vm_hits))
+            self.assertIn("ReaderReplyComposerStore()", joined_vm, (rel, vm_hits))
+            self.assertIn("resolveQuoteTargets", joined_vm, (rel, vm_hits))
+
+        dock_hits = check_file_content("Chogumi/Features/Shared/ReplyThumbDockView.swift", "struct Empty {}\n")
+        joined_dock = "\n".join(dock_hits)
+        self.assertIn("composer.hasUnsentDraft", joined_dock)
+        self.assertIn("func chogumiReplyComposerSheet(", joined_dock)
+        self.assertIn("struct ReplyDockComposerSheetContent", joined_dock)
 
 
 if __name__ == "__main__":

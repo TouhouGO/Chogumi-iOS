@@ -97,6 +97,7 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("ChogumiComposerValidation.previewTitleTapAction(", "ChogumiComposerSheet titleFieldRow must route preview/sending taps via previewTitleTapAction to prevent disabled TextField dead zones from leaking taps into headerAccessory"),
         (".allowsHitTesting(tapAction == .passthrough)", "ChogumiComposerSheet titleFieldRow must hand off hit-testing from disabled TextField to its full-row tap overlay in preview/sending states"),
         ("exitPreview(focus: .title)", "ChogumiComposerSheet titleFieldRow tap during preview must exit preview and focus .title instead of leaking into adjacent header buttons"),
+        ("teardownInputSession(", "ChogumiComposerSheet cancel and submit actions must resign focus cleanly via teardownInputSession before dismissing"),
     ],
     "Packages/ChogumiKit/Sources/ChogumiUI/CommentFloorPresentation.swift": [
         ("ChogumiReadingMetrics.horizontalMargin", "CommentFloorMetrics.horizontalPadding must reference ChogumiReadingMetrics.horizontalMargin"),

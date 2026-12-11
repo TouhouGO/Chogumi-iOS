@@ -9,6 +9,11 @@ import UIKit
 
 // MARK: - 目录详情与管理页（纯粹详情顶栏 + 原生二元滑动开关 + 7 类真实形态 + 折叠式回复坞）
 
+private struct IndexScrollMetrics: Equatable {
+    let offsetY: CGFloat
+    let contentHeightRounded: Int
+}
+
 struct IndexScreen: View {
     let indexId: Int
     let container: AppContainer
@@ -19,11 +24,13 @@ struct IndexScreen: View {
     @State private var moderationController: CommentModerationController
     @State private var reactionUsersState = ReactionUsersState()
     @State private var floorExpansionStore = CommentFloorExpansionStore()
+    @State private var floorAnchorController = ReaderFloorAnchorController()
     @State private var titleTuck = ChogumiScrollTuckModel()
     @State private var isConfirmingDelete = false
     @State private var linkSheetSourceID: ChogumiTransitionSourceID?
     @Namespace private var categoryUnderlineNamespace
     @Namespace private var sheetTransitionNamespace
+    @Namespace private var replyDockNamespace
 
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -214,6 +221,7 @@ struct IndexScreen: View {
             titleTuck.update(progress: 0)
         }
         .onChange(of: model.activePane) { _, nextPane in
+            floorAnchorController.cancel()
             if nextPane != .entries, model.isReorderMode {
                 withAnimation(reorderModeAnimation) {
                     model.isReorderMode = false
@@ -224,6 +232,7 @@ struct IndexScreen: View {
             model.startIfNeeded()
         }
         .onDisappear {
+            floorAnchorController.cancel()
             model.flushDraftsOnDisappear()
         }
     }
@@ -386,17 +395,30 @@ struct IndexScreen: View {
             .animation(stageCrossfadeAnimation, value: model.activePane)
             .animation(stageCrossfadeAnimation, value: model.selectedCategory)
             .animation(stageCrossfadeAnimation, value: model.entriesList.isLoading)
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top
-            } action: { _, offsetY in
+            .onScrollPhaseChange { _, newPhase, _ in
+                floorAnchorController.handleScrollPhaseChanged(newPhase)
+            }
+            .onScrollGeometryChange(for: IndexScrollMetrics.self) { geometry in
+                let offsetY = geometry.contentOffset.y + geometry.contentInsets.top
+                let height = geometry.contentSize.height
+                return IndexScrollMetrics(
+                    offsetY: offsetY,
+                    contentHeightRounded: height.isFinite ? Int(height.rounded()) : 0
+                )
+            } action: { previousMetrics, nextMetrics in
                 titleTuck.update(
                     progress: ChogumiScrollTuckTitleMetrics.progress(
-                        scrollOffsetY: offsetY,
+                        scrollOffsetY: nextMetrics.offsetY,
                         threshold: ReaderLayoutMetrics.indexMastheadCollapseThreshold
                     )
                 )
+                if previousMetrics.contentHeightRounded != nextMetrics.contentHeightRounded {
+                    floorAnchorController.handleContentHeightChanged(
+                        CGFloat(nextMetrics.contentHeightRounded),
+                        proxy: proxy
+                    )
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
             .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollEdgeEffectHidden(true, for: .bottom)
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -409,33 +431,16 @@ struct IndexScreen: View {
                         }
                     case .comments:
                         ChogumiReplyThumbDock(
-                            isExpanded: $model.composerState.isExpanded,
-                            text: Binding(
-                                get: { model.composerState.text },
-                                set: { model.handleDraftTextChanged($0) }
-                            ),
-                            replyTarget: model.composerState.replyTarget,
-                            placeholder: "写下目录留言或推荐建议…支持 BBCode 与表情",
-                            navigationTitle: "发表目录留言",
-                            isSending: model.composerState.isSending,
+                            composer: model.composerStore,
                             jumpReturnTitle: model.quoteJumpState.returnPillTitle,
+                            zoomNamespace: replyDockNamespace,
                             container: container,
-                            onClearReplyTarget: {
-                                model.selectReplyTarget(nil)
-                            },
-                            onSubmit: {
-                                model.requestSubmitCommentReply()
+                            onOpenComposer: {
+                                floorAnchorController.cancel()
                             },
                             onJumpReturn: {
                                 guard let originId = model.quoteJumpState.consumeReturn() else { return }
                                 scrollToCommentPost(originId, proxy: proxy, reading: reading)
-                            },
-                            isTurnstilePresented: $model.isTurnstilePresented,
-                            onTurnstileVerified: { token in
-                                model.completeTurnstile(token: token)
-                            },
-                            onTurnstileCancel: {
-                                model.cancelTurnstile()
                             }
                         )
                         .transition(ChogumiTransitionPolicy.inPlaceFadeTransition)
@@ -443,6 +448,7 @@ struct IndexScreen: View {
                 }
                 .animation(stageCrossfadeAnimation, value: model.activePane)
             }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .chogumiNoticeBottomInset(
                 hasBottomDock
                     ? ReaderLayoutMetrics.replyDockNoticeExtraInset
@@ -453,6 +459,29 @@ struct IndexScreen: View {
                 await model.reloadAll()
             }
         }
+        .chogumiReplyComposerSheet(
+            composer: model.composerStore,
+            placeholder: "写下目录留言或推荐建议…支持 BBCode 与表情",
+            navigationTitle: "发表目录留言",
+            zoomNamespace: replyDockNamespace,
+            container: container,
+            onDraftTextChanged: { text in
+                model.handleDraftTextChanged(text)
+            },
+            onClearReplyTarget: {
+                model.selectReplyTarget(nil)
+            },
+            onSubmit: {
+                model.requestSubmitCommentReply()
+            },
+            isTurnstilePresented: $model.isTurnstilePresented,
+            onTurnstileVerified: { token in
+                model.completeTurnstile(token: token)
+            },
+            onTurnstileCancel: {
+                model.cancelTurnstile()
+            }
+        )
     }
 
     @ViewBuilder
@@ -788,9 +817,10 @@ struct IndexScreen: View {
                     .moveDisabled(true)
                     .deleteDisabled(true)
                 } else {
-                    ForEach(Array(reading.floors.enumerated()), id: \.element.thread.anchor.id) { index, floor in
+                    let firstFloorAnchorId = reading.floors.first?.thread.anchor.id
+                    ForEach(reading.floors, id: \.thread.anchor.id) { floor in
                         VStack(alignment: .leading, spacing: 0) {
-                            if index > 0 {
+                            if floor.thread.anchor.id != firstFloorAnchorId {
                                 ChogumiCommentFloorDivider()
                             }
 
@@ -802,7 +832,7 @@ struct IndexScreen: View {
                                 floorNumber: floor.number,
                                 highlightedPostId: activeHighlightPostId,
                                 allowedReactions: reactionsOf(surface: model.surface),
-                                isReplyDisabled: model.composerState.isSending,
+                                isReplyDisabled: model.composerStore.isSending,
                                 quoteTargets: reading.quoteTargets,
                                 onQuoteTapWithOrigin: { targetPostId, originPostId, originFloor in
                                     model.quoteJumpState.jump(
@@ -820,6 +850,7 @@ struct IndexScreen: View {
                                 },
                                 onOpenExternalURL: navigation.onOpenExternalURL,
                                 onReply: { item in
+                                    floorAnchorController.cancel()
                                     let author = userDisplayNameOf(
                                         username: item.creatorUsername,
                                         nickname: item.creatorNickname,
@@ -1293,23 +1324,12 @@ struct IndexScreen: View {
     }
 
     private func scrollToCommentPost(_ targetPostId: Int, proxy: ScrollViewProxy, reading: FloorReading) {
-        guard let floorIndex = reading.floorIndexByPostMap[targetPostId],
-              reading.floors.indices.contains(floorIndex) else {
-            return
-        }
-        let thread = reading.floors[floorIndex].thread
-        let anchorId = thread.anchor.id
-        floorExpansionStore.expandRepliesIfNeededForTarget(
-            postId: targetPostId,
-            anchorId: anchorId,
-            replies: thread.replies
+        floorAnchorController.jump(
+            to: targetPostId,
+            reading: reading,
+            proxy: proxy,
+            expansionStore: floorExpansionStore
         )
-        proxy.scrollTo(anchorId, anchor: .top)
-        if targetPostId != anchorId {
-            Task { @MainActor in
-                proxy.scrollTo(targetPostId, anchor: .center)
-            }
-        }
     }
 }
 

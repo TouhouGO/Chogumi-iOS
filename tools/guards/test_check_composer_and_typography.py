@@ -264,6 +264,13 @@ class ComposerAndTypographyGuardTests(unittest.TestCase):
         self.assertIn("bbCodeMaskFill", joined_bb)
         self.assertIn("surfaceRaised", joined_bb)
 
+    def test_composer_sheet_requires_teardown_input_session(self) -> None:
+        hits = check_file_content(
+            "Packages/ChogumiKit/Sources/ChogumiUI/ChogumiComposerSheet.swift",
+            "public struct ChogumiComposerSheet {}\n",
+        )
+        self.assertTrue(any("teardownInputSession(" in h for h in hits), hits)
+
 
 if __name__ == "__main__":
     unittest.main()

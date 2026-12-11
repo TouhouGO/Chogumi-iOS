@@ -2,43 +2,21 @@ import ChogumiModel
 import ChogumiUI
 import SwiftUI
 
-// MARK: - 共享折叠式底部液态玻璃回复拇指坞（常态仅显示右下角单枚回复钮，点按拉起统一 BBCode 编辑器）
+// MARK: - 共享折叠式底部液态玻璃回复拇指坞与独立弹窗宿主
 
 /// 跨话题（`.topic`）、日志长评（`.blog`）、目录留言（`.index`）、单集讨论（`.episode`）与动态详情复用的唯一底部回复入口：
-/// - **常态严格收拢**：底部仅呈现右下角单枚 `48×48pt` 圆形液态玻璃撰写按钮（有未发草稿时右上叠加强调色微点），零正文遮挡；
-/// - **点按或回复楼层拉起统一编辑器**：经 `LoginGate` 门控并弹出全应用唯一的 `ChogumiComposerSheet`（支持 7 钮 BBCode 工具栏、7 族 Bangumi 表情、独立模组贴贴投票、原地预览与清空二次确认）；
-/// - **引用穿梭回位**：存在 `jumpReturnTitle` 时在上方居中浮出「返回刚才楼层」穿梭胶囊；
-/// - 配合根滚动视图 `.safeAreaInset(edge: .bottom, spacing: 0)` 与 `.scrollEdgeEffectHidden(true, for: .bottom)`，无全宽底部模糊遮罩。
+/// - **常态严格收拢**：底部仅呈现右下角单枚 `48×48pt` 圆形液态玻璃撰写按钮（仅订阅 `composer.hasUnsentDraft` 布尔态显示强调色微点），零正文遮挡、按键零重绘父页面；
+/// - **视觉坞与弹窗宿主严格分离**：`ChogumiReplyThumbDock` 挂载于滚动容器 `.safeAreaInset(edge: .bottom, spacing: 0)`，实际模态弹窗与 Turnstile 经 `.chogumiReplyComposerSheet(...)` 挂载于滚动容器外侧并通过同一 `zoomNamespace` 保持原生液态玻璃锚定缩放过渡，避免弹窗开关与键盘安全区回弹干扰底层滚动位置；
+/// - **引用穿梭回位**：存在 `jumpReturnTitle` 时在上方居中浮出「返回刚才楼层」穿梭胶囊。
 struct ChogumiReplyThumbDock: View {
-    @Binding var isExpanded: Bool
-    @Binding var text: String
-    let replyTarget: ReaderReplyTarget?
-    let placeholder: String
-    var navigationTitle: String = "回复讨论"
-    var pollPalette: [Int] = []
-    let isSending: Bool
+    static let orbSourceID = ChogumiTransitionSourceID.sheetTrigger(surface: "replyDock", id: "orb")
+
+    let composer: ReaderReplyComposerStore
     let jumpReturnTitle: String?
+    let zoomNamespace: Namespace.ID
     let container: AppContainer
-    let onClearReplyTarget: @MainActor () -> Void
-    let onSubmit: @MainActor () -> Void
+    var onOpenComposer: (@MainActor () -> Void)? = nil
     var onJumpReturn: (@MainActor () -> Void)? = nil
-    @Binding var isTurnstilePresented: Bool
-    let onTurnstileVerified: @MainActor (String) -> Void
-    let onTurnstileCancel: @MainActor () -> Void
-
-    @Namespace private var glassNamespace
-
-    private var orbSourceID: ChogumiTransitionSourceID {
-        .sheetTrigger(surface: "replyDock", id: "orb")
-    }
-
-    private var hasUnsentDraft: Bool {
-        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var readingTextSize: ReadingTextSize {
-        container.preferences?.readingTextSize ?? .standard
-    }
 
     var body: some View {
         GlassEffectContainer(spacing: ChogumiSpacing.xs) {
@@ -72,87 +50,6 @@ struct ChogumiReplyThumbDock: View {
         .padding(.horizontal, ChogumiReadingMetrics.horizontalMargin)
         .padding(.top, ChogumiSpacing.xs)
         .padding(.bottom, ChogumiSpacing.xs)
-        .onChange(of: replyTarget) { _, target in
-            if target != nil, !isExpanded {
-                isExpanded = true
-            }
-        }
-        .sheet(isPresented: $isExpanded) {
-            ChogumiComposerSheet(
-                navigationTitle: navigationTitle,
-                sourceText: $text,
-                placeholder: placeholder,
-                pollPalette: pollPalette,
-                readingTextSize: readingTextSize,
-                isSending: isSending,
-                failureNotices: container.failureNotices,
-                onCancel: {
-                    isExpanded = false
-                },
-                onSubmit: {
-                    onSubmit()
-                }
-            ) {
-                if let target = replyTarget {
-                    HStack(spacing: ChogumiSpacing.xs) {
-                        HStack(spacing: ChogumiSpacing.xxs) {
-                            Image(systemName: "arrowshape.turn.up.left")
-                                .font(ChogumiTypography.badge.weight(.semibold))
-                                .foregroundStyle(ChogumiColors.accent)
-                                .accessibilityHidden(true)
-
-                            Text(verbatim: target.bannerText)
-                                .font(ChogumiTypography.meta.weight(.medium).monospacedDigit())
-                                .foregroundStyle(ChogumiColors.inkSecondary)
-                                .lineLimit(1)
-
-                            Button(action: onClearReplyTarget) {
-                                Image(systemName: "xmark")
-                                    .font(ChogumiTypography.badge.weight(.semibold))
-                                    .foregroundStyle(ChogumiColors.inkTertiary)
-                                    .frame(
-                                        width: ReaderLayoutMetrics.replyTargetDismissSide,
-                                        height: ReaderLayoutMetrics.replyTargetDismissSide
-                                    )
-                                    .contentShape(.circle)
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isSending)
-                            .accessibilityLabel(Text(verbatim: "取消指定楼层回复"))
-                        }
-                        .padding(.leading, ChogumiSpacing.sm)
-                        .padding(.trailing, ChogumiSpacing.xxs)
-                        .background(ChogumiColors.surface, in: .capsule)
-
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, ChogumiReadingMetrics.horizontalMargin)
-                    .padding(.top, ChogumiSpacing.xxs)
-                    .padding(.bottom, ChogumiSpacing.xs)
-                }
-            }
-            .chogumiComposerSheetPresentation()
-            .environment(\.chogumiImageProvider, container.imageDataProvider)
-            .environment(\.chogumiMediaURLResolver, container.mediaURLResolver)
-            .preferredColorScheme(container.preferredColorScheme)
-            .tint(ChogumiColors.accent)
-            .sheet(isPresented: $isTurnstilePresented) {
-                TurnstileChallengeSheet(
-                    container: container,
-                    onVerified: onTurnstileVerified,
-                    onCancel: onTurnstileCancel
-                )
-            }
-            .chogumiAnchoredSheetTransition(
-                sourceID: orbSourceID,
-                in: glassNamespace
-            )
-        }
-        .onChange(of: isExpanded) { _, expanded in
-            if !expanded, isTurnstilePresented {
-                onTurnstileCancel()
-            }
-        }
     }
 
     // MARK: - 常态：仅右侧单枚圆形液态玻璃回复钮
@@ -163,7 +60,8 @@ struct ChogumiReplyThumbDock: View {
 
             Button {
                 container.makeLoginGate().run {
-                    isExpanded = true
+                    onOpenComposer?()
+                    composer.isExpanded = true
                 }
             } label: {
                 Image(systemName: "square.and.pencil")
@@ -175,12 +73,12 @@ struct ChogumiReplyThumbDock: View {
                     )
                     .glassEffect(.regular.interactive(), in: .circle)
                     .chogumiZoomSource(
-                        id: orbSourceID,
-                        in: glassNamespace,
+                        id: Self.orbSourceID,
+                        in: zoomNamespace,
                         cornerRadius: ReaderLayoutMetrics.replyThumbButtonSide / 2
                     )
                     .overlay(alignment: .topTrailing) {
-                        if hasUnsentDraft {
+                        if composer.hasUnsentDraft {
                             Circle()
                                 .fill(ChogumiColors.accent)
                                 .frame(width: ChogumiSpacing.xs, height: ChogumiSpacing.xs)
@@ -197,31 +95,217 @@ struct ChogumiReplyThumbDock: View {
     }
 }
 
+// MARK: - 滚动容器外侧的独立回复编辑器弹窗宿主
+
+private struct ChogumiReplyComposerSheetModifier: ViewModifier {
+    let composer: ReaderReplyComposerStore
+    let placeholder: String
+    let navigationTitle: String
+    let pollPalette: [Int]
+    let zoomNamespace: Namespace.ID
+    let container: AppContainer
+    let onDraftTextChanged: @MainActor (String) -> Void
+    let onClearReplyTarget: @MainActor () -> Void
+    let onSubmit: @MainActor () -> Void
+    @Binding var isTurnstilePresented: Bool
+    let onTurnstileVerified: @MainActor (String) -> Void
+    let onTurnstileCancel: @MainActor () -> Void
+
+    private var isExpandedBinding: Binding<Bool> {
+        Binding(
+            get: { composer.isExpanded },
+            set: { composer.isExpanded = $0 }
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: isExpandedBinding) {
+                ReplyDockComposerSheetContent(
+                    composer: composer,
+                    placeholder: placeholder,
+                    navigationTitle: navigationTitle,
+                    pollPalette: pollPalette,
+                    container: container,
+                    onDraftTextChanged: onDraftTextChanged,
+                    onClearReplyTarget: onClearReplyTarget,
+                    onSubmit: onSubmit,
+                    isTurnstilePresented: $isTurnstilePresented,
+                    onTurnstileVerified: onTurnstileVerified,
+                    onTurnstileCancel: onTurnstileCancel
+                )
+                .chogumiAnchoredSheetTransition(
+                    sourceID: ChogumiReplyThumbDock.orbSourceID,
+                    in: zoomNamespace
+                )
+            }
+            .onChange(of: composer.isExpanded) { _, expanded in
+                if !expanded, isTurnstilePresented {
+                    onTurnstileCancel()
+                }
+            }
+    }
+}
+
+private struct ReplyDockComposerSheetContent: View {
+    let composer: ReaderReplyComposerStore
+    let placeholder: String
+    let navigationTitle: String
+    let pollPalette: [Int]
+    let container: AppContainer
+    let onDraftTextChanged: @MainActor (String) -> Void
+    let onClearReplyTarget: @MainActor () -> Void
+    let onSubmit: @MainActor () -> Void
+    @Binding var isTurnstilePresented: Bool
+    let onTurnstileVerified: @MainActor (String) -> Void
+    let onTurnstileCancel: @MainActor () -> Void
+
+    private var readingTextSize: ReadingTextSize {
+        container.preferences?.readingTextSize ?? .standard
+    }
+
+    private var sourceTextBinding: Binding<String> {
+        Binding(
+            get: { composer.text },
+            set: { onDraftTextChanged($0) }
+        )
+    }
+
+    var body: some View {
+        let isSending = composer.isSending
+        let replyTarget = composer.replyTarget
+
+        ChogumiComposerSheet(
+            navigationTitle: navigationTitle,
+            sourceText: sourceTextBinding,
+            placeholder: placeholder,
+            pollPalette: pollPalette,
+            readingTextSize: readingTextSize,
+            isSending: isSending,
+            failureNotices: container.failureNotices,
+            onCancel: {
+                composer.isExpanded = false
+            },
+            onSubmit: {
+                onSubmit()
+            }
+        ) {
+            if let target = replyTarget {
+                HStack(spacing: ChogumiSpacing.xs) {
+                    HStack(spacing: ChogumiSpacing.xxs) {
+                        Image(systemName: "arrowshape.turn.up.left")
+                            .font(ChogumiTypography.badge.weight(.semibold))
+                            .foregroundStyle(ChogumiColors.accent)
+                            .accessibilityHidden(true)
+
+                        Text(verbatim: target.bannerText)
+                            .font(ChogumiTypography.meta.weight(.medium).monospacedDigit())
+                            .foregroundStyle(ChogumiColors.inkSecondary)
+                            .lineLimit(1)
+
+                        Button(action: onClearReplyTarget) {
+                            Image(systemName: "xmark")
+                                .font(ChogumiTypography.badge.weight(.semibold))
+                                .foregroundStyle(ChogumiColors.inkTertiary)
+                                .frame(
+                                    width: ReaderLayoutMetrics.replyTargetDismissSide,
+                                    height: ReaderLayoutMetrics.replyTargetDismissSide
+                                )
+                                .contentShape(.circle)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isSending)
+                        .accessibilityLabel(Text(verbatim: "取消指定楼层回复"))
+                    }
+                    .padding(.leading, ChogumiSpacing.sm)
+                    .padding(.trailing, ChogumiSpacing.xxs)
+                    .background(ChogumiColors.surface, in: .capsule)
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, ChogumiReadingMetrics.horizontalMargin)
+                .padding(.top, ChogumiSpacing.xxs)
+                .padding(.bottom, ChogumiSpacing.xs)
+            }
+        }
+        .chogumiComposerSheetPresentation()
+        .environment(\.chogumiImageProvider, container.imageDataProvider)
+        .environment(\.chogumiMediaURLResolver, container.mediaURLResolver)
+        .preferredColorScheme(container.preferredColorScheme)
+        .tint(ChogumiColors.accent)
+        .sheet(isPresented: $isTurnstilePresented) {
+            TurnstileChallengeSheet(
+                container: container,
+                onVerified: onTurnstileVerified,
+                onCancel: onTurnstileCancel
+            )
+        }
+    }
+}
+
+extension View {
+    func chogumiReplyComposerSheet(
+        composer: ReaderReplyComposerStore,
+        placeholder: String,
+        navigationTitle: String = "回复讨论",
+        pollPalette: [Int] = [],
+        zoomNamespace: Namespace.ID,
+        container: AppContainer,
+        onDraftTextChanged: @escaping @MainActor (String) -> Void,
+        onClearReplyTarget: @escaping @MainActor () -> Void,
+        onSubmit: @escaping @MainActor () -> Void,
+        isTurnstilePresented: Binding<Bool>,
+        onTurnstileVerified: @escaping @MainActor (String) -> Void,
+        onTurnstileCancel: @escaping @MainActor () -> Void
+    ) -> some View {
+        modifier(
+            ChogumiReplyComposerSheetModifier(
+                composer: composer,
+                placeholder: placeholder,
+                navigationTitle: navigationTitle,
+                pollPalette: pollPalette,
+                zoomNamespace: zoomNamespace,
+                container: container,
+                onDraftTextChanged: onDraftTextChanged,
+                onClearReplyTarget: onClearReplyTarget,
+                onSubmit: onSubmit,
+                isTurnstilePresented: isTurnstilePresented,
+                onTurnstileVerified: onTurnstileVerified,
+                onTurnstileCancel: onTurnstileCancel
+            )
+        )
+    }
+}
+
 #if DEBUG
 #Preview("Reply Thumb Dock Collapsed") {
-    @Previewable @State var expanded = false
-    @Previewable @State var text = ""
+    @Previewable @State var composer = ReaderReplyComposerStore()
     @Previewable @State var turnstile = false
+    @Previewable @Namespace var previewNamespace
     let container = AppContainer()
 
     ZStack(alignment: .bottom) {
         ChogumiColors.canvas.ignoresSafeArea()
         ChogumiReplyThumbDock(
-            isExpanded: $expanded,
-            text: $text,
-            replyTarget: nil,
-            placeholder: "参与讨论…",
-            pollPalette: commonReactions,
-            isSending: false,
+            composer: composer,
             jumpReturnTitle: "返回 #14",
+            zoomNamespace: previewNamespace,
             container: container,
-            onClearReplyTarget: {},
-            onSubmit: {},
-            onJumpReturn: {},
-            isTurnstilePresented: $turnstile,
-            onTurnstileVerified: { _ in },
-            onTurnstileCancel: {}
+            onJumpReturn: {}
         )
     }
+    .chogumiReplyComposerSheet(
+        composer: composer,
+        placeholder: "参与讨论…",
+        pollPalette: commonReactions,
+        zoomNamespace: previewNamespace,
+        container: container,
+        onDraftTextChanged: { composer.text = $0 },
+        onClearReplyTarget: { composer.replyTarget = nil },
+        onSubmit: {},
+        isTurnstilePresented: $turnstile,
+        onTurnstileVerified: { _ in },
+        onTurnstileCancel: {}
+    )
 }
 #endif

@@ -17,11 +17,20 @@ final class EpisodeDiscussionModel {
     private(set) var episode: EpisodeBo?
     private(set) var parentSubject: TopicSubjectBo?
     private(set) var headerLoad: Load<EpisodeBo>
-    private(set) var threadsLoad: Load<[CommentThreadBo]> = .pending
-    private(set) var blockedUsers: BlockedUsers?
-    var sort: TopicSort = .floor
+    private(set) var threadsLoad: Load<[CommentThreadBo]> = .pending {
+        didSet { refreshCachedReading() }
+    }
+    private(set) var blockedUsers: BlockedUsers? {
+        didSet { refreshCachedReading() }
+    }
+    var sort: TopicSort = .floor {
+        didSet { refreshCachedReading() }
+    }
 
-    var composerState = ReaderReplyComposerState()
+    private(set) var cachedReading: FloorReading = FloorReading(firstIsPost: false)
+    @ObservationIgnored private var readingCache = FloorReadingCache(firstIsPost: false)
+
+    let composerStore = ReaderReplyComposerStore()
     var quoteJumpState = QuoteJumpReturnState()
     var isTurnstilePresented = false
 
@@ -36,17 +45,17 @@ final class EpisodeDiscussionModel {
     }
 
     var composerText: String {
-        get { composerState.text }
-        set { composerState.text = newValue }
+        get { composerStore.text }
+        set { composerStore.text = newValue }
     }
 
     var replyTarget: ReaderReplyTarget? {
-        get { composerState.replyTarget }
-        set { composerState.replyTarget = newValue }
+        get { composerStore.replyTarget }
+        set { composerStore.replyTarget = newValue }
     }
 
     var isSendingReply: Bool {
-        composerState.isSending
+        composerStore.isSending
     }
 
     private let reactionCoordinator = CommentReactionCoordinator()
@@ -103,29 +112,20 @@ final class EpisodeDiscussionModel {
                 blocked: blockedUsers
             )
         }
+        return cachedReading
+    }
+
+    private func refreshCachedReading() {
         let threads = threadsLoad.valueOrNil ?? []
-        let quotablePosts = threads.flatMap { thread in
-            ([thread.anchor] + thread.replies).map { item in
-                QuotablePost(
-                    id: item.id,
-                    threadId: thread.anchor.id,
-                    author: userDisplayNameOf(
-                        username: item.creatorUsername,
-                        nickname: item.creatorNickname,
-                        uid: item.creatorId
-                    ),
-                    content: item.content
-                )
-            }
-        }
-        return FloorReading(
+        if readingCache.update(
             threads: threads,
-            allQuoteTargets: resolveQuoteTargets(quotablePosts),
-            firstIsPost: false,
+            opCreatorId: nil,
             sort: sort,
             opOnly: false,
             blocked: blockedUsers
-        )
+        ) {
+            cachedReading = readingCache.reading
+        }
     }
 
     var activeReplyDraftKey: String {
@@ -181,7 +181,7 @@ final class EpisodeDiscussionModel {
             draftTask?.cancel()
             reactionCoordinator.reset()
             draftPersistenceGate.reset()
-            composerState = ReaderReplyComposerState()
+            composerStore.reset()
             isTurnstilePresented = false
             pendingReplySubmit = nil
             threadsLoad = .pending
@@ -202,7 +202,7 @@ final class EpisodeDiscussionModel {
         draftHelper.resetOwner()
         draftPersistenceGate.reset()
         editingSession = container.isAuthenticated ? container.sessionState : nil
-        composerState = ReaderReplyComposerState()
+        composerStore.reset()
         isTurnstilePresented = false
         pendingReplySubmit = nil
 
@@ -324,25 +324,25 @@ final class EpisodeDiscussionModel {
     }
 
     func selectReplyTarget(_ target: ReaderReplyTarget?) {
-        guard isCommunityEnabled, !composerState.isSending else { return }
-        if target == composerState.replyTarget {
+        guard isCommunityEnabled, !composerStore.isSending else { return }
+        if target == composerStore.replyTarget {
             if target != nil {
-                composerState.isExpanded = true
+                composerStore.isExpanded = true
             }
             return
         }
         let sessionGen = draftSessionGeneration
         let previousKey = activeReplyDraftKey
-        let previousText = composerState.text
+        let previousText = composerStore.text
         let shouldPersistPrevious = draftPersistenceGate.beginTargetTransition()
         draftTask?.cancel()
         isTurnstilePresented = false
         pendingReplySubmit = nil
-        composerState.replyTarget = target
+        composerStore.replyTarget = target
         if target != nil {
-            composerState.isExpanded = true
+            composerStore.isExpanded = true
         }
-        composerState.text = ""
+        composerStore.text = ""
         composerEditGeneration &+= 1
         let editGen = composerEditGeneration
         if shouldPersistPrevious,
@@ -364,7 +364,7 @@ final class EpisodeDiscussionModel {
             await persistToAwait?.value
             guard !Task.isCancelled, let self,
                   self.draftSessionGeneration == sessionGen,
-                  !self.composerState.isSending else { return }
+                  !self.composerStore.isSending else { return }
             await self.restoreDraftForCurrentTarget(
                 expectedGeneration: sessionGen,
                 expectedEditGeneration: editGen
@@ -373,8 +373,8 @@ final class EpisodeDiscussionModel {
     }
 
     func handleDraftTextChanged(_ text: String) {
-        guard isCommunityEnabled, !composerState.isSending else { return }
-        composerState.text = text
+        guard isCommunityEnabled, !composerStore.isSending else { return }
+        composerStore.text = text
         composerEditGeneration &+= 1
         draftPersistenceGate.markUserEdited()
         guard let session = container.accountSession, session.isAuthenticated else { return }
@@ -393,7 +393,7 @@ final class EpisodeDiscussionModel {
            case .authenticated = expectedSession {
             draftHelper.stageForFlush(
                 key: activeReplyDraftKey,
-                text: composerState.text,
+                text: composerStore.text,
                 expectedSession: expectedSession
             )
         }
@@ -405,16 +405,16 @@ final class EpisodeDiscussionModel {
     }
 
     func requestSubmitReply() {
-        let submittedRawText = composerState.text
+        let submittedRawText = composerStore.text
         let trimmed = submittedRawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isCommunityEnabled, !trimmed.isEmpty, !composerState.isSending else { return }
+        guard isCommunityEnabled, !trimmed.isEmpty, !composerStore.isSending else { return }
 
         container.makeLoginGate().run { [weak self] in
-            guard let self, self.isCommunityEnabled, !self.composerState.isSending else { return }
-            let currentRawText = self.composerState.text
+            guard let self, self.isCommunityEnabled, !self.composerStore.isSending else { return }
+            let currentRawText = self.composerStore.text
             let currentTrimmed = currentRawText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !currentTrimmed.isEmpty else { return }
-            let submittedTarget = self.composerState.replyTarget
+            let submittedTarget = self.composerStore.replyTarget
             let replyTo = submittedTarget?.replyToId ?? 0
             let draftKey = self.activeReplyDraftKey
             let sessionGen = self.draftSessionGeneration
@@ -456,7 +456,7 @@ final class EpisodeDiscussionModel {
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isCommunityEnabled,
               !trimmedToken.isEmpty,
-              !composerState.isSending,
+              !composerStore.isSending,
               payload.sessionGen == draftSessionGeneration else {
             return
         }
@@ -464,10 +464,10 @@ final class EpisodeDiscussionModel {
     }
 
     private func submitReply(payload: PendingEpisodeReplySubmit, turnstileToken: String) {
-        composerState.isSending = true
+        composerStore.isSending = true
         Task { [weak self] in
             guard let self else { return }
-            defer { self.composerState.isSending = false }
+            defer { self.composerStore.isSending = false }
             do {
                 let validation = try await self.draftHelper.bindIfNeeded(
                     expectedSession: payload.expectedSession
@@ -496,9 +496,9 @@ final class EpisodeDiscussionModel {
                 case .success:
                     await self.draftHelper.discardPostDraft(owner: validatedOwner, key: payload.draftKey)
                     if self.draftSessionGeneration == payload.sessionGen,
-                       self.composerState.text == payload.submittedRawText,
-                       self.composerState.replyTarget == payload.submittedTarget {
-                        self.composerState.resetAfterSubmit()
+                       self.composerStore.text == payload.submittedRawText,
+                       self.composerStore.replyTarget == payload.submittedTarget {
+                        self.composerStore.resetAfterSubmit()
                         self.composerEditGeneration &+= 1
                         self.draftPersistenceGate.reset()
                         if payload.submittedTarget != nil {
@@ -509,7 +509,7 @@ final class EpisodeDiscussionModel {
                                 await persistToAwait?.value
                                 guard !Task.isCancelled, let self,
                                       self.draftSessionGeneration == payload.sessionGen,
-                                      !self.composerState.isSending else { return }
+                                      !self.composerStore.isSending else { return }
                                 await self.restoreDraftForCurrentTarget(
                                     expectedGeneration: payload.sessionGen,
                                     expectedEditGeneration: restoredEditGen
@@ -622,6 +622,11 @@ final class EpisodeDiscussionModel {
 
 // MARK: - 共享单集讨论楼层流与头部组件
 
+private struct EpisodeScrollMetrics: Equatable {
+    let offsetY: CGFloat
+    let contentHeightRounded: Int
+}
+
 struct EpisodeThreadContentView: View {
     @Bindable var model: EpisodeDiscussionModel
     let focusPostId: Int?
@@ -632,10 +637,11 @@ struct EpisodeThreadContentView: View {
 
     @State private var moderationController: CommentModerationController
     @State private var reactionUsersState = ReactionUsersState()
-    @State private var didScrollToFocusPost = false
+    @State private var floorAnchorController = ReaderFloorAnchorController()
     @State private var floorExpansionStore = CommentFloorExpansionStore()
     @State private var summaryCardCollapseThreshold: CGFloat = ReaderLayoutMetrics.indexMastheadCollapseThreshold
     @State private var lastScrollOffsetY: CGFloat = 0
+    @Namespace private var replyDockNamespace
 
     init(
         model: EpisodeDiscussionModel,
@@ -686,70 +692,74 @@ struct EpisodeThreadContentView: View {
                                 )
                                 .padding(.horizontal, ChogumiReadingMetrics.horizontalMargin)
                             } else {
+                                let firstFloorAnchorId = reading.floors.first?.thread.anchor.id
                                 LazyVStack(alignment: .leading, spacing: 0) {
-                                    ForEach(Array(reading.floors.enumerated()), id: \.element.thread.anchor.id) { index, floor in
-                                        if index > 0 {
-                                            ChogumiCommentFloorDivider()
-                                        }
-
-                                        ChogumiCommentFloorView(
-                                            thread: floor.thread,
-                                            contentKeyPrefix: "ep",
-                                            floorNumber: floor.number,
-                                            highlightedPostId: activeHighlightPostId,
-                                            allowedReactions: commonReactions,
-                                            mutatingReactionIds: model.mutatingReactionIds,
-                                            isReplyDisabled: model.isSendingReply,
-                                            quoteTargets: reading.quoteTargets,
-                                            onQuoteTapWithOrigin: { targetPostId, originPostId, originFloor in
-                                                model.quoteJumpState.jump(
-                                                    from: originPostId,
-                                                    originFloorLabel: originFloor,
-                                                    to: targetPostId
-                                                )
-                                                jumpToPost(targetPostId, proxy: proxy, reading: reading)
-                                            },
-                                            expansionStore: floorExpansionStore,
-                                            container: container,
-                                            onOpenUser: navigation.onOpenUser,
-                                            onRoute: { route in
-                                                navigation.dispatch(route)
-                                            },
-                                            onOpenExternalURL: navigation.onOpenExternalURL,
-                                            onReply: { item in
-                                                let author = userDisplayNameOf(
-                                                    username: item.creatorUsername,
-                                                    nickname: item.creatorNickname,
-                                                    uid: item.creatorId
-                                                )
-                                                model.selectReplyTarget(
-                                                    ReaderReplyTarget(
-                                                        postId: item.id,
-                                                        replyToId: floor.thread.anchor.id,
-                                                        floorLabel: "#\(String(floor.number))",
-                                                        authorName: author,
-                                                        rawQuoteContent: item.content
-                                                    )
-                                                )
-                                            },
-                                            onToggleReaction: { itemId, value in
-                                                model.toggleReaction(commentId: itemId, value: value)
-                                            },
-                                            onShowReactionUsers: { commentId, value in
-                                                reactionUsersState.open(commentId: commentId, value: value)
-                                            },
-                                            webURL: { item in
-                                                BgmWeb.floorURL(
-                                                    surface: .episode(episodeId: model.episodeId),
-                                                    postId: item.id,
-                                                    isPost: false
-                                                ).flatMap(URL.init(string:))
-                                            },
-                                            surface: .episode(episodeId: model.episodeId),
-                                            onModerate: { action in
-                                                moderationController.perform(action)
+                                    ForEach(reading.floors, id: \.thread.anchor.id) { floor in
+                                        VStack(alignment: .leading, spacing: 0) {
+                                            if floor.thread.anchor.id != firstFloorAnchorId {
+                                                ChogumiCommentFloorDivider()
                                             }
-                                        )
+
+                                            ChogumiCommentFloorView(
+                                                thread: floor.thread,
+                                                contentKeyPrefix: "ep",
+                                                floorNumber: floor.number,
+                                                highlightedPostId: activeHighlightPostId,
+                                                allowedReactions: commonReactions,
+                                                mutatingReactionIds: model.mutatingReactionIds,
+                                                isReplyDisabled: model.isSendingReply,
+                                                quoteTargets: reading.quoteTargets,
+                                                onQuoteTapWithOrigin: { targetPostId, originPostId, originFloor in
+                                                    model.quoteJumpState.jump(
+                                                        from: originPostId,
+                                                        originFloorLabel: originFloor,
+                                                        to: targetPostId
+                                                    )
+                                                    jumpToPost(targetPostId, proxy: proxy, reading: reading)
+                                                },
+                                                expansionStore: floorExpansionStore,
+                                                container: container,
+                                                onOpenUser: navigation.onOpenUser,
+                                                onRoute: { route in
+                                                    navigation.dispatch(route)
+                                                },
+                                                onOpenExternalURL: navigation.onOpenExternalURL,
+                                                onReply: { item in
+                                                    floorAnchorController.cancel()
+                                                    let author = userDisplayNameOf(
+                                                        username: item.creatorUsername,
+                                                        nickname: item.creatorNickname,
+                                                        uid: item.creatorId
+                                                    )
+                                                    model.selectReplyTarget(
+                                                        ReaderReplyTarget(
+                                                            postId: item.id,
+                                                            replyToId: floor.thread.anchor.id,
+                                                            floorLabel: "#\(String(floor.number))",
+                                                            authorName: author,
+                                                            rawQuoteContent: item.content
+                                                        )
+                                                    )
+                                                },
+                                                onToggleReaction: { itemId, value in
+                                                    model.toggleReaction(commentId: itemId, value: value)
+                                                },
+                                                onShowReactionUsers: { commentId, value in
+                                                    reactionUsersState.open(commentId: commentId, value: value)
+                                                },
+                                                webURL: { item in
+                                                    BgmWeb.floorURL(
+                                                        surface: .episode(episodeId: model.episodeId),
+                                                        postId: item.id,
+                                                        isPost: false
+                                                    ).flatMap(URL.init(string:))
+                                                },
+                                                surface: .episode(episodeId: model.episodeId),
+                                                onModerate: { action in
+                                                    moderationController.perform(action)
+                                                }
+                                            )
+                                        }
                                         .id(floor.thread.anchor.id)
                                     }
                                 }
@@ -761,55 +771,51 @@ struct EpisodeThreadContentView: View {
                 .padding(.bottom, ChogumiSpacing.xxl)
                 .coordinateSpace(.named("episode-scroll-content"))
             }
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top
-            } action: { _, offsetY in
-                lastScrollOffsetY = offsetY
+            .onScrollPhaseChange { _, newPhase, _ in
+                floorAnchorController.handleScrollPhaseChanged(newPhase)
+            }
+            .onScrollGeometryChange(for: EpisodeScrollMetrics.self) { geometry in
+                let offsetY = geometry.contentOffset.y + geometry.contentInsets.top
+                let height = geometry.contentSize.height
+                return EpisodeScrollMetrics(
+                    offsetY: offsetY,
+                    contentHeightRounded: height.isFinite ? Int(height.rounded()) : 0
+                )
+            } action: { previousMetrics, nextMetrics in
+                lastScrollOffsetY = nextMetrics.offsetY
                 titleTuck?.update(
                     progress: ChogumiScrollTuckTitleMetrics.progress(
-                        scrollOffsetY: offsetY,
+                        scrollOffsetY: nextMetrics.offsetY,
                         threshold: summaryCardCollapseThreshold
                     )
                 )
+                if previousMetrics.contentHeightRounded != nextMetrics.contentHeightRounded {
+                    floorAnchorController.handleContentHeightChanged(
+                        CGFloat(nextMetrics.contentHeightRounded),
+                        proxy: proxy
+                    )
+                }
             }
-            .scrollDismissesKeyboard(.interactively)
             .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollEdgeEffectHidden(true, for: .bottom)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if model.isCommunityEnabled {
                     ChogumiReplyThumbDock(
-                        isExpanded: $model.composerState.isExpanded,
-                        text: Binding(
-                            get: { model.composerState.text },
-                            set: { model.handleDraftTextChanged($0) }
-                        ),
-                        replyTarget: model.composerState.replyTarget,
-                        placeholder: "参与单集讨论…支持 BBCode 与 Bangumi 表情",
-                        navigationTitle: "单集讨论",
-                        pollPalette: commonReactions,
-                        isSending: model.composerState.isSending,
+                        composer: model.composerStore,
                         jumpReturnTitle: model.quoteJumpState.returnPillTitle,
+                        zoomNamespace: replyDockNamespace,
                         container: container,
-                        onClearReplyTarget: {
-                            model.selectReplyTarget(nil)
-                        },
-                        onSubmit: {
-                            model.requestSubmitReply()
+                        onOpenComposer: {
+                            floorAnchorController.cancel()
                         },
                         onJumpReturn: {
                             guard let originId = model.quoteJumpState.consumeReturn() else { return }
                             jumpToPost(originId, proxy: proxy, reading: reading)
-                        },
-                        isTurnstilePresented: $model.isTurnstilePresented,
-                        onTurnstileVerified: { token in
-                            model.completeTurnstile(token: token)
-                        },
-                        onTurnstileCancel: {
-                            model.cancelTurnstile()
                         }
                     )
                 }
             }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .chogumiCanvasBackground()
             .refreshable {
                 if model.isCommunityEnabled {
@@ -818,16 +824,22 @@ struct EpisodeThreadContentView: View {
                     await model.reloadAll()
                 }
             }
-            .onChange(of: reading.floors.count) { _, _ in
+            .onChange(of: focusPostId.flatMap { reading.floorIndexByPostMap[$0] }) { _, _ in
                 scrollToFocusedFloorIfNeeded(proxy: proxy, reading: reading)
             }
-            .onChange(of: focusPostId) { _, _ in
-                didScrollToFocusPost = false
+            .onChange(of: focusPostId) { _, nextFocusPostId in
+                floorAnchorController.handleFocusPostIdChanged(nextFocusPostId)
                 model.quoteJumpState.clear()
                 scrollToFocusedFloorIfNeeded(proxy: proxy, reading: reading)
             }
+            .onChange(of: model.sort) { _, _ in
+                floorAnchorController.cancel()
+            }
             .onAppear {
                 scrollToFocusedFloorIfNeeded(proxy: proxy, reading: reading)
+            }
+            .onDisappear {
+                floorAnchorController.cancel()
             }
             .commentModerationHost(controller: moderationController, container: container)
             .commentReactionUsersHost(
@@ -837,48 +849,49 @@ struct EpisodeThreadContentView: View {
                 onOpenUser: navigation.onOpenUser
             )
         }
+        .chogumiReplyComposerSheet(
+            composer: model.composerStore,
+            placeholder: "参与单集讨论…支持 BBCode 与 Bangumi 表情",
+            navigationTitle: "单集讨论",
+            pollPalette: commonReactions,
+            zoomNamespace: replyDockNamespace,
+            container: container,
+            onDraftTextChanged: { text in
+                model.handleDraftTextChanged(text)
+            },
+            onClearReplyTarget: {
+                model.selectReplyTarget(nil)
+            },
+            onSubmit: {
+                model.requestSubmitReply()
+            },
+            isTurnstilePresented: $model.isTurnstilePresented,
+            onTurnstileVerified: { token in
+                model.completeTurnstile(token: token)
+            },
+            onTurnstileCancel: {
+                model.cancelTurnstile()
+            }
+        )
     }
 
     private func jumpToPost(_ targetPostId: Int, proxy: ScrollViewProxy, reading: FloorReading) {
-        guard let floorIndex = reading.floorIndexByPostMap[targetPostId],
-              reading.floors.indices.contains(floorIndex) else {
-            return
-        }
-        let thread = reading.floors[floorIndex].thread
-        let anchorId = thread.anchor.id
-        floorExpansionStore.expandRepliesIfNeededForTarget(
-            postId: targetPostId,
-            anchorId: anchorId,
-            replies: thread.replies
+        floorAnchorController.jump(
+            to: targetPostId,
+            reading: reading,
+            proxy: proxy,
+            expansionStore: floorExpansionStore
         )
-        proxy.scrollTo(anchorId, anchor: .top)
-        if targetPostId != anchorId {
-            Task { @MainActor in
-                proxy.scrollTo(targetPostId, anchor: .center)
-            }
-        }
     }
 
     private func scrollToFocusedFloorIfNeeded(proxy: ScrollViewProxy, reading: FloorReading) {
-        guard !didScrollToFocusPost,
-              let focusPostId,
-              let floorIndex = reading.floorIndexByPostMap[focusPostId],
-              reading.floors.indices.contains(floorIndex) else {
-            return
-        }
-        didScrollToFocusPost = true
-        let thread = reading.floors[floorIndex].thread
-        let anchorId = thread.anchor.id
-        floorExpansionStore.expandRepliesIfNeededForTarget(
-            postId: focusPostId,
-            anchorId: anchorId,
-            replies: thread.replies
-        )
-        proxy.scrollTo(anchorId, anchor: .top)
-        if focusPostId != anchorId {
-            Task { @MainActor in
-                proxy.scrollTo(focusPostId, anchor: .center)
-            }
+        floorAnchorController.consumeInitialFocusIfNeeded(
+            focusPostId: focusPostId,
+            reading: reading,
+            proxy: proxy,
+            expansionStore: floorExpansionStore
+        ) { focusedId in
+            model.quoteJumpState.focusDeepLink(postId: focusedId)
         }
     }
 

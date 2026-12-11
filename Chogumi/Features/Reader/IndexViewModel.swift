@@ -51,7 +51,9 @@ final class IndexViewModel {
 
     // MARK: 核心头部、收藏与删除状态
 
-    private(set) var detailsLoad: Load<IndexDetailsBo> = .pending
+    private(set) var detailsLoad: Load<IndexDetailsBo> = .pending {
+        didSet { refreshCommentReading() }
+    }
     private(set) var isRefreshing = false
     private(set) var isCollected = false
     private(set) var collectCount = 0
@@ -71,12 +73,22 @@ final class IndexViewModel {
 
     // MARK: 留言状态（无贴贴，复用 FloorReading + 折叠式回复坞）
 
-    private(set) var commentsLoad: Load<[CommentThreadBo]> = .pending
-    private(set) var blockedUsers: BlockedUsers?
+    private(set) var commentsLoad: Load<[CommentThreadBo]> = .pending {
+        didSet { refreshCommentReading() }
+    }
+    private(set) var blockedUsers: BlockedUsers? {
+        didSet { refreshCommentReading() }
+    }
     private(set) var collectionMarks = CollectionMarks()
-    var commentSort: TopicSort = .floor
-    var commentCreatorOnly = false
-    var composerState = ReaderReplyComposerState()
+    var commentSort: TopicSort = .floor {
+        didSet { refreshCommentReading() }
+    }
+    var commentCreatorOnly = false {
+        didSet { refreshCommentReading() }
+    }
+    private(set) var commentReading: FloorReading = FloorReading(firstIsPost: false)
+    @ObservationIgnored private var commentReadingCache = FloorReadingCache(firstIsPost: false)
+    let composerStore = ReaderReplyComposerStore()
     var quoteJumpState = QuoteJumpReturnState()
     var isTurnstilePresented = false
 
@@ -168,6 +180,7 @@ final class IndexViewModel {
         self.collectionMarks = collectionMarks
         self.isPreviewFixture = true
         self.previewFeaturesOverride = features
+        refreshCommentReading()
     }
     #endif
 
@@ -267,36 +280,22 @@ final class IndexViewModel {
     var activeReplyDraftKey: String {
         CommentRepository.draftKey(
             box: .index(indexId: indexId),
-            postId: composerState.replyTarget?.postId ?? 0
+            postId: composerStore.replyTarget?.postId ?? 0
         )
     }
 
-    var commentReading: FloorReading {
+    private func refreshCommentReading() {
         let threads = commentsLoad.valueOrNil ?? []
-        let quotablePosts = threads.flatMap { thread in
-            ([thread.anchor] + thread.replies).map { item in
-                QuotablePost(
-                    id: item.id,
-                    threadId: thread.anchor.id,
-                    author: userDisplayNameOf(
-                        username: item.creatorUsername,
-                        nickname: item.creatorNickname,
-                        uid: item.creatorId
-                    ),
-                    content: item.content
-                )
-            }
-        }
         let creatorId = details?.creator?.id
-        return FloorReading(
+        if commentReadingCache.update(
             threads: threads,
-            allQuoteTargets: resolveQuoteTargets(quotablePosts),
             opCreatorId: (creatorId ?? 0) > 0 ? creatorId : nil,
-            firstIsPost: false,
             sort: commentSort,
             opOnly: commentCreatorOnly,
             blocked: blockedUsers
-        )
+        ) {
+            commentReading = commentReadingCache.reading
+        }
     }
 
     // MARK: - 生命周期与并发观测
@@ -341,7 +340,7 @@ final class IndexViewModel {
         isMutatingCollect = false
         commentsLoad = .pending
         entriesList = PagedList(isLoading: true)
-        composerState = ReaderReplyComposerState()
+        composerStore.reset()
         isTurnstilePresented = false
         pendingReplySubmit = nil
         isReorderMode = false
@@ -1034,25 +1033,25 @@ final class IndexViewModel {
     }
 
     func selectReplyTarget(_ target: ReaderReplyTarget?) {
-        guard !composerState.isSending else { return }
-        if target == composerState.replyTarget {
+        guard !composerStore.isSending else { return }
+        if target == composerStore.replyTarget {
             if target != nil {
-                composerState.isExpanded = true
+                composerStore.isExpanded = true
             }
             return
         }
         let sessionGen = draftSessionGeneration
         let previousKey = activeReplyDraftKey
-        let previousText = composerState.text
+        let previousText = composerStore.text
         let shouldPersistPrevious = draftPersistenceGate.beginTargetTransition()
         draftRestoreTask?.cancel()
         isTurnstilePresented = false
         pendingReplySubmit = nil
-        composerState.replyTarget = target
+        composerStore.replyTarget = target
         if target != nil {
-            composerState.isExpanded = true
+            composerStore.isExpanded = true
         }
-        composerState.text = ""
+        composerStore.text = ""
         composerEditGeneration &+= 1
         let editGen = composerEditGeneration
         if shouldPersistPrevious,
@@ -1074,7 +1073,7 @@ final class IndexViewModel {
             await persistToAwait?.value
             guard !Task.isCancelled, let self,
                   self.draftSessionGeneration == sessionGen,
-                  !self.composerState.isSending else { return }
+                  !self.composerStore.isSending else { return }
             await self.restoreDraftForCurrentTarget(
                 expectedGeneration: sessionGen,
                 expectedEditGeneration: editGen
@@ -1083,8 +1082,8 @@ final class IndexViewModel {
     }
 
     func handleDraftTextChanged(_ text: String) {
-        guard !composerState.isSending else { return }
-        composerState.text = text
+        guard !composerStore.isSending else { return }
+        composerStore.text = text
         composerEditGeneration &+= 1
         draftPersistenceGate.markUserEdited()
         guard let session = container.accountSession, session.isAuthenticated else { return }
@@ -1106,7 +1105,7 @@ final class IndexViewModel {
            case .authenticated = expectedSession {
             draftHelper.stageForFlush(
                 key: activeReplyDraftKey,
-                text: composerState.text,
+                text: composerStore.text,
                 expectedSession: expectedSession
             )
         }
@@ -1118,16 +1117,16 @@ final class IndexViewModel {
     }
 
     func requestSubmitCommentReply() {
-        let submittedRawText = composerState.text
+        let submittedRawText = composerStore.text
         let trimmed = submittedRawText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !composerState.isSending else { return }
+        guard !trimmed.isEmpty, !composerStore.isSending else { return }
 
         container.makeLoginGate().run { [weak self] in
-            guard let self, !self.composerState.isSending else { return }
-            let currentRawText = self.composerState.text
+            guard let self, !self.composerStore.isSending else { return }
+            let currentRawText = self.composerStore.text
             let currentTrimmed = currentRawText.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !currentTrimmed.isEmpty else { return }
-            let submittedTarget = self.composerState.replyTarget
+            let submittedTarget = self.composerStore.replyTarget
             let replyTo = submittedTarget?.replyToId ?? 0
             let draftKey = self.activeReplyDraftKey
             let sessionGen = self.draftSessionGeneration
@@ -1168,7 +1167,7 @@ final class IndexViewModel {
         pendingReplySubmit = nil
         let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedToken.isEmpty,
-              !composerState.isSending,
+              !composerStore.isSending,
               payload.sessionGen == draftSessionGeneration else {
             return
         }
@@ -1176,10 +1175,10 @@ final class IndexViewModel {
     }
 
     private func submitCommentReply(payload: PendingIndexReplySubmit, turnstileToken: String) {
-        composerState.isSending = true
+        composerStore.isSending = true
         Task { [weak self] in
             guard let self else { return }
-            defer { self.composerState.isSending = false }
+            defer { self.composerStore.isSending = false }
             do {
                 let validation = try await self.draftHelper.bindIfNeeded(
                     expectedSession: payload.expectedSession
@@ -1208,9 +1207,9 @@ final class IndexViewModel {
                 case .success:
                     await self.draftHelper.discardPostDraft(owner: validatedOwner, key: payload.draftKey)
                     if self.draftSessionGeneration == payload.sessionGen,
-                       self.composerState.text == payload.submittedRawText,
-                       self.composerState.replyTarget == payload.submittedTarget {
-                        self.composerState.resetAfterSubmit()
+                       self.composerStore.text == payload.submittedRawText,
+                       self.composerStore.replyTarget == payload.submittedTarget {
+                        self.composerStore.resetAfterSubmit()
                         self.composerEditGeneration &+= 1
                         self.draftPersistenceGate.reset()
                         if payload.submittedTarget != nil {
@@ -1221,7 +1220,7 @@ final class IndexViewModel {
                                 await persistToAwait?.value
                                 guard !Task.isCancelled, let self,
                                       self.draftSessionGeneration == payload.sessionGen,
-                                      !self.composerState.isSending else { return }
+                                      !self.composerStore.isSending else { return }
                                 await self.restoreDraftForCurrentTarget(
                                     expectedGeneration: payload.sessionGen,
                                     expectedEditGeneration: restoredEditGen
@@ -1335,7 +1334,7 @@ final class IndexViewModel {
            composerEditGeneration == expectedEditGeneration,
            activeReplyDraftKey == keySnapshot,
            owner.session.sessionState == container.sessionState {
-            composerState.text = loaded?.text ?? ""
+            composerStore.text = loaded?.text ?? ""
             draftPersistenceGate.markRestored()
             editingSession = owner.session.sessionState
         }

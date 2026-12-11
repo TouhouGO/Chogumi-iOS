@@ -382,6 +382,113 @@ public struct FloorReading: Sendable, Equatable {
     }
 }
 
+/// 从楼层串提取引用反查输入（全仓唯一真源，避免各阅读器 ViewModel 重复拼装）。
+public func quotablePostsOf(_ threads: [CommentThreadBo]) -> [QuotablePost] {
+    var result: [QuotablePost] = []
+    result.reserveCapacity(threads.count * 2)
+    for thread in threads {
+        let threadId = thread.anchor.id
+        result.append(
+            QuotablePost(
+                id: thread.anchor.id,
+                threadId: threadId,
+                author: userDisplayNameOf(
+                    username: thread.anchor.creatorUsername,
+                    nickname: thread.anchor.creatorNickname,
+                    uid: thread.anchor.creatorId
+                ),
+                content: thread.anchor.content
+            )
+        )
+        for item in thread.replies {
+            result.append(
+                QuotablePost(
+                    id: item.id,
+                    threadId: threadId,
+                    author: userDisplayNameOf(
+                        username: item.creatorUsername,
+                        nickname: item.creatorNickname,
+                        uid: item.creatorId
+                    ),
+                    content: item.content
+                )
+            )
+        }
+    }
+    return result
+}
+
+/// `FloorReading` 两级增量缓存（全仓阅读器共享唯一真源）：
+/// - 仅当帖子楼层 ID / 作者 / 正文发生变化时重算 `resolveQuoteTargets`（排序、只看楼主、绝交名单或贴贴计数变更直接复用既有引用表）；
+/// - 仅当楼层列表、楼主 ID、排序、筛选或绝交名单实际变化时重建 `FloorReading` 并返回 `true`，杜绝打字或弹窗开关期间在视图 `body` 内重复跑全帖正则与 Trie。
+public struct FloorReadingCache: Sendable, Equatable {
+    private var cachedQuotablePosts: [QuotablePost] = []
+    private var cachedAllQuoteTargets: [Int: Int] = [:]
+    private var cachedThreads: [CommentThreadBo] = []
+    private var cachedOpCreatorId: Int?
+    private let firstIsPost: Bool
+    private var cachedSort: TopicSort = .floor
+    private var cachedOpOnly = false
+    private var cachedBlocked: BlockedUsers?
+    private var hasBuilt = false
+
+    public private(set) var reading: FloorReading
+
+    public init(firstIsPost: Bool) {
+        self.firstIsPost = firstIsPost
+        self.reading = FloorReading(
+            threads: [],
+            allQuoteTargets: [:],
+            opCreatorId: nil,
+            firstIsPost: firstIsPost,
+            sort: .floor,
+            opOnly: false,
+            blocked: nil
+        )
+    }
+
+    @discardableResult
+    public mutating func update(
+        threads: [CommentThreadBo],
+        opCreatorId: Int? = nil,
+        sort: TopicSort,
+        opOnly: Bool = false,
+        blocked: BlockedUsers?
+    ) -> Bool {
+        let nextQuotablePosts = quotablePostsOf(threads)
+        let quotableChanged = !hasBuilt || cachedQuotablePosts != nextQuotablePosts
+        if quotableChanged {
+            cachedQuotablePosts = nextQuotablePosts
+            cachedAllQuoteTargets = resolveQuoteTargets(nextQuotablePosts)
+        }
+        let needsReadingRebuild = !hasBuilt
+            || quotableChanged
+            || cachedThreads != threads
+            || cachedOpCreatorId != opCreatorId
+            || cachedSort != sort
+            || cachedOpOnly != opOnly
+            || cachedBlocked != blocked
+        guard needsReadingRebuild else { return false }
+
+        cachedThreads = threads
+        cachedOpCreatorId = opCreatorId
+        cachedSort = sort
+        cachedOpOnly = opOnly
+        cachedBlocked = blocked
+        hasBuilt = true
+        reading = FloorReading(
+            threads: threads,
+            allQuoteTargets: cachedAllQuoteTargets,
+            opCreatorId: opCreatorId,
+            firstIsPost: firstIsPost,
+            sort: sort,
+            opOnly: opOnly,
+            blocked: blocked
+        )
+        return true
+    }
+}
+
 // MARK: - 编辑器草稿
 
 /// 编辑器草稿种类。

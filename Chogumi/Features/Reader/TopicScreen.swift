@@ -17,7 +17,8 @@ struct TopicScreen: View {
     @State private var moderationController: CommentModerationController
     @State private var reactionUsersState = ReactionUsersState()
     @State private var floorExpansionStore = CommentFloorExpansionStore()
-    @State private var didScrollToFocusPost = false
+    @State private var floorAnchorController = ReaderFloorAnchorController()
+    @Namespace private var replyDockNamespace
 
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -116,33 +117,7 @@ struct TopicScreen: View {
                 topicMoreMenu
             }
         }
-        .sheet(
-            item: $model.editingPost,
-            onDismiss: { model.cancelEditingOwnPost() }
-        ) { _ in
-            ChogumiComposerSheet(
-                navigationTitle: "编辑回复",
-                sourceText: $model.editPostText,
-                placeholder: "编辑楼层正文…",
-                submitSymbolName: "checkmark",
-                submitAccessibilityLabel: "保存",
-                pollPalette: model.allowedReactions,
-                readingTextSize: container.preferences?.readingTextSize ?? .standard,
-                isSending: model.isSavingEdit,
-                failureNotices: container.failureNotices,
-                onCancel: {
-                    model.cancelEditingOwnPost()
-                },
-                onSubmit: {
-                    model.commitEditOwnPost()
-                }
-            )
-            .chogumiComposerSheetPresentation()
-            .environment(\.chogumiImageProvider, container.imageDataProvider)
-            .environment(\.chogumiMediaURLResolver, container.mediaURLResolver)
-            .preferredColorScheme(container.preferredColorScheme)
-            .tint(ChogumiColors.accent)
-        }
+        .modifier(TopicEditPostSheetModifier(model: model, container: container))
         .commentModerationHost(controller: moderationController, container: container)
         .commentReactionUsersHost(
             state: reactionUsersState,
@@ -157,6 +132,7 @@ struct TopicScreen: View {
             model.startIfNeeded()
         }
         .onDisappear {
+            floorAnchorController.cancel()
             model.flushDraftsOnDisappear()
         }
     }
@@ -212,7 +188,7 @@ struct TopicScreen: View {
                                 highlightedPostId: activeHighlightPostId,
                                 allowedReactions: model.allowedReactions,
                                 mutatingReactionIds: model.mutatingReactionIds,
-                                isReplyDisabled: model.composerState.isSending,
+                                isReplyDisabled: model.composerStore.isSending,
                                 quoteTargets: reading.quoteTargets,
                                 onQuoteTapWithOrigin: { targetPostId, originPostId, originFloor in
                                     jumpToPost(
@@ -232,9 +208,11 @@ struct TopicScreen: View {
                                     )
                                 },
                                 onEditOwnPost: { item in
+                                    floorAnchorController.cancel()
                                     model.beginEditingOwnPost(item)
                                 },
                                 onDeleteOwnPost: { item in
+                                    floorAnchorController.cancel()
                                     model.pendingDeletePost = item
                                 },
                                 pendingDeletePostId: model.pendingDeletePost?.id,
@@ -288,81 +266,86 @@ struct TopicScreen: View {
                             .padding(.horizontal, ChogumiReadingMetrics.horizontalMargin)
                             .padding(.vertical, ChogumiSpacing.lg)
                         } else {
+                            let firstReplyAnchorId = reading.replies.first?.thread.anchor.id
                             LazyVStack(alignment: .leading, spacing: 0) {
-                                ForEach(Array(reading.replies.enumerated()), id: \.element.thread.anchor.id) { index, floor in
-                                    if index > 0 {
-                                        ChogumiCommentFloorDivider()
-                                    }
-
-                                    ChogumiCommentFloorView(
-                                        thread: floor.thread,
-                                        contentKeyPrefix: "topic-\(topicType.rawValue)-\(topicId)",
-                                        opCreatorId: topic.creatorId > 0 ? topic.creatorId : nil,
-                                        opBadgeTitle: "楼主",
-                                        floorNumber: floor.number,
-                                        highlightedPostId: activeHighlightPostId,
-                                        allowedReactions: model.allowedReactions,
-                                        mutatingReactionIds: model.mutatingReactionIds,
-                                        isReplyDisabled: model.composerState.isSending,
-                                        quoteTargets: reading.quoteTargets,
-                                        onQuoteTapWithOrigin: { targetPostId, originPostId, originFloor in
-                                            jumpToPost(
-                                                targetPostId,
-                                                originPostId: originPostId,
-                                                originFloorLabel: originFloor,
-                                                proxy: proxy,
-                                                reading: reading
-                                            )
-                                        },
-                                        ownFloorActions: { item, repliesBelow, isPost in
-                                            ownFloorActionsOf(
-                                                surface: model.surface,
-                                                item: item,
-                                                repliesBelow: repliesBelow,
-                                                isPost: isPost
-                                            )
-                                        },
-                                        onEditOwnPost: { item in
-                                            model.beginEditingOwnPost(item)
-                                        },
-                                        onDeleteOwnPost: { item in
-                                            model.pendingDeletePost = item
-                                        },
-                                        pendingDeletePostId: model.pendingDeletePost?.id,
-                                        onConfirmDeleteOwnPost: {
-                                            model.confirmDeleteOwnPost()
-                                        },
-                                        onCancelDeleteOwnPost: {
-                                            model.pendingDeletePost = nil
-                                        },
-                                        expansionStore: floorExpansionStore,
-                                        container: container,
-                                        onOpenUser: navigation.onOpenUser,
-                                        onRoute: { route in
-                                            navigation.dispatch(route)
-                                        },
-                                        onOpenExternalURL: navigation.onOpenExternalURL,
-                                        onReply: { item in
-                                            selectReply(item: item, floorNumber: floor.number, anchorId: floor.thread.anchor.id)
-                                        },
-                                        onToggleReaction: { itemId, value in
-                                            model.toggleReaction(postId: itemId, value: value)
-                                        },
-                                        onShowReactionUsers: { commentId, value in
-                                            reactionUsersState.open(commentId: commentId, value: value)
-                                        },
-                                        webURL: { item in
-                                            BgmWeb.floorURL(
-                                                surface: model.surface,
-                                                postId: item.id,
-                                                isPost: false
-                                            ).flatMap(URL.init(string:))
-                                        },
-                                        surface: model.surface,
-                                        onModerate: { action in
-                                            moderationController.perform(action)
+                                ForEach(reading.replies, id: \.thread.anchor.id) { floor in
+                                    VStack(alignment: .leading, spacing: 0) {
+                                        if floor.thread.anchor.id != firstReplyAnchorId {
+                                            ChogumiCommentFloorDivider()
                                         }
-                                    )
+
+                                        ChogumiCommentFloorView(
+                                            thread: floor.thread,
+                                            contentKeyPrefix: "topic-\(topicType.rawValue)-\(topicId)",
+                                            opCreatorId: topic.creatorId > 0 ? topic.creatorId : nil,
+                                            opBadgeTitle: "楼主",
+                                            floorNumber: floor.number,
+                                            highlightedPostId: activeHighlightPostId,
+                                            allowedReactions: model.allowedReactions,
+                                            mutatingReactionIds: model.mutatingReactionIds,
+                                            isReplyDisabled: model.composerStore.isSending,
+                                            quoteTargets: reading.quoteTargets,
+                                            onQuoteTapWithOrigin: { targetPostId, originPostId, originFloor in
+                                                jumpToPost(
+                                                    targetPostId,
+                                                    originPostId: originPostId,
+                                                    originFloorLabel: originFloor,
+                                                    proxy: proxy,
+                                                    reading: reading
+                                                )
+                                            },
+                                            ownFloorActions: { item, repliesBelow, isPost in
+                                                ownFloorActionsOf(
+                                                    surface: model.surface,
+                                                    item: item,
+                                                    repliesBelow: repliesBelow,
+                                                    isPost: isPost
+                                                )
+                                            },
+                                            onEditOwnPost: { item in
+                                                floorAnchorController.cancel()
+                                                model.beginEditingOwnPost(item)
+                                            },
+                                            onDeleteOwnPost: { item in
+                                                floorAnchorController.cancel()
+                                                model.pendingDeletePost = item
+                                            },
+                                            pendingDeletePostId: model.pendingDeletePost?.id,
+                                            onConfirmDeleteOwnPost: {
+                                                model.confirmDeleteOwnPost()
+                                            },
+                                            onCancelDeleteOwnPost: {
+                                                model.pendingDeletePost = nil
+                                            },
+                                            expansionStore: floorExpansionStore,
+                                            container: container,
+                                            onOpenUser: navigation.onOpenUser,
+                                            onRoute: { route in
+                                                navigation.dispatch(route)
+                                            },
+                                            onOpenExternalURL: navigation.onOpenExternalURL,
+                                            onReply: { item in
+                                                selectReply(item: item, floorNumber: floor.number, anchorId: floor.thread.anchor.id)
+                                            },
+                                            onToggleReaction: { itemId, value in
+                                                model.toggleReaction(postId: itemId, value: value)
+                                            },
+                                            onShowReactionUsers: { commentId, value in
+                                                reactionUsersState.open(commentId: commentId, value: value)
+                                            },
+                                            webURL: { item in
+                                                BgmWeb.floorURL(
+                                                    surface: model.surface,
+                                                    postId: item.id,
+                                                    isPost: false
+                                                ).flatMap(URL.init(string:))
+                                            },
+                                            surface: model.surface,
+                                            onModerate: { action in
+                                                moderationController.perform(action)
+                                            }
+                                        )
+                                    }
                                     .id(floor.thread.anchor.id)
                                 }
                             }
@@ -371,52 +354,43 @@ struct TopicScreen: View {
                 }
                 .padding(.bottom, ChogumiSpacing.xxl)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .onScrollPhaseChange { _, newPhase, _ in
+                floorAnchorController.handleScrollPhaseChanged(newPhase)
+            }
+            .onScrollGeometryChange(for: Int.self) { geometry in
+                let height = geometry.contentSize.height
+                return height.isFinite ? Int(height.rounded()) : 0
+            } action: { _, nextHeight in
+                floorAnchorController.handleContentHeightChanged(CGFloat(nextHeight), proxy: proxy)
+            }
             .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollEdgeEffectHidden(true, for: .bottom)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 ChogumiReplyThumbDock(
-                    isExpanded: $model.composerState.isExpanded,
-                    text: Binding(
-                        get: { model.composerState.text },
-                        set: { model.handleDraftTextChanged($0) }
-                    ),
-                    replyTarget: model.composerState.replyTarget,
-                    placeholder: "参与讨论…支持 BBCode 与 Bangumi 表情",
-                    navigationTitle: "回复话题",
-                    pollPalette: model.allowedReactions,
-                    isSending: model.composerState.isSending,
+                    composer: model.composerStore,
                     jumpReturnTitle: model.quoteJumpState.returnPillTitle,
+                    zoomNamespace: replyDockNamespace,
                     container: container,
-                    onClearReplyTarget: {
-                        model.selectReplyTarget(nil)
-                    },
-                    onSubmit: {
-                        model.requestSubmitReply()
+                    onOpenComposer: {
+                        floorAnchorController.cancel()
                     },
                     onJumpReturn: {
                         guard let originId = model.quoteJumpState.consumeReturn() else { return }
                         scrollToPost(originId, proxy: proxy, reading: reading)
-                    },
-                    isTurnstilePresented: $model.isTurnstilePresented,
-                    onTurnstileVerified: { token in
-                        model.completeTurnstile(token: token)
-                    },
-                    onTurnstileCancel: {
-                        model.cancelTurnstile()
                     }
                 )
             }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .chogumiNoticeBottomInset(ReaderLayoutMetrics.replyDockNoticeExtraInset)
             .chogumiCanvasBackground()
             .refreshable {
                 await model.reload()
             }
-            .onChange(of: reading.floors.count) { _, _ in
+            .onChange(of: focusPostId.flatMap { reading.floorIndexByPostMap[$0] }) { _, _ in
                 scrollToFocusedFloorIfNeeded(proxy: proxy, reading: reading)
             }
-            .onChange(of: focusPostId) { _, _ in
-                didScrollToFocusPost = false
+            .onChange(of: focusPostId) { _, nextFocusPostId in
+                floorAnchorController.handleFocusPostIdChanged(nextFocusPostId)
                 model.quoteJumpState.clear()
                 scrollToFocusedFloorIfNeeded(proxy: proxy, reading: reading)
             }
@@ -424,6 +398,30 @@ struct TopicScreen: View {
                 scrollToFocusedFloorIfNeeded(proxy: proxy, reading: reading)
             }
         }
+        .chogumiReplyComposerSheet(
+            composer: model.composerStore,
+            placeholder: "参与讨论…支持 BBCode 与 Bangumi 表情",
+            navigationTitle: "回复话题",
+            pollPalette: model.allowedReactions,
+            zoomNamespace: replyDockNamespace,
+            container: container,
+            onDraftTextChanged: { text in
+                model.handleDraftTextChanged(text)
+            },
+            onClearReplyTarget: {
+                model.selectReplyTarget(nil)
+            },
+            onSubmit: {
+                model.requestSubmitReply()
+            },
+            isTurnstilePresented: $model.isTurnstilePresented,
+            onTurnstileVerified: { token in
+                model.completeTurnstile(token: token)
+            },
+            onTurnstileCancel: {
+                model.cancelTurnstile()
+            }
+        )
     }
 
     // MARK: - 话题标题头与分段栏
@@ -460,6 +458,7 @@ struct TopicScreen: View {
 
                 if model.opOnly {
                     Button {
+                        floorAnchorController.cancel()
                         withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion, allowCrossFade: false)) {
                             model.opOnly = false
                         }
@@ -559,6 +558,7 @@ struct TopicScreen: View {
             Section("回复排序") {
                 ForEach(TopicSort.allCases, id: \.self) { option in
                     Button {
+                        floorAnchorController.cancel()
                         withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion, allowCrossFade: false)) {
                             model.sort = option
                         }
@@ -579,6 +579,7 @@ struct TopicScreen: View {
             Divider()
 
             Button {
+                floorAnchorController.cancel()
                 withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion, allowCrossFade: false)) {
                     model.opOnly.toggle()
                 }
@@ -645,6 +646,7 @@ struct TopicScreen: View {
     // MARK: - 交互辅助
 
     private func selectReply(item: CommentItemBo, floorNumber: Int, anchorId: Int) {
+        floorAnchorController.cancel()
         let author = userDisplayNameOf(
             username: item.creatorUsername,
             nickname: item.creatorNickname,
@@ -677,34 +679,59 @@ struct TopicScreen: View {
     }
 
     private func scrollToPost(_ targetPostId: Int, proxy: ScrollViewProxy, reading: FloorReading) {
-        guard let floorIndex = reading.floorIndexByPostMap[targetPostId],
-              reading.floors.indices.contains(floorIndex) else {
-            return
-        }
-        let thread = reading.floors[floorIndex].thread
-        let anchorId = thread.anchor.id
-        floorExpansionStore.expandRepliesIfNeededForTarget(
-            postId: targetPostId,
-            anchorId: anchorId,
-            replies: thread.replies
+        floorAnchorController.jump(
+            to: targetPostId,
+            reading: reading,
+            proxy: proxy,
+            expansionStore: floorExpansionStore
         )
-        proxy.scrollTo(anchorId, anchor: .top)
-        if targetPostId != anchorId {
-            Task { @MainActor in
-                proxy.scrollTo(targetPostId, anchor: .center)
-            }
-        }
     }
 
     private func scrollToFocusedFloorIfNeeded(proxy: ScrollViewProxy, reading: FloorReading) {
-        guard !didScrollToFocusPost,
-              let focusPostId,
-              reading.floorIndexByPostMap[focusPostId] != nil else {
-            return
+        floorAnchorController.consumeInitialFocusIfNeeded(
+            focusPostId: focusPostId,
+            reading: reading,
+            proxy: proxy,
+            expansionStore: floorExpansionStore
+        ) { focusedId in
+            model.quoteJumpState.focusDeepLink(postId: focusedId)
         }
-        didScrollToFocusPost = true
-        model.quoteJumpState.focusDeepLink(postId: focusPostId)
-        scrollToPost(focusPostId, proxy: proxy, reading: reading)
+    }
+}
+
+private struct TopicEditPostSheetModifier: ViewModifier {
+    @Bindable var model: TopicViewModel
+    let container: AppContainer
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(
+                item: $model.editingPost,
+                onDismiss: { model.cancelEditingOwnPost() }
+            ) { _ in
+                ChogumiComposerSheet(
+                    navigationTitle: "编辑回复",
+                    sourceText: $model.editPostText,
+                    placeholder: "编辑楼层正文…",
+                    submitSymbolName: "checkmark",
+                    submitAccessibilityLabel: "保存",
+                    pollPalette: model.allowedReactions,
+                    readingTextSize: container.preferences?.readingTextSize ?? .standard,
+                    isSending: model.isSavingEdit,
+                    failureNotices: container.failureNotices,
+                    onCancel: {
+                        model.cancelEditingOwnPost()
+                    },
+                    onSubmit: {
+                        model.commitEditOwnPost()
+                    }
+                )
+                .chogumiComposerSheetPresentation()
+                .environment(\.chogumiImageProvider, container.imageDataProvider)
+                .environment(\.chogumiMediaURLResolver, container.mediaURLResolver)
+                .preferredColorScheme(container.preferredColorScheme)
+                .tint(ChogumiColors.accent)
+            }
     }
 }
 
