@@ -31,7 +31,57 @@ public enum TimelineLayoutMetrics {
     public nonisolated static let skeletonRowsPerGroup: Int = 2
 }
 
-// MARK: - 10 类动态筛选（对齐网页端与成熟安卓端状态机）
+// MARK: - 动态范围（好友 / 全站）与 10 类动态筛选（对齐网页端与成熟安卓端状态机）
+
+/// 圈子「动态」频道的范围切换：已登录默认「好友动态」，游客自动落入「全站动态」（点「好友动态」时触发登录门控）。
+public enum TimelineFeedScope: String, CaseIterable, Hashable, Sendable {
+    case friends
+    case all
+
+    public nonisolated var displayLabel: String {
+        switch self {
+        case .friends: "好友动态"
+        case .all: "全站动态"
+        }
+    }
+
+    public nonisolated var queryMode: TimelineMode {
+        switch self {
+        case .friends: .friends
+        case .all: .all
+        }
+    }
+
+    /// 游客无好友动态流，统一解析为 `.all`；已登录遵循用户当前所选范围。
+    public nonisolated static func resolvedScope(
+        selected: TimelineFeedScope,
+        isAuthenticated: Bool
+    ) -> TimelineFeedScope {
+        isAuthenticated ? selected : .all
+    }
+
+    /// 左上筛选图标是否高亮：筛选了非「全部」分类，或已登录切换至「全站动态」时高亮提示当前非默认视图。
+    public nonisolated static func shouldHighlightFilterIcon(
+        effectiveScope: TimelineFeedScope,
+        filter: TimelineFilter,
+        isAuthenticated: Bool
+    ) -> Bool {
+        filter != .all || (isAuthenticated && effectiveScope != .friends)
+    }
+
+    /// 全站动态下已登录用户看到关注对象的动态时展示「好友」徽标；好友动态与游客态不重复标注。
+    public nonisolated static func showsFriendBadge(
+        for authorUid: Int,
+        effectiveScope: TimelineFeedScope,
+        isAuthenticated: Bool,
+        friendIds: Set<Int>
+    ) -> Bool {
+        isAuthenticated
+            && effectiveScope == .all
+            && authorUid > 0
+            && friendIds.contains(authorUid)
+    }
+}
 
 /// 动态页 10 类客户端筛选（剔除服务端恒为空的「天窗」）。
 public enum TimelineFilter: String, CaseIterable, Hashable, Sendable {
@@ -631,6 +681,141 @@ public enum TimelineActionFormatting {
             return trimmedText
         }
         return prefix + trimmedText
+    }
+}
+
+// MARK: - 动态详情完整内容与全量目标投影
+
+/// 单条动态详情半屏的纯展示投影：统一提取完整 BBCode 正文（不截断）与全部关联目标。
+public struct TimelineDetailContentPresentation: Equatable, Sendable {
+    public let shape: TimelineShape
+    public let verbLabel: String
+    public let batchCountText: String?
+    public let bodyBBCode: String
+    public let targets: [TimelineTargetBo]
+
+    public nonisolated init(
+        shape: TimelineShape,
+        verbLabel: String,
+        batchCountText: String?,
+        bodyBBCode: String,
+        targets: [TimelineTargetBo]
+    ) {
+        self.shape = shape
+        self.verbLabel = verbLabel
+        self.batchCountText = batchCountText
+        self.bodyBBCode = bodyBBCode
+        self.targets = targets
+    }
+
+    /// 详情页副标题：批量收藏展示 `"看过 4 部动画"`，其余展示动作动词。
+    public nonisolated var headerVerbText: String {
+        if let batchCountText, !batchCountText.isEmpty, !verbLabel.isEmpty {
+            return "\(verbLabel) \(batchCountText)"
+        }
+        return verbLabel
+    }
+
+    /// 纯文字类动态（吐槽 / 签名 / 昵称）正文在前；作品 / 批量 / 好友 / 标题卡 / 人物目标卡在前、完整评语在后。
+    public nonisolated var showsBodyBeforeTargets: Bool {
+        shape == .text || shape == .line
+    }
+
+    public nonisolated static func resolve(_ item: TimelineItemBo) -> TimelineDetailContentPresentation {
+        let presentation = TimelineItemPresentation.resolve(item)
+        let trimmedText = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        let bodyBBCode: String
+        let targets: [TimelineTargetBo]
+
+        switch presentation.shape {
+        case .subject:
+            let primaryTarget = item.targets.first(where: { $0.subject != nil }) ?? item.targets.first
+            bodyBBCode = TimelineActionFormatting.subjectQuoteText(for: item, target: primaryTarget)
+            targets = primaryTarget.map { [$0] } ?? []
+
+        case .strip:
+            bodyBBCode = trimmedText
+            targets = item.targets
+
+        case .text:
+            bodyBBCode = trimmedText
+            targets = item.targets.filter { !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+        case .titleCard:
+            if !trimmedText.isEmpty {
+                bodyBBCode = trimmedText
+            } else {
+                bodyBBCode = item.targets.first?.description.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            }
+            targets = item.targets
+
+        case .mono, .avatars:
+            bodyBBCode = trimmedText
+            targets = item.targets
+
+        case .line:
+            if !trimmedText.isEmpty {
+                bodyBBCode = trimmedText
+            } else {
+                bodyBBCode = item.targets.first?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            }
+            targets = item.targets.filter { !$0.url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+
+        return TimelineDetailContentPresentation(
+            shape: presentation.shape,
+            verbLabel: presentation.verbLabel,
+            batchCountText: presentation.batchCountText(count: item.targets.count),
+            bodyBBCode: bodyBBCode,
+            targets: targets
+        )
+    }
+
+    /// 详情页关联目标跳转卡的副行文案：
+    /// - 作品 / 批量 / 标题卡仅展示结构化进度或统计（短评 / 日志摘要已在完整 `bodyBBCode` 渲染，绝不重复截断）；
+    /// - 人物 / 好友展示脱敏简介或签名。
+    public nonisolated static func targetSubtitle(
+        for target: TimelineTargetBo,
+        shape: TimelineShape
+    ) -> String {
+        switch shape {
+        case .subject, .strip, .titleCard:
+            var parts: [String] = []
+            for segment in target.segments {
+                switch segment {
+                case .groupMembers(let count) where count > 0:
+                    parts.append(CommunityPresentation.membersCountText(count))
+                case .indexTotal(let count) where count > 0:
+                    parts.append("共 \(String(count)) 项")
+                case .episodeProgress, .progressBatch:
+                    let text = TimelineActionFormatting.segmentText(segment)
+                    if !text.isEmpty {
+                        parts.append(text)
+                    }
+                default:
+                    break
+                }
+            }
+            return MetaText.joined(parts)
+
+        case .mono, .avatars:
+            return excerptOf(target.description)
+
+        case .text, .line:
+            return ""
+        }
+    }
+
+    /// 详情页单个关联目标附带的完整 BBCode 评语：
+    /// 仅在 `.strip` 批量收藏（`item.text` 恒为空、每部作品各自持有 `collection.comment`）时返回，
+    /// 其余形态正文已收口至 `bodyBBCode` 或 `targetSubtitle`，避免重复渲染。
+    public nonisolated static func targetCommentBBCode(
+        for target: TimelineTargetBo,
+        shape: TimelineShape
+    ) -> String {
+        guard shape == .strip else { return "" }
+        return target.description.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

@@ -676,6 +676,27 @@ class CheckSharedPrimitivesTests(unittest.TestCase):
         tab_hits = check_file_content("Chogumi/Shell/NativeTabBarController.swift", "struct Stub {}\n")
         self.assertTrue(any("ChogumiRootTabBarSafeAreaPolicy" in h for h in tab_hits), tab_hits)
         self.assertTrue(any("RootTabBarSafeAreaStabilizer" in h for h in tab_hits), tab_hits)
+        self.assertTrue(any("requestRootTabRetap(for:" in h for h in tab_hits), tab_hits)
+
+    def test_requires_root_tab_retap_and_wheel_reselect_contracts(self) -> None:
+        wheel_hits = check_file_content("Packages/ChogumiKit/Sources/ChogumiUI/WheelPagerStage.swift", "struct Stub {}\n")
+        self.assertTrue(any("ChogumiRootTabRetapPolicy" in h for h in wheel_hits), wheel_hits)
+        self.assertTrue(any("isScrolledDown(for" in h for h in wheel_hits), wheel_hits)
+
+        picker_hits = check_file_content("Packages/ChogumiKit/Sources/ChogumiUI/WheelCapsulePicker.swift", "struct Stub {}\n")
+        self.assertTrue(any("onReselectCurrent" in h for h in picker_hits), picker_hits)
+
+        router_hits = check_file_content("Chogumi/Navigation/AppRouter.swift", "final class AppRouter {}\n")
+        self.assertTrue(any("RootTabRetapEvent" in h for h in router_hits), router_hits)
+        self.assertTrue(any("requestRootTabRetap(" in h for h in router_hits), router_hits)
+
+        for rel in (
+            "Chogumi/Features/Today/TodayScreen.swift",
+            "Chogumi/Features/Explore/ExploreScreen.swift",
+            "Chogumi/Features/Progress/ProgressScreen.swift",
+        ):
+            hits = check_file_content(rel, "struct Stub {}\n")
+            self.assertTrue(any("router.rootTabRetapEvent" in h for h in hits), (rel, hits))
 
 
 if __name__ == "__main__":

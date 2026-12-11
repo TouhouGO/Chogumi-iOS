@@ -27,6 +27,7 @@ public struct WheelCapsulePicker<Item: Hashable & Sendable>: View {
     public let wrapsAround: Bool
     public let externalStepProgress: Double
     public let accessibilityTitle: String
+    public let onReselectCurrent: (@MainActor () -> Void)?
     public let label: (Item) -> String
 
     @State private var continuousStep: Double
@@ -48,6 +49,7 @@ public struct WheelCapsulePicker<Item: Hashable & Sendable>: View {
         wrapsAround: Bool = true,
         externalStepProgress: Double = 0,
         accessibilityTitle: String = "切换选项",
+        onReselectCurrent: (@MainActor () -> Void)? = nil,
         label: @escaping (Item) -> String
     ) {
         self.items = items
@@ -55,6 +57,7 @@ public struct WheelCapsulePicker<Item: Hashable & Sendable>: View {
         self.wrapsAround = wrapsAround
         self.externalStepProgress = externalStepProgress.isFinite ? externalStepProgress : 0
         self.accessibilityTitle = accessibilityTitle
+        self.onReselectCurrent = onReselectCurrent
         self.label = label
         let initialIndex = Self.resolvedIndex(of: selection.wrappedValue, in: items) ?? 0
         self._continuousStep = State(initialValue: Double(initialIndex))
@@ -245,8 +248,19 @@ public struct WheelCapsulePicker<Item: Hashable & Sendable>: View {
                                         .frame(width: slotStride, height: capsuleHeight)
                                 }
 
-                                Color.clear
-                                    .frame(width: slotStride, height: capsuleHeight)
+                                if let onReselectCurrent {
+                                    Button {
+                                        onReselectCurrent()
+                                    } label: {
+                                        Color.clear
+                                            .frame(width: slotStride, height: capsuleHeight)
+                                            .contentShape(.rect)
+                                    }
+                                    .buttonStyle(.plain)
+                                } else {
+                                    Color.clear
+                                        .frame(width: slotStride, height: capsuleHeight)
+                                }
 
                                 if neighbors.next != nil {
                                     Button {
@@ -263,6 +277,15 @@ public struct WheelCapsulePicker<Item: Hashable & Sendable>: View {
                                 }
                             }
                             .frame(width: trackWidth, height: capsuleHeight)
+                        } else if let onReselectCurrent {
+                            Button {
+                                onReselectCurrent()
+                            } label: {
+                                Color.clear
+                                    .frame(width: trackWidth, height: capsuleHeight)
+                                    .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, horizontalPadding)

@@ -8,6 +8,10 @@ struct TodayScreen: View {
     let router: AppRouter
 
     @State private var viewModel: TodayViewModel
+    @State private var scrollStore = ChogumiWheelPagerScrollStore<Int>()
+    @State private var retapTracker = ChogumiRootTabRetapTracker()
+    @State private var retapRefreshGeneration: UInt64 = 0
+    @State private var retapRefreshFeedbackTick: UInt64 = 0
     #if DEBUG
     private let sessionOverride: SessionState?
     #endif
@@ -82,9 +86,19 @@ struct TodayScreen: View {
             .task {
                 await viewModel.observeWhileVisible()
             }
-            .onChange(of: effectiveSessionState, initial: true) { _, nextState in
+            .onChange(of: effectiveSessionState, initial: true) { previousState, nextState in
+                if previousState != nextState {
+                    scrollStore.resetAll()
+                    retapTracker.resetTapHistory()
+                    retapTracker.finishRefreshing()
+                }
                 viewModel.syncSessionState(nextState, showFriends: showFriendsSection)
             }
+            .onChange(of: router.rootTabRetapEvent) { _, event in
+                guard event?.tab == .today else { return }
+                handleTabRetap()
+            }
+            .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.55), trigger: retapRefreshFeedbackTick)
             .onChange(of: showFriendsSection, initial: true) { _, nextVisible in
                 viewModel.syncFriendsVisibility(nextVisible)
             }
@@ -261,6 +275,7 @@ struct TodayScreen: View {
                     .padding(.bottom, ChogumiSpacing.xl)
                 }
                 .scrollEdgeEffectStyle(.soft, for: .top)
+                .chogumiWheelPagerScrollPosition(store: scrollStore, item: 0)
                 .refreshable {
                     await viewModel.refresh()
                 }
@@ -315,6 +330,40 @@ struct TodayScreen: View {
 
     private func handleCollectionSheetCommitted() {
         viewModel.recomputeFromLocalSnapshot()
+    }
+
+    private func handleTabRetap() {
+        guard !router.isSidebarOpen,
+              viewModel.editTarget == nil,
+              case .authenticated = effectiveSessionState else {
+            return
+        }
+        let action = retapTracker.resolve(isScrolledDown: scrollStore.isScrolledDown(for: 0))
+        switch action {
+        case .ignore:
+            return
+        case .scrollToTop:
+            scrollStore.scrollToTop(for: 0, animated: true)
+        case .scrollToTopAndRefresh:
+            scrollStore.scrollToTop(for: 0, animated: true)
+            triggerTabRetapRefresh()
+        case .refresh:
+            triggerTabRetapRefresh()
+        }
+    }
+
+    private func triggerTabRetapRefresh() {
+        retapRefreshGeneration &+= 1
+        let generation = retapRefreshGeneration
+        retapRefreshFeedbackTick &+= 1
+        Task {
+            defer {
+                if retapRefreshGeneration == generation {
+                    retapTracker.finishRefreshing()
+                }
+            }
+            await viewModel.refresh()
+        }
     }
 
     private var refreshFromStage: @Sendable () async -> Void {

@@ -454,7 +454,11 @@ struct NativeTabBarControllerRepresentable: UIViewControllerRepresentable {
             guard !isSyncingFromSwiftUI else { return }
             guard let appTab = AppTab(rawValue: selectedTab.identifier) else { return }
             if previousTab?.identifier == selectedTab.identifier {
-                router.popToRoot(tab: appTab)
+                if !router.path(for: appTab).isEmpty || router.activeCareerStoryContext != nil {
+                    router.popToRoot(tab: appTab)
+                } else {
+                    router.requestRootTabRetap(for: appTab)
+                }
             } else {
                 router.selectTab(appTab)
             }

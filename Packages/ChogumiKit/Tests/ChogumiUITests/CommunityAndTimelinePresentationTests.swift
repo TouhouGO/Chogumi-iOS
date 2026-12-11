@@ -605,6 +605,276 @@ final class CommunityAndTimelinePresentationTests: XCTestCase {
         XCTAssertNil(ChogumiGroupIconView.resolveImmediatePalette(rawURL: nil, resolver: resolver, cache: cache))
     }
 
+    // MARK: - Timeline Feed Scope & Detail Full-Content Projection
+
+    func testTimelineFeedScopePolicyResolvesGuestAllLoggedInSelectionHighlightAndFriendBadge() {
+        // Guests always resolve to .all regardless of stored selection, never highlight scope, and never show friend badges.
+        XCTAssertEqual(
+            TimelineFeedScope.resolvedScope(selected: .friends, isAuthenticated: false),
+            .all
+        )
+        XCTAssertEqual(
+            TimelineFeedScope.resolvedScope(selected: .all, isAuthenticated: false),
+            .all
+        )
+        XCTAssertFalse(
+            TimelineFeedScope.shouldHighlightFilterIcon(
+                effectiveScope: .all,
+                filter: .all,
+                isAuthenticated: false
+            )
+        )
+        XCTAssertTrue(
+            TimelineFeedScope.shouldHighlightFilterIcon(
+                effectiveScope: .all,
+                filter: .status,
+                isAuthenticated: false
+            )
+        )
+        XCTAssertFalse(
+            TimelineFeedScope.showsFriendBadge(
+                for: 42,
+                effectiveScope: .all,
+                isAuthenticated: false,
+                friendIds: [42]
+            )
+        )
+
+        // Logged-in users honor selected scope, highlight icon on .all or non-.all filter, and show friend badge only in .all.
+        XCTAssertEqual(
+            TimelineFeedScope.resolvedScope(selected: .friends, isAuthenticated: true),
+            .friends
+        )
+        XCTAssertEqual(
+            TimelineFeedScope.resolvedScope(selected: .all, isAuthenticated: true),
+            .all
+        )
+        XCTAssertFalse(
+            TimelineFeedScope.shouldHighlightFilterIcon(
+                effectiveScope: .friends,
+                filter: .all,
+                isAuthenticated: true
+            )
+        )
+        XCTAssertTrue(
+            TimelineFeedScope.shouldHighlightFilterIcon(
+                effectiveScope: .all,
+                filter: .all,
+                isAuthenticated: true
+            )
+        )
+        XCTAssertTrue(
+            TimelineFeedScope.shouldHighlightFilterIcon(
+                effectiveScope: .friends,
+                filter: .collect,
+                isAuthenticated: true
+            )
+        )
+        XCTAssertFalse(
+            TimelineFeedScope.showsFriendBadge(
+                for: 42,
+                effectiveScope: .friends,
+                isAuthenticated: true,
+                friendIds: [42]
+            )
+        )
+        XCTAssertTrue(
+            TimelineFeedScope.showsFriendBadge(
+                for: 42,
+                effectiveScope: .all,
+                isAuthenticated: true,
+                friendIds: [42, 99]
+            )
+        )
+        XCTAssertFalse(
+            TimelineFeedScope.showsFriendBadge(
+                for: 7,
+                effectiveScope: .all,
+                isAuthenticated: true,
+                friendIds: [42, 99]
+            )
+        )
+        XCTAssertFalse(
+            TimelineFeedScope.showsFriendBadge(
+                for: 0,
+                effectiveScope: .all,
+                isAuthenticated: true,
+                friendIds: [0, 42]
+            )
+        )
+    }
+
+    func testTimelineDetailContentPresentationProjectsFullBodyAndAllTargets() {
+        // 1. Single subject collection with long BBCode comment in target.description (item.text empty):
+        let longComment = "[b]完结撒花[/b]\n第一段很长的短评。\n第二段带剧透 [mask]结局真神[/mask] 与第三段总结。"
+        let subjectA = SubjectBo(id: 101, type: .anime, name: "Frieren", nameCn: "葬送的芙莉莲")
+        let subjectItem = TimelineItemBo(
+            id: 1001,
+            uid: 10,
+            user: UserBo(id: 10, username: "u10", nickname: "辛美尔"),
+            cat: TimelineCategory.collect.rawValue,
+            type: 6,
+            createdAtMillis: Self.nowMillis,
+            text: "",
+            targets: [
+                TimelineTargetBo(
+                    title: "葬送的芙莉莲",
+                    url: "/subject/101",
+                    subject: subjectA,
+                    description: longComment,
+                    rating: 9
+                )
+            ]
+        )
+        let subjectDetail = TimelineDetailContentPresentation.resolve(subjectItem)
+        XCTAssertEqual(subjectDetail.shape, .subject)
+        XCTAssertEqual(subjectDetail.bodyBBCode, longComment)
+        XCTAssertEqual(subjectDetail.targets.count, 1)
+        XCTAssertFalse(subjectDetail.showsBodyBeforeTargets)
+        // Subject jump-card subtitle never repeats target.description.
+        XCTAssertEqual(
+            TimelineDetailContentPresentation.targetSubtitle(for: subjectDetail.targets[0], shape: .subject),
+            ""
+        )
+
+        // 2. Single-episode progress keeps primary subject target (avoiding redundant/empty episode card) and formats segment.
+        let epProgressItem = TimelineItemBo(
+            id: 1002,
+            uid: 10,
+            user: nil,
+            cat: TimelineCategory.progress.rawValue,
+            type: 2,
+            createdAtMillis: Self.nowMillis,
+            text: "",
+            targets: [
+                TimelineTargetBo(
+                    title: "葬送的芙莉莲",
+                    url: "/subject/101",
+                    subject: subjectA,
+                    segments: [.episodeProgress(sort: 12, name: "真正的勇者")]
+                ),
+                TimelineTargetBo(title: "", url: "/ep/9999"),
+            ]
+        )
+        let epDetail = TimelineDetailContentPresentation.resolve(epProgressItem)
+        XCTAssertEqual(epDetail.shape, .subject)
+        XCTAssertEqual(epDetail.targets.count, 1)
+        XCTAssertEqual(epDetail.targets[0].subject?.id, 101)
+        XCTAssertEqual(
+            TimelineDetailContentPresentation.targetSubtitle(for: epDetail.targets[0], shape: .subject),
+            "第 12 话 真正的勇者"
+        )
+
+        // 3. Batch subject strip preserves ALL targets AND per-target BBCode comments.
+        let subjectB = SubjectBo(id: 102, type: .anime, name: "Dungeon Meshi", nameCn: "迷宫饭")
+        let stripItem = TimelineItemBo(
+            id: 1003,
+            uid: 10,
+            user: nil,
+            cat: TimelineCategory.collect.rawValue,
+            type: 6,
+            createdAtMillis: Self.nowMillis,
+            text: "",
+            targets: [
+                TimelineTargetBo(
+                    title: "葬送的芙莉莲",
+                    url: "/subject/101",
+                    subject: subjectA,
+                    description: "  第一部评语 [b]好看[/b]  "
+                ),
+                TimelineTargetBo(
+                    title: "迷宫饭",
+                    url: "/subject/102",
+                    subject: subjectB,
+                    description: "第二部评语"
+                ),
+            ],
+            batch: true
+        )
+        let stripDetail = TimelineDetailContentPresentation.resolve(stripItem)
+        XCTAssertEqual(stripDetail.shape, .strip)
+        XCTAssertEqual(stripDetail.targets.count, 2)
+        XCTAssertEqual(stripDetail.headerVerbText, "看过 2 部动画")
+        XCTAssertEqual(
+            TimelineDetailContentPresentation.targetCommentBBCode(for: stripDetail.targets[0], shape: .strip),
+            "第一部评语 [b]好看[/b]"
+        )
+        XCTAssertEqual(
+            TimelineDetailContentPresentation.targetCommentBBCode(for: stripDetail.targets[1], shape: .strip),
+            "第二部评语"
+        )
+        XCTAssertEqual(
+            TimelineDetailContentPresentation.targetCommentBBCode(for: subjectDetail.targets[0], shape: .subject),
+            ""
+        )
+
+        // 4. Multi-friend addition preserves ALL friends and exposes cleaned sign subtitle.
+        let friendItem = TimelineItemBo(
+            id: 1004,
+            uid: 10,
+            user: nil,
+            cat: TimelineCategory.daily.rawValue,
+            type: 2,
+            createdAtMillis: Self.nowMillis,
+            text: "",
+            targets: [
+                TimelineTargetBo(title: "菲伦", url: "/user/fern", description: "魔法使"),
+                TimelineTargetBo(title: "休塔尔克", url: "/user/stark", description: "战士"),
+                TimelineTargetBo(title: "海塔", url: "/user/heiter", description: ""),
+            ]
+        )
+        let friendDetail = TimelineDetailContentPresentation.resolve(friendItem)
+        XCTAssertEqual(friendDetail.shape, .avatars)
+        XCTAssertEqual(friendDetail.targets.count, 3)
+        XCTAssertEqual(
+            TimelineDetailContentPresentation.targetSubtitle(for: friendDetail.targets[0], shape: .avatars),
+            "魔法使"
+        )
+
+        // 5. Blog titleCard lifts full summary into bodyBBCode while leaving jump card subtitle empty.
+        let blogItem = TimelineItemBo(
+            id: 1005,
+            uid: 10,
+            user: nil,
+            cat: TimelineCategory.blog.rawValue,
+            type: 0,
+            createdAtMillis: Self.nowMillis,
+            text: "",
+            targets: [
+                TimelineTargetBo(
+                    title: "年度动画总结",
+                    url: "/blog/777",
+                    description: "完整日志摘要第一段\n第二段"
+                )
+            ]
+        )
+        let blogDetail = TimelineDetailContentPresentation.resolve(blogItem)
+        XCTAssertEqual(blogDetail.shape, .titleCard)
+        XCTAssertEqual(blogDetail.bodyBBCode, "完整日志摘要第一段\n第二段")
+        XCTAssertEqual(blogDetail.targets.count, 1)
+        XCTAssertEqual(
+            TimelineDetailContentPresentation.targetSubtitle(for: blogDetail.targets[0], shape: .titleCard),
+            ""
+        )
+
+        // 6. Pure text status & line shapes show body before targets and filter empty URLs.
+        let statusItem = TimelineItemBo(
+            id: 1006,
+            uid: 10,
+            user: nil,
+            cat: TimelineCategory.status.rawValue,
+            type: 1,
+            createdAtMillis: Self.nowMillis,
+            text: "  今天天气真好  ",
+            targets: [TimelineTargetBo(title: "空链接", url: "  ")]
+        )
+        let statusDetail = TimelineDetailContentPresentation.resolve(statusItem)
+        XCTAssertEqual(statusDetail.shape, .text)
+        XCTAssertEqual(statusDetail.bodyBBCode, "今天天气真好")
+        XCTAssertTrue(statusDetail.targets.isEmpty)
+        XCTAssertTrue(statusDetail.showsBodyBeforeTargets)
+    }
+
     // MARK: - Helpers
 
     private func makeEpisodeProgressItem(

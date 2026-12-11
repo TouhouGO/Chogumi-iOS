@@ -5,18 +5,21 @@ import ChogumiUI
 import Foundation
 import Observation
 
-// MARK: - 好友动态流与详情状态模型（圈子「动态」频道唯一实现，仅保留好友动态）
+// MARK: - 好友 / 全站动态流与详情状态模型（圈子「动态」频道与个人时间线复用）
 
 @Observable
 @MainActor
 final class TimelineViewModel {
     let container: AppContainer
-    /// 非空时锁定为指定用户的公开个人时间线（`TimelineMode.user`），空时为圈子「好友动态」频道。
+    /// 非空时锁定为指定用户的公开个人时间线（`TimelineMode.user`），空时为圈子「动态」频道（好友 / 全站）。
     let userScopeUsername: String?
 
     var filter: TimelineFilter = .all
+    private(set) var feedScope: TimelineFeedScope = .friends
 
     private(set) var friendsFeed: PagedList<TimelineItemBo> = PagedList()
+    private(set) var globalFeed: PagedList<TimelineItemBo> = PagedList()
+    private(set) var friendIds: Set<Int> = []
     private(set) var scanningModes: Set<TimelineMode> = []
     private(set) var resumeAfterIds: [TimelineMode: Int64] = [:]
     private(set) var blockedUsers: BlockedUsers?
@@ -70,6 +73,8 @@ final class TimelineViewModel {
 
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var friendsFeedTask: Task<Void, Never>?
+    @ObservationIgnored private var globalFeedTask: Task<Void, Never>?
+    @ObservationIgnored private var friendsListTask: Task<Void, Never>?
     @ObservationIgnored private var blocklistTask: Task<Void, Never>?
     @ObservationIgnored private var scanTasks: [TimelineMode: Task<Void, Never>] = [:]
     @ObservationIgnored private var detailRepliesTask: Task<Void, Never>?
@@ -107,12 +112,18 @@ final class TimelineViewModel {
     init(
         previewContainer: AppContainer,
         userScopeUsername: String? = nil,
-        friendsFeed: PagedList<TimelineItemBo> = PagedList(isLoading: false)
+        feedScope: TimelineFeedScope = .friends,
+        friendsFeed: PagedList<TimelineItemBo> = PagedList(isLoading: false),
+        globalFeed: PagedList<TimelineItemBo> = PagedList(isLoading: false),
+        friendIds: Set<Int> = []
     ) {
         self.container = previewContainer
         let trimmedUser = userScopeUsername?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.userScopeUsername = (trimmedUser?.isEmpty == false) ? trimmedUser : nil
+        self.feedScope = feedScope
         self.friendsFeed = friendsFeed
+        self.globalFeed = globalFeed
+        self.friendIds = friendIds
         self.blockedUsers = BlockedUsers.none
         self.statusDraftHelper = CommentReplyDraftHelper(
             draftRepository: previewContainer.draftRepository,
@@ -128,6 +139,8 @@ final class TimelineViewModel {
 
     isolated deinit {
         friendsFeedTask?.cancel()
+        globalFeedTask?.cancel()
+        friendsListTask?.cancel()
         blocklistTask?.cancel()
         for task in scanTasks.values {
             task.cancel()
@@ -140,15 +153,38 @@ final class TimelineViewModel {
 
     // MARK: - 派生展示态
 
+    var effectiveFeedScope: TimelineFeedScope {
+        TimelineFeedScope.resolvedScope(
+            selected: feedScope,
+            isAuthenticated: container.isAuthenticated
+        )
+    }
+
     var activeQuery: TimelineQuery {
         if let userScopeUsername {
             return TimelineQuery(mode: .user, username: userScopeUsername)
         }
-        return TimelineQuery(mode: .friends)
+        return TimelineQuery(mode: effectiveFeedScope.queryMode)
     }
 
     var activeFeed: PagedList<TimelineItemBo> {
-        friendsFeed
+        if userScopeUsername != nil {
+            return friendsFeed
+        }
+        return switch effectiveFeedScope {
+        case .friends: friendsFeed
+        case .all: globalFeed
+        }
+    }
+
+    func showsFriendBadge(for authorUid: Int) -> Bool {
+        guard userScopeUsername == nil else { return false }
+        return TimelineFeedScope.showsFriendBadge(
+            for: authorUid,
+            effectiveScope: effectiveFeedScope,
+            isAuthenticated: container.isAuthenticated,
+            friendIds: friendIds
+        )
     }
 
     var isScanningActive: Bool {
@@ -157,14 +193,14 @@ final class TimelineViewModel {
 
     var isScanPausedForActive: Bool {
         TimelineScanBudget.isPaused(
-            items: friendsFeed.items,
+            items: activeFeed.items,
             filter: filter,
             resumeAfterId: resumeAfterIds[activeQuery.mode]
         )
     }
 
     var filteredActiveItems: [TimelineItemBo] {
-        friendsFeed.items.filter { filter.accepts($0) }
+        activeFeed.items.filter { filter.accepts($0) }
     }
 
     var groupedActiveUsers: [TimelineUserGroup] {
@@ -173,7 +209,9 @@ final class TimelineViewModel {
 
     var activeDetailItem: TimelineItemBo? {
         guard let detailId = detailState.id else { return nil }
-        return friendsFeed.items.first(where: { $0.id == detailId })
+        return activeFeed.items.first(where: { $0.id == detailId })
+            ?? friendsFeed.items.first(where: { $0.id == detailId })
+            ?? globalFeed.items.first(where: { $0.id == detailId })
             ?? detailFallbackItem
     }
 
@@ -219,7 +257,6 @@ final class TimelineViewModel {
             hasStarted = true
             startObservers()
         }
-        guard userScopeUsername != nil || container.isAuthenticated else { return }
         openActiveScopeIfEmpty()
         if container.isAuthenticated {
             refreshSavedStatusDraftPresence()
@@ -263,9 +300,9 @@ final class TimelineViewModel {
 
         if !container.isAuthenticated {
             closeDetail()
-            if userScopeUsername != nil {
-                openActiveScopeIfEmpty()
-            }
+            friendIds = []
+            feedScope = .friends
+            openActiveScopeIfEmpty()
             return
         }
         if let detailId = detailState.id {
@@ -280,13 +317,34 @@ final class TimelineViewModel {
         refreshSavedStatusDraftPresence()
     }
 
+    func selectFeedScope(_ nextScope: TimelineFeedScope) {
+        guard userScopeUsername == nil else { return }
+        if nextScope == .friends, !container.isAuthenticated {
+            container.makeLoginGate().run { [weak self] in
+                guard let self else { return }
+                self.applyFeedScope(.friends)
+            }
+            return
+        }
+        applyFeedScope(nextScope)
+    }
+
+    private func applyFeedScope(_ nextScope: TimelineFeedScope) {
+        let resolved = TimelineFeedScope.resolvedScope(
+            selected: nextScope,
+            isAuthenticated: container.isAuthenticated
+        )
+        guard feedScope != resolved else { return }
+        feedScope = resolved
+        resumeAfterIds.removeValue(forKey: resolved.queryMode)
+        openActiveScopeIfEmpty()
+    }
+
     func selectFilter(_ nextFilter: TimelineFilter) {
         guard filter != nextFilter else { return }
         filter = nextFilter
         resumeAfterIds.removeAll()
-        if userScopeUsername != nil || container.isAuthenticated {
-            scanIfNoneListed(query: activeQuery)
-        }
+        scanIfNoneListed(query: activeQuery)
     }
 
     // MARK: - 加载、刷新、扫描续取与删除
@@ -295,7 +353,6 @@ final class TimelineViewModel {
         #if DEBUG
         if isPreviewFixture { return }
         #endif
-        guard userScopeUsername != nil || container.isAuthenticated else { return }
         let query = activeQuery
         let repo = container.timelineRepository
         Task { [weak self] in
@@ -424,14 +481,17 @@ final class TimelineViewModel {
                 guard let self else { return }
                 switch outcome {
                 case .success:
-                    let beforeCount = self.friendsFeed.items.count
-                    if beforeCount > 0 {
+                    let beforeActiveCount = self.activeFeed.items.count
+                    if !self.friendsFeed.items.isEmpty {
                         self.friendsFeed.items.removeAll { $0.id == target.id }
+                    }
+                    if !self.globalFeed.items.isEmpty {
+                        self.globalFeed.items.removeAll { $0.id == target.id }
                     }
                     self.lastDeletedItemId = target.id
                     if self.deletingTargetId == target.id {
                         self.deletingTargetId = nil
-                        if self.friendsFeed.items.count != beforeCount {
+                        if self.activeFeed.items.count != beforeActiveCount {
                             self.deleteCommitVersion &+= 1
                         }
                     }
@@ -654,6 +714,22 @@ final class TimelineViewModel {
 
     func selectDetailReplyTarget(_ target: ReaderReplyTarget?) {
         guard !detailReplyComposer.isSending, let timelineId = detailState.id else { return }
+        if let target, !container.isAuthenticated {
+            let sessionGen = detailSessionGeneration
+            container.makeLoginGate().run { [weak self] in
+                guard let self,
+                      self.detailSessionGeneration == sessionGen,
+                      self.detailState.id == timelineId else {
+                    return
+                }
+                self.applyDetailReplyTarget(target, timelineId: timelineId)
+            }
+            return
+        }
+        applyDetailReplyTarget(target, timelineId: timelineId)
+    }
+
+    private func applyDetailReplyTarget(_ target: ReaderReplyTarget?, timelineId: Int64) {
         if target == detailReplyComposer.replyTarget {
             if target != nil {
                 detailReplyComposer.isExpanded = true
@@ -847,25 +923,41 @@ final class TimelineViewModel {
     private func startObservers() {
         let timelineRepo = container.timelineRepository
         let blockRepo = container.blocklistRepository
-        let query = activeQuery
 
-        friendsFeedTask = Task { [weak self] in
-            let stream = timelineRepo.observe(query)
-            for await next in stream {
-                guard let self, !Task.isCancelled else { break }
-                let committedDelete: Bool
-                if let pendingId = self.deletingTargetId,
-                   self.friendsFeed.items.contains(where: { $0.id == pendingId }),
-                   !next.items.contains(where: { $0.id == pendingId }) {
-                    self.deletingTargetId = nil
-                    self.lastDeletedItemId = pendingId
-                    committedDelete = true
-                } else {
-                    committedDelete = false
+        if let userScopeUsername {
+            let query = TimelineQuery(mode: .user, username: userScopeUsername)
+            friendsFeedTask = Task { [weak self] in
+                let stream = timelineRepo.observe(query)
+                for await next in stream {
+                    guard let self, !Task.isCancelled else { break }
+                    self.applyFeedUpdate(next, isGlobal: false)
                 }
-                self.friendsFeed = next
-                if committedDelete {
-                    self.deleteCommitVersion &+= 1
+            }
+        } else {
+            friendsFeedTask = Task { [weak self] in
+                let stream = timelineRepo.observe(TimelineQuery(mode: .friends))
+                for await next in stream {
+                    guard let self, !Task.isCancelled else { break }
+                    self.applyFeedUpdate(next, isGlobal: false)
+                }
+            }
+
+            globalFeedTask = Task { [weak self] in
+                let stream = timelineRepo.observe(TimelineQuery(mode: .all))
+                for await next in stream {
+                    guard let self, !Task.isCancelled else { break }
+                    self.applyFeedUpdate(next, isGlobal: true)
+                }
+            }
+
+            friendsListTask = Task { [weak self] in
+                let stream = self?.container.friendsRepository.changes()
+                guard let stream else { return }
+                for await next in stream {
+                    guard let self, !Task.isCancelled else { break }
+                    if self.friendIds != next.ids {
+                        self.friendIds = next.ids
+                    }
                 }
             }
         }
@@ -878,6 +970,30 @@ final class TimelineViewModel {
                     self.blockedUsers = next
                 }
             }
+        }
+    }
+
+    private func applyFeedUpdate(_ next: PagedList<TimelineItemBo>, isGlobal: Bool) {
+        let isActiveTarget = (userScopeUsername == nil && effectiveFeedScope == .all) == isGlobal
+        let previousItems = isGlobal ? globalFeed.items : friendsFeed.items
+        let committedDelete: Bool
+        if isActiveTarget,
+           let pendingId = deletingTargetId,
+           previousItems.contains(where: { $0.id == pendingId }),
+           !next.items.contains(where: { $0.id == pendingId }) {
+            deletingTargetId = nil
+            lastDeletedItemId = pendingId
+            committedDelete = true
+        } else {
+            committedDelete = false
+        }
+        if isGlobal {
+            globalFeed = next
+        } else {
+            friendsFeed = next
+        }
+        if committedDelete {
+            deleteCommitVersion &+= 1
         }
     }
 

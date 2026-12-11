@@ -19,6 +19,9 @@ struct ExploreScreen: View {
     @State private var viewModel: ExploreViewModel
     @State private var arranger: ExploreArranger
     @State private var scrollStore = ChogumiWheelPagerScrollStore<SubjectType>()
+    @State private var retapTracker = ChogumiRootTabRetapTracker()
+    @State private var retapRefreshGeneration: UInt64 = 0
+    @State private var retapRefreshFeedbackTick: UInt64 = 0
     @State private var lastVisibilityGeneration: UInt64?
     @State private var domainWheelController: ChogumiWheelSwipeController<SubjectType>
     @State private var editingCollectionTarget: CollectionEditTarget?
@@ -135,7 +138,8 @@ struct ExploreScreen: View {
                         selectDomain(nextType)
                     },
                     externalStepProgress: domainWheelController.wheelSwipeProgress,
-                    accessibilityTitle: "探索作品分类"
+                    accessibilityTitle: "探索作品分类",
+                    onReselectCurrent: handleActiveDomainRetap
                 ) { type in
                     type.displayName
                 }
@@ -235,6 +239,11 @@ struct ExploreScreen: View {
                 }
             }
         }
+        .onChange(of: router.rootTabRetapEvent) { _, event in
+            guard event?.tab == .explore else { return }
+            handleActiveDomainRetap()
+        }
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.55), trigger: retapRefreshFeedbackTick)
     }
 
     // MARK: - 单类浏览舞台（全幅沉浸影院头图 + 单排控制台 + 全部模块）
@@ -456,6 +465,45 @@ struct ExploreScreen: View {
         viewModel.selectType(type)
         router.exploreSelectedType = viewModel.selectedType
         domainWheelController.syncExternalSelection(viewModel.selectedType)
+        retapTracker.resetTapHistory()
+        retapTracker.finishRefreshing()
+    }
+
+    private func handleActiveDomainRetap() {
+        guard !arranger.isActive,
+              !router.isSidebarOpen,
+              editingCollectionTarget == nil,
+              arranger.editor == nil,
+              !arranger.isAddSheetPresented else {
+            return
+        }
+        let activeType = viewModel.selectedType
+        let action = retapTracker.resolve(isScrolledDown: scrollStore.isScrolledDown(for: activeType))
+        switch action {
+        case .ignore:
+            return
+        case .scrollToTop:
+            scrollStore.scrollToTop(for: activeType, animated: true)
+        case .scrollToTopAndRefresh:
+            scrollStore.scrollToTop(for: activeType, animated: true)
+            triggerActiveDomainRefresh()
+        case .refresh:
+            triggerActiveDomainRefresh()
+        }
+    }
+
+    private func triggerActiveDomainRefresh() {
+        retapRefreshGeneration &+= 1
+        let generation = retapRefreshGeneration
+        retapRefreshFeedbackTick &+= 1
+        Task {
+            defer {
+                if retapRefreshGeneration == generation {
+                    retapTracker.finishRefreshing()
+                }
+            }
+            await viewModel.refreshCurrentType()
+        }
     }
 
     private func enterArrangeMode() {

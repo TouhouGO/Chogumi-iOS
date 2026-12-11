@@ -15,6 +15,9 @@ struct CircleScreen: View {
     @State private var topicComposer: GroupTopicComposerModel
     @State private var wheelController: ChogumiWheelSwipeController<CircleChannel>
     @State private var scrollStore = ChogumiWheelPagerScrollStore<CircleChannel>()
+    @State private var retapTracker = ChogumiRootTabRetapTracker()
+    @State private var retapRefreshGeneration: UInt64 = 0
+    @State private var retapRefreshFeedbackTick: UInt64 = 0
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -110,7 +113,8 @@ struct CircleScreen: View {
                         circleModel.activeChannel = nextChannel
                     },
                     externalStepProgress: wheelController.wheelSwipeProgress,
-                    accessibilityTitle: "圈子频道"
+                    accessibilityTitle: "圈子频道",
+                    onReselectCurrent: handleActiveChannelRetap
                 ) { channel in
                     channel.displayLabel
                 }
@@ -162,8 +166,15 @@ struct CircleScreen: View {
             handleDetachedComposeRequest()
         }
         .onChange(of: circleModel.activeChannel) { _, nextChannel in
+            retapTracker.resetTapHistory()
+            retapTracker.finishRefreshing()
             activateChannel(nextChannel)
         }
+        .onChange(of: router.rootTabRetapEvent) { _, event in
+            guard event?.tab == .circle else { return }
+            handleActiveChannelRetap()
+        }
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.55), trigger: retapRefreshFeedbackTick)
         .onChange(of: circleModel.orderedMyGroups) { _, _ in
             syncAvailableGroupsToComposer()
         }
@@ -191,27 +202,58 @@ struct CircleScreen: View {
     private var leadingFilterButton: some View {
         switch circleModel.activeChannel {
         case .timeline:
-            if container.isAuthenticated {
-                let isFiltered = timelineModel.filter != .all
-                Menu {
+            let effectiveScope = timelineModel.effectiveFeedScope
+            let isFiltered = TimelineFeedScope.shouldHighlightFilterIcon(
+                effectiveScope: effectiveScope,
+                filter: timelineModel.filter,
+                isAuthenticated: container.isAuthenticated
+            )
+            Menu {
+                Section {
+                    Picker("动态范围", selection: Binding(
+                        get: { timelineModel.effectiveFeedScope },
+                        set: { nextScope in
+                            let willSwitchImmediately = nextScope == .all || container.isAuthenticated
+                            withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion, allowCrossFade: false)) {
+                                timelineModel.selectFeedScope(nextScope)
+                            }
+                            if willSwitchImmediately {
+                                scrollStore.scrollToTop(for: .timeline, animated: false)
+                                retapTracker.resetTapHistory()
+                            }
+                        }
+                    )) {
+                        ForEach(TimelineFeedScope.allCases, id: \.self) { scope in
+                            Text(verbatim: scope.displayLabel).tag(scope)
+                        }
+                    }
+                } header: {
+                    Text(verbatim: "动态范围")
+                }
+
+                Section {
                     Picker("动态分类", selection: Binding(
                         get: { timelineModel.filter },
                         set: { nextFilter in
                             withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion, allowCrossFade: false)) {
                                 timelineModel.selectFilter(nextFilter)
                             }
+                            scrollStore.scrollToTop(for: .timeline, animated: false)
+                            retapTracker.resetTapHistory()
                         }
                     )) {
                         ForEach(TimelineFilter.allCases, id: \.self) { category in
                             Text(verbatim: category.displayLabel).tag(category)
                         }
                     }
-                } label: {
-                    Image(systemName: "line.3.horizontal.decrease")
-                        .foregroundStyle(isFiltered ? ChogumiColors.accent : ChogumiColors.inkPrimary)
+                } header: {
+                    Text(verbatim: "动态分类")
                 }
-                .accessibilityLabel(Text(verbatim: "筛选动态：\(timelineModel.filter.displayLabel)"))
+            } label: {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .foregroundStyle(isFiltered ? ChogumiColors.accent : ChogumiColors.inkPrimary)
             }
+            .accessibilityLabel(Text(verbatim: "筛选动态：\(effectiveScope.displayLabel)，\(timelineModel.filter.displayLabel)"))
 
         case .rakuen:
             let isFiltered = circleModel.rakuenFilter != .all
@@ -294,9 +336,56 @@ struct CircleScreen: View {
 
     private func applyPendingChannelIfNeeded() {
         guard let target = router.consumePendingCircleChannel() else { return }
+        if target == .timeline, container.isAuthenticated {
+            timelineModel.selectFeedScope(.friends)
+        }
         wheelController.syncExternalSelection(target)
         circleModel.activeChannel = target
         activateChannel(target)
+    }
+
+    private func handleActiveChannelRetap() {
+        guard !router.isSidebarOpen,
+              !timelineModel.isDetailPresented,
+              !timelineModel.isStatusComposerPresented,
+              !topicComposer.isPresented else {
+            return
+        }
+        let activeChannel = circleModel.activeChannel
+        let action = retapTracker.resolve(isScrolledDown: scrollStore.isScrolledDown(for: activeChannel))
+        switch action {
+        case .ignore:
+            return
+        case .scrollToTop:
+            scrollStore.scrollToTop(for: activeChannel, animated: true)
+        case .scrollToTopAndRefresh:
+            scrollStore.scrollToTop(for: activeChannel, animated: true)
+            triggerActiveChannelRefresh(for: activeChannel)
+        case .refresh:
+            triggerActiveChannelRefresh(for: activeChannel)
+        }
+    }
+
+    private func triggerActiveChannelRefresh(for channel: CircleChannel) {
+        retapRefreshGeneration &+= 1
+        let generation = retapRefreshGeneration
+        retapRefreshFeedbackTick &+= 1
+        let activeRakuenFilter = circleModel.rakuenFilter
+        Task {
+            defer {
+                if retapRefreshGeneration == generation {
+                    retapTracker.finishRefreshing()
+                }
+            }
+            switch channel {
+            case .timeline:
+                await timelineModel.refreshActive()
+            case .groups:
+                await circleModel.refreshGroups()
+            case .rakuen:
+                await circleModel.refreshRakuen(filter: activeRakuenFilter)
+            }
+        }
     }
 
     private func syncAvailableGroupsToComposer() {
