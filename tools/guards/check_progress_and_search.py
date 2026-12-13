@@ -46,6 +46,9 @@ FILE_CONTRACTS: dict[str, dict[str, list[tuple[str, str]]]] = {
             ("retractsBeforeDismiss: true", "ProgressScreen inline search dock must retract its capsule before dismissing"),
             (".scrollEdgeEffectHidden(", "ProgressScreen scroll stages must hide bottom `UIScrollEdgeEffect` blur curtain while inline search is active"),
             ("ChogumiMotion.tapPlace", "ProgressScreen active slot must animate filter/sort/search/removal item reflows via `ChogumiMotion.tapPlace`"),
+            ('"列表显示短评"', "ProgressScreen options menu must expose the shared `列表显示短评` toggle"),
+            ("container.selectShowListComments(", "ProgressScreen options menu must update shared `showListComments` synchronously"),
+            (".withListCommentsVisible(", "ProgressScreen list cards must gate Option B comment excerpt on shared `showListComments`"),
         ],
         "forbid": [
             ("UIPanGestureRecognizer", "ProgressScreen must not define a second pan-gesture pager outside `WheelPagerStage.swift`"),
@@ -74,7 +77,9 @@ FILE_CONTRACTS: dict[str, dict[str, list[tuple[str, str]]]] = {
         "require": [
             ("presentation.title", "EditorialProgressCardView must render card title directly"),
             ("presentation.ratingBadgeText", "EditorialProgressCardView preserves personal rating on title line"),
+            ("presentation.commentExcerpt", "EditorialProgressCardView must render Option B quiet 1-line comment excerpt when present"),
             (".chogumiCardZoomSource(", "EditorialProgressCardView must attach discrete card-zoom source before subjectCollectionContextMenu"),
+            ("commentPreview:", "EditorialProgressCardView must wire commentPreview into subjectCollectionContextMenu"),
         ],
         "forbid": [
             ("已播未看", "Progress list cards must not display aired-unwatched text"),
@@ -84,13 +89,20 @@ FILE_CONTRACTS: dict[str, dict[str, list[tuple[str, str]]]] = {
         "require": [
             (".chogumiCardZoomTouchScope(", "ProgressPosterGridCellView must attach discrete card-zoom touch scope before subjectCollectionContextMenu"),
             (".chogumiCardZoomPosterAnchor(", "ProgressPosterGridCellView must anchor matchedTransitionSource on its opaque SubjectPoster"),
+            ("commentPreview:", "ProgressPosterGridCellView must wire commentPreview into subjectCollectionContextMenu"),
         ],
-        "forbid": [],
+        "forbid": [
+            ('"text.quote"', "ProgressPosterGridView must stay 100% pure with zero quote badges"),
+            ('"quote.bubble"', "ProgressPosterGridView must stay 100% pure with zero quote badges"),
+        ],
     },
     "Packages/ChogumiKit/Sources/ChogumiUI/ProgressPresentation.swift": {
         "require": [
             ("searchQuery: String", "ProgressPresentation must accept inline `searchQuery`"),
             ("CollectionSearchMatcher.matches", "ProgressPresentation must reuse `CollectionSearchMatcher.matches`"),
+            ("public let commentExcerpt: String?", "ProgressCardPresentation must carry Option B commentExcerpt"),
+            ("public static func listCommentExcerpt(", "ProgressPresentation must normalize and gate list comment excerpts via `listCommentExcerpt`"),
+            ("public func withListCommentsVisible(", "ProgressCardPresentation must support gating commentExcerpt via `withListCommentsVisible`"),
         ],
         "forbid": [
             ("已播未看", "ProgressPresentation must not build eyebrow aired-unwatched strings for list cards"),

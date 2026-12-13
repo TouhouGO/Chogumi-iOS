@@ -334,6 +334,38 @@ class CheckProfileSuiteTests(unittest.TestCase):
         self.assertTrue(any(".chogumiCardZoomPosterAnchor(" in h for h in hits), hits)
         self.assertTrue(any(".chogumiCardZoomTouchScope(" in h for h in hits), hits)
 
+    def test_collections_option3_guards_require_list_mode_preview_and_pure_grid(self) -> None:
+        bad_grid = """
+        struct UserCollectionsScreen: View {
+            func subjectPosterCell() -> some View {
+                Image(systemName: "text.quote")
+                Text(verbatim: "查看短评")
+            }
+        }
+        """
+        col_hits = check_file_content("Chogumi/Features/Profile/UserCollectionsScreen.swift", bad_grid)
+        self.assertTrue(any("UserCollectionsViewMode" in h for h in col_hits), col_hits)
+        self.assertTrue(any("UserCollectionListRowPresentation" in h for h in col_hits), col_hits)
+        self.assertTrue(any("collectionListPosterSize" in h for h in col_hits), col_hits)
+        self.assertTrue(any("ToolbarItemGroup(placement: .topBarTrailing)" in h for h in col_hits), col_hits)
+        self.assertTrue(any("列表显示短评" in h for h in col_hits), col_hits)
+        self.assertTrue(any("container.selectShowListComments(" in h for h in col_hits), col_hits)
+        self.assertTrue(any("commentPreview:" in h for h in col_hits), col_hits)
+        self.assertTrue(any("subjectPosterCell` grid must remain 100% pure" in h for h in col_hits), col_hits)
+        self.assertTrue(any("查看短评" in h for h in col_hits), col_hits)
+
+        poster_hits = check_file_content("Packages/ChogumiKit/Sources/ChogumiUI/SubjectPoster.swift", "struct Empty {}")
+        self.assertTrue(any("SubjectCollectionCommentPreview:" in h for h in poster_hits), poster_hits)
+        self.assertTrue(any("SubjectCollectionCommentPreviewCard: View" in h for h in poster_hits), poster_hits)
+        self.assertTrue(any("ChogumiColors.elevated" in h for h in poster_hits), poster_hits)
+
+        sheet_hits = check_file_content(
+            "Chogumi/Features/Shared/CollectionEditSheet.swift",
+            'Button("查看短评") {}',
+        )
+        self.assertTrue(any("commentPreview:" in h for h in sheet_hits), sheet_hits)
+        self.assertTrue(any("查看短评" in h for h in sheet_hits), sheet_hits)
+
     def test_real_profile_suite_passes_zero_violations(self) -> None:
         self.assertEqual(run(), [])
 

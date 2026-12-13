@@ -167,12 +167,18 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
     ],
     "Chogumi/Features/SubjectDetail/SubjectPeopleScreen.swift": [
         (".scrollEdgeEffectStyle(.soft, for: .top)", "SubjectPeopleScreen must enable soft feathered top scroll edge blur"),
+        ("MonoPresentation.uniqueSubjectVoiceActors(", "SubjectPeopleScreen must deduplicate character CVs via MonoPresentation.uniqueSubjectVoiceActors"),
+        ("MonoPresentation.subjectVoiceActorBadgeText(", "SubjectPeopleScreen CV +N label must derive from MonoPresentation.subjectVoiceActorBadgeText"),
+        ("Menu {", "SubjectPeopleScreen multi-CV row must mount native SwiftUI Menu on the existing CV +N label"),
+        ("sourceSubjectId: subjectId", "SubjectPeopleScreen character taps must forward sourceSubjectId: subjectId so originating work CV pins first"),
     ],
     "Chogumi/Features/SubjectDetail/SubjectStatsScreen.swift": [
         (".scrollEdgeEffectStyle(.soft, for: .top)", "SubjectStatsScreen must enable soft feathered top scroll edge blur"),
     ],
     "Chogumi/Features/Mono/MonoViewModel.swift": [
         ("FloorReadingCache(", "MonoViewModel must cache commentReading via FloorReadingCache instead of recomputing on every body evaluation"),
+        ("preferredSubjectId: sourceSubjectId", "MonoViewModel must pass sourceSubjectId to MonoPresentation.heroPresentation so originating work CV pins first"),
+        ("isVoiceActorsSheetPresented", "MonoViewModel must manage multi-VA sheet presentation via isVoiceActorsSheetPresented"),
     ],
     "Chogumi/Features/Mono/MonoScreen.swift": [
         ("ChogumiTypography.navigationTitle", "MonoScreen principal title must use canonical ChogumiTypography.navigationTitle"),
@@ -180,12 +186,19 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         (".commentModerationHost(", "MonoScreen must host screen-level comment moderation via .commentModerationHost"),
         (".commentReactionUsersHost(", "MonoScreen must host screen-level ReactionUsersSheet via .commentReactionUsersHost"),
         ("onShowReactionUsers:", "MonoScreen must wire onShowReactionUsers: into MonoCommentsSectionView"),
+        ("MonoVoiceActorsSheet(", "MonoScreen must host native MonoVoiceActorsSheet for multi-VA characters"),
+        ("isVoiceActorsSheetPresented", "MonoScreen must bind MonoVoiceActorsSheet to model.isVoiceActorsSheetPresented"),
+        ("sourceSubjectId:", "MonoScreen must accept optional sourceSubjectId for originating-work CV prioritization"),
     ],
     "Chogumi/Features/Mono/MonoSecondaryViewsAndSheets.swift": [
         ("surface: .mono(", "MonoCommentsSectionView floors must pass surface: .mono(...)"),
         ("onModerate:", "MonoCommentsSectionView floors must wire onModerate: to the shared CommentModerationController"),
         ("onShowReactionUsers:", "MonoCommentsSectionView floors must forward onShowReactionUsers:"),
         ("ForEach(displayed,", "MonoCommentsSectionView LazyVStack must iterate displayed directly with constant single-view rows"),
+        ("struct MonoVoiceActorsSheet:", "MonoSecondaryViewsAndSheets must define native medium-detent MonoVoiceActorsSheet"),
+        (".presentationDetents([.medium, .large])", "MonoVoiceActorsSheet must present at [.medium, .large] detents"),
+        (".presentationDragIndicator(.visible)", "MonoVoiceActorsSheet must display a visible drag indicator"),
+        ("actor.isOriginatingWork", "MonoVoiceActorsSheet must highlight originating work voice actor when preferredSubjectId matched"),
     ],
     "Chogumi/Features/Community/TimelineDetailSheetView.swift": [
         (".chogumiReplyComposerSheet(", "TimelineDetailSheetView must host reply composer sheet outside ScrollView.safeAreaInset via .chogumiReplyComposerSheet"),

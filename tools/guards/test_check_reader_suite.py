@@ -591,6 +591,44 @@ class CheckReaderSuiteTests(unittest.TestCase):
         )
         self.assertTrue(any("commentsList\\.items\\.enumerated" in h for h in sc_hits), sc_hits)
 
+    def test_guards_subject_people_multi_cv_menu_and_mono_voice_actors_sheet(self) -> None:
+        bad_people = """
+        struct SubjectPeopleScreen {
+            var body: some View {
+                ScrollView(.vertical) { EmptyView() }
+                    .scrollEdgeEffectStyle(.soft, for: .top)
+            }
+        }
+        """
+        people_hits = check_file_content("Chogumi/Features/SubjectDetail/SubjectPeopleScreen.swift", bad_people)
+        for token in (
+            "MonoPresentation.uniqueSubjectVoiceActors(",
+            "MonoPresentation.subjectVoiceActorBadgeText(",
+            "Menu {",
+            "sourceSubjectId: subjectId",
+        ):
+            self.assertTrue(any(token in h for h in people_hits), (token, people_hits))
+
+        bad_mono_vm = "final class MonoViewModel { let cache = FloorReadingCache(firstIsPost: false) }\n"
+        vm_hits = check_file_content("Chogumi/Features/Mono/MonoViewModel.swift", bad_mono_vm)
+        self.assertTrue(any("preferredSubjectId: sourceSubjectId" in h for h in vm_hits), vm_hits)
+        self.assertTrue(any("isVoiceActorsSheetPresented" in h for h in vm_hits), vm_hits)
+
+        bad_mono_screen = "struct MonoScreen { var body: some View { EmptyView() } }\n"
+        screen_hits = check_file_content("Chogumi/Features/Mono/MonoScreen.swift", bad_mono_screen)
+        for token in ("MonoVoiceActorsSheet(", "isVoiceActorsSheetPresented", "sourceSubjectId:"):
+            self.assertTrue(any(token in h for h in screen_hits), (token, screen_hits))
+
+        bad_mono_sheets = "struct MonoSecondary { var body: some View { EmptyView() } }\n"
+        sheet_hits = check_file_content("Chogumi/Features/Mono/MonoSecondaryViewsAndSheets.swift", bad_mono_sheets)
+        for token in (
+            "struct MonoVoiceActorsSheet:",
+            ".presentationDetents([.medium, .large])",
+            ".presentationDragIndicator(.visible)",
+            "actor.isOriginatingWork",
+        ):
+            self.assertTrue(any(token in h for h in sheet_hits), (token, sheet_hits))
+
 
 if __name__ == "__main__":
     unittest.main()

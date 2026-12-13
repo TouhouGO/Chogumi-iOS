@@ -6,7 +6,8 @@ import SwiftUI
 /// - `16pt` 连续曲率圆角表面（`ChogumiColors.elevated` + 发丝描边，`12pt` 内边距，`72×102pt` 同心圆角 `8pt` 海报）；
 /// - 顶行：作品标题 + 右侧个人评分徽标（不展示类型、年份、已播未看眉栏）；
 /// - 中段：共享六档 `EpisodeProgressGauge` 或书籍双轨 `BookDualProgressGauge`；
-/// - 底栏：左侧无逗号 `collectionProgressLabel` + 右侧恒定 `90×28pt` 动作槽位，外层解耦挂载长按收藏上下文菜单。
+/// - 底栏：左侧无逗号 `collectionProgressLabel` + 右侧恒定 `90×28pt` 动作槽位，外层解耦挂载长按收藏上下文菜单；
+/// - 底部可选：当共享 `showListComments` 开启且条目存在短评时，在卡片底部无框呈现 1 行静默短评摘录，零位移影响主内容与打卡控件。
 struct EditorialProgressCardView: View {
     let item: UserCollectionBo
     let presentation: ProgressCardPresentation
@@ -23,32 +24,60 @@ struct EditorialProgressCardView: View {
 
     var body: some View {
         let cardShape = ChogumiCornerShape(radius: ProgressLayoutMetrics.listCardCornerRadius)
+        let commentPreview = SubjectCollectionCommentPreview.make(
+            for: item,
+            coverQuality: coverQuality,
+            nowMillis: container.appTime.nowMillis
+        )
 
-        ZStack(alignment: .bottomTrailing) {
-            Button(action: onOpenSubject) {
-                EditorialProgressCardMainContent(
-                    coverURL: item.subject?.coverURL,
-                    coverQuality: coverQuality,
-                    presentation: presentation
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .bottomTrailing) {
+                Button(action: onOpenSubject) {
+                    EditorialProgressCardMainContent(
+                        coverURL: item.subject?.coverURL,
+                        coverQuality: coverQuality,
+                        presentation: presentation
+                    )
+                }
+                .buttonStyle(.plain)
+
+                EditorialProgressCardInteractiveSlot(
+                    presentation: presentation,
+                    onAdvance: {
+                        ChogumiPushZoomRegistry.shared.clearTouchDown()
+                        onAdvance()
+                    },
+                    onMarkFinished: {
+                        ChogumiPushZoomRegistry.shared.clearTouchDown()
+                        onMarkFinished()
+                    },
+                    onStartDoing: {
+                        ChogumiPushZoomRegistry.shared.clearTouchDown()
+                        onStartDoing()
+                    }
                 )
             }
-            .buttonStyle(.plain)
 
-            EditorialProgressCardInteractiveSlot(
-                presentation: presentation,
-                onAdvance: {
-                    ChogumiPushZoomRegistry.shared.clearTouchDown()
-                    onAdvance()
-                },
-                onMarkFinished: {
-                    ChogumiPushZoomRegistry.shared.clearTouchDown()
-                    onMarkFinished()
-                },
-                onStartDoing: {
-                    ChogumiPushZoomRegistry.shared.clearTouchDown()
-                    onStartDoing()
+            if let commentExcerpt = presentation.commentExcerpt {
+                Button(action: onOpenSubject) {
+                    VStack(alignment: .leading, spacing: ChogumiSpacing.xs) {
+                        Rectangle()
+                            .fill(ChogumiColors.strokeSubtle)
+                            .frame(height: ChogumiControlMetrics.strokeHairlineWidth)
+                            .accessibilityHidden(true)
+
+                        Text(verbatim: commentExcerpt)
+                            .font(ChogumiTypography.badge)
+                            .foregroundStyle(ChogumiColors.inkTertiary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(.horizontal, ProgressLayoutMetrics.listCardPadding)
+                    .padding(.bottom, ProgressLayoutMetrics.listCardPadding)
+                    .contentShape(.rect)
                 }
-            )
+                .buttonStyle(.plain)
+            }
         }
         .background {
             cardShape
@@ -72,6 +101,7 @@ struct EditorialProgressCardView: View {
             currentCollectionType: currentCollectionType,
             origin: markOrigin,
             cornerRadius: ProgressLayoutMetrics.listCardCornerRadius,
+            commentPreview: commentPreview,
             container: container,
             router: router,
             onOpenDetail: onOpenSubject,

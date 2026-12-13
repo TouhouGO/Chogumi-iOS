@@ -157,6 +157,7 @@ class CheckProgressAndSearchTests(unittest.TestCase):
             "  var body: some View {\n"
             "    ChogumiWheelPagerStage()\n"
             "    WheelCapsulePicker()\n"
+            '    let _ = ("列表显示短评", container.selectShowListComments(true), card.withListCommentsVisible(true))\n'
             "    let _ = ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion, allowCrossFade: false)\n"
             "    ScrollView(.vertical) {}.scrollEdgeEffectHidden(router.isProgressSearchActive, for: .bottom)\n"
             "    .safeAreaInset(edge: .bottom, spacing: 0) {\n"
@@ -185,14 +186,24 @@ class CheckProgressAndSearchTests(unittest.TestCase):
         sk_hits = check_file_contract("Chogumi/Features/Progress/ProgressSkeletonViews.swift", bad_skeleton)
         self.assertTrue(any(".scrollEdgeEffectHidden(" in h for h in sk_hits), sk_hits)
 
-        bad_grid = "struct ProgressPosterGridView: View { var body: some View { EmptyView() } }\n"
+        bad_grid = 'struct ProgressPosterGridView: View { var body: some View { Image(systemName: "text.quote") } }\n'
         grid_hits = check_file_contract("Chogumi/Features/Progress/ProgressPosterGridView.swift", bad_grid)
         self.assertTrue(any(".chogumiCardZoomTouchScope(" in h for h in grid_hits), grid_hits)
         self.assertTrue(any(".chogumiCardZoomPosterAnchor(" in h for h in grid_hits), grid_hits)
+        self.assertTrue(any("commentPreview:" in h for h in grid_hits), grid_hits)
+        self.assertTrue(any("text.quote" in h for h in grid_hits), grid_hits)
 
         bad_card = "struct EditorialProgressCardView: View { var body: some View { Text(presentation.title); Text(presentation.ratingBadgeText ?? \"\") } }\n"
         card_hits = check_file_contract("Chogumi/Features/Progress/EditorialProgressCardView.swift", bad_card)
         self.assertTrue(any(".chogumiCardZoomSource(" in h for h in card_hits), card_hits)
+        self.assertTrue(any("presentation.commentExcerpt" in h for h in card_hits), card_hits)
+        self.assertTrue(any("commentPreview:" in h for h in card_hits), card_hits)
+
+        bad_pres = "public struct ProgressCardPresentation {}"
+        pres_hits = check_file_contract("Packages/ChogumiKit/Sources/ChogumiUI/ProgressPresentation.swift", bad_pres)
+        self.assertTrue(any("commentExcerpt: String?" in h for h in pres_hits), pres_hits)
+        self.assertTrue(any("listCommentExcerpt(" in h for h in pres_hits), pres_hits)
+        self.assertTrue(any("withListCommentsVisible(" in h for h in pres_hits), pres_hits)
 
     def test_locks_search_toolbar_single_trailing_button_and_unclipped_badge_orb(self) -> None:
         bad_search = (

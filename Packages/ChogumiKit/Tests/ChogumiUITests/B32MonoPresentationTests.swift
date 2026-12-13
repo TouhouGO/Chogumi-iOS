@@ -205,7 +205,12 @@ final class B32MonoPresentationTests: XCTestCase {
         XCTAssertEqual(charHero.infoRows.map(\.key), ["性别", "生日", "身高"])
         XCTAssertTrue(charHero.showsInfoMenuAction)
         XCTAssertEqual(charHero.billingRole, .supporting)
-        XCTAssertEqual(charHero.voiceActor?.name, "东地宏树")
+        XCTAssertEqual(charHero.primaryVoiceActor?.name, "东地宏树")
+        XCTAssertEqual(charHero.voiceActors.count, 1)
+        XCTAssertFalse(charHero.hasMultipleVoiceActors)
+        XCTAssertEqual(charHero.voiceActorPillTitle, "CV 东地宏树")
+        XCTAssertNil(charHero.voiceActorPillCountSuffix)
+        XCTAssertEqual(charHero.voiceActorPillAccessibilityLabel, "配音 东地宏树")
         XCTAssertEqual(charHero.collectIndexTarget, IndexTarget(category: .character, id: 109_876))
         XCTAssertEqual(charHero.collectButtonTitle, "＋ 收藏")
 
@@ -944,6 +949,200 @@ final class B32MonoPresentationTests: XCTestCase {
         XCTAssertEqual(resolved.count, 1)
         XCTAssertEqual(resolved[0].thread.anchor.id, 1)
         XCTAssertTrue(resolved[0].thread.replies.isEmpty)
+    }
+
+    // MARK: - 多配音角色聚合、来源作品置顶、头图单枚 CV 胶囊文案与作品角色菜单原语
+
+    func testCharacterVoiceActorsPresentationHeroPillLabelsAndSubjectPeopleHelpers() {
+        let nobitaDetails = MonoDetailsBo(
+            id: 50_576,
+            name: "野比のび太",
+            nameCn: "野比大雄",
+            collectCount: 80
+        )
+
+        // 1. 0 位配音：头图胶囊相关派生全为 nil / 空
+        let emptyHero = MonoPresentation.heroPresentation(
+            type: .character,
+            details: nobitaDetails,
+            works: []
+        )
+        XCTAssertTrue(emptyHero.voiceActors.isEmpty)
+        XCTAssertNil(emptyHero.primaryVoiceActor)
+        XCTAssertFalse(emptyHero.hasMultipleVoiceActors)
+        XCTAssertNil(emptyHero.voiceActorPillTitle)
+        XCTAssertNil(emptyHero.voiceActorPillCountSuffix)
+        XCTAssertNil(emptyHero.voiceActorPillAccessibilityLabel)
+
+        // 2. 1 位配音：保持 `CV 名字`、无多位后缀、无中点
+        let singleWork = [
+            MonoWorkBo(
+                id: 400_602,
+                name: "葬送のフリーレン",
+                nameCn: "葬送的芙莉莲",
+                subjectType: .anime,
+                actors: [MonoPersonRefBo(id: 7575, name: "种崎敦美")]
+            ),
+        ]
+        let singleHero = MonoPresentation.heroPresentation(
+            type: .character,
+            details: MonoDetailsBo(id: 109_874, name: "フリーレン", nameCn: "芙莉莲"),
+            works: singleWork
+        )
+        XCTAssertEqual(singleHero.voiceActors.count, 1)
+        XCTAssertFalse(singleHero.hasMultipleVoiceActors)
+        XCTAssertEqual(singleHero.voiceActorPillTitle, "CV 种崎敦美")
+        XCTAssertNil(singleHero.voiceActorPillCountSuffix)
+        XCTAssertEqual(singleHero.voiceActorPillAccessibilityLabel, "配音 种崎敦美")
+        XCTAssertEqual(singleHero.primaryVoiceActor?.workCountText, "出演 1 部")
+        XCTAssertEqual(singleHero.primaryVoiceActor?.worksSummaryText, "葬送的芙莉莲")
+
+        // 3. 多位配音：频次排序、代表作最多 2 部加「等」、保留 cast.summary、半角空格与零中点
+        let multiWorks: [MonoWorkBo] = [
+            MonoWorkBo(
+                id: 1979,
+                name: "Doraemon 1979",
+                nameCn: "哆啦A梦 (1979)",
+                subjectType: .anime,
+                actors: [
+                    MonoPersonRefBo(id: 4001, name: "小原乃梨子", avatarURL: "https://lain.bgm.tv/pic/crt/m/4001.jpg"),
+                    MonoPersonRefBo(id: 4004, name: "丸山裕子", summary: "代理演出"),
+                ]
+            ),
+            MonoWorkBo(
+                id: 1980,
+                name: "Dinosaur",
+                nameCn: "剧场版大雄的恐龙",
+                subjectType: .anime,
+                actors: [MonoPersonRefBo(id: 4001, name: "小原乃梨子")]
+            ),
+            MonoWorkBo(
+                id: 1981,
+                name: "Spaceblazer",
+                nameCn: "大雄的宇宙开拓史",
+                subjectType: .anime,
+                actors: [MonoPersonRefBo(id: 4001, name: "小原乃梨子")]
+            ),
+            MonoWorkBo(
+                id: 2006,
+                name: "New Dinosaur",
+                nameCn: "新大雄的恐龙",
+                subjectType: .anime,
+                actors: [MonoPersonRefBo(id: 4002, name: "大原惠美")]
+            ),
+            MonoWorkBo(
+                id: 2005,
+                name: "Doraemon 2005",
+                nameCn: "哆啦A梦 (2005)",
+                subjectType: .anime,
+                actors: [MonoPersonRefBo(id: 4002, name: "大原惠美", avatarURL: "https://lain.bgm.tv/pic/crt/m/4002.jpg")]
+            ),
+            MonoWorkBo(
+                id: 1973,
+                name: "Doraemon 1973",
+                nameCn: "哆啦A梦 (1973)",
+                subjectType: .anime,
+                actors: [MonoPersonRefBo(id: 4003, name: "太田淑子")]
+            ),
+            MonoWorkBo(
+                id: 2011,
+                name: "Live CM",
+                nameCn: "真人版",
+                subjectType: .real,
+                actors: [MonoPersonRefBo(id: 4099, name: "妻夫木聪")]
+            ),
+        ]
+
+        let freqHero = MonoPresentation.heroPresentation(
+            type: .character,
+            details: nobitaDetails,
+            works: multiWorks
+        )
+        XCTAssertEqual(freqHero.voiceActors.map(\.id), [4001, 4002, 4004, 4003])
+        XCTAssertTrue(freqHero.hasMultipleVoiceActors)
+        XCTAssertEqual(freqHero.voiceActorPillTitle, "CV 小原乃梨子 等 4 位")
+        XCTAssertEqual(freqHero.voiceActorPillCountSuffix, "等 4 位")
+        XCTAssertEqual(freqHero.voiceActorPillAccessibilityLabel, "配音 小原乃梨子 等 4 位")
+        XCTAssertEqual(freqHero.voiceActors[0].workCount, 3)
+        XCTAssertEqual(freqHero.voiceActors[0].workCountText, "出演 3 部")
+        XCTAssertEqual(freqHero.voiceActors[0].sampleWorkTitles, ["哆啦A梦 (1979)", "剧场版大雄的恐龙"])
+        XCTAssertTrue(freqHero.voiceActors[0].hasMoreWorkTitles)
+        XCTAssertEqual(freqHero.voiceActors[0].worksSummaryText, "哆啦A梦 (1979)、剧场版大雄的恐龙等")
+        XCTAssertEqual(freqHero.voiceActors[1].workCount, 2)
+        XCTAssertFalse(freqHero.voiceActors[1].hasMoreWorkTitles)
+        XCTAssertEqual(freqHero.voiceActors[1].worksSummaryText, "新大雄的恐龙、哆啦A梦 (2005)")
+        XCTAssertEqual(freqHero.voiceActors[2].summary, "代理演出")
+        XCTAssertEqual(freqHero.voiceActors[2].worksSummaryText, "哆啦A梦 (1979) 代理演出")
+        XCTAssertTrue(freqHero.voiceActors.allSatisfy { !$0.isOriginatingWork })
+
+        // 4. 指定 preferredSubjectId：来源作品配音置顶、标记 isOriginatingWork 且来源作品名排在代表作首位
+        let from2005Hero = MonoPresentation.heroPresentation(
+            type: .character,
+            details: nobitaDetails,
+            works: multiWorks,
+            preferredSubjectId: 2005
+        )
+        XCTAssertEqual(from2005Hero.voiceActors.map(\.id), [4002, 4001, 4004, 4003])
+        XCTAssertTrue(from2005Hero.voiceActors[0].isOriginatingWork)
+        XCTAssertFalse(from2005Hero.voiceActors[1].isOriginatingWork)
+        XCTAssertEqual(from2005Hero.voiceActors[0].sampleWorkTitles, ["哆啦A梦 (2005)", "新大雄的恐龙"])
+        XCTAssertEqual(from2005Hero.voiceActors[0].worksSummaryText, "哆啦A梦 (2005)、新大雄的恐龙")
+        XCTAssertEqual(from2005Hero.voiceActorPillTitle, "CV 大原惠美 等 4 位")
+        XCTAssertEqual(from2005Hero.voiceActorPillAccessibilityLabel, "配音 大原惠美 等 4 位")
+
+        // 人物详情页即使传入 works 也不派生角色声优列表
+        let personHero = MonoPresentation.heroPresentation(
+            type: .person,
+            details: MonoDetailsBo(id: 4002, name: "大原めぐみ", nameCn: "大原惠美"),
+            works: multiWorks,
+            preferredSubjectId: 2005
+        )
+        XCTAssertTrue(personHero.voiceActors.isEmpty)
+
+        // 5. 清单总数与作品角色菜单原语（去重、CV +N、无障碍标签）
+        let sheetCountText = MonoPresentation.voiceActorsSheetCountText(count: 4)
+        XCTAssertEqual(sheetCountText, "共 4 位")
+
+        let rawSubjectActors = [
+            RelatedPersonBo(id: 4002, name: "大原惠美", type: 1),
+            RelatedPersonBo(id: 4001, name: "小原乃梨子", type: 1),
+            RelatedPersonBo(id: 4002, name: "大原惠美", type: 1),
+            RelatedPersonBo(id: 4003, name: "太田淑子", type: 1),
+        ]
+        let uniqueActors = MonoPresentation.uniqueSubjectVoiceActors(rawSubjectActors)
+        XCTAssertEqual(uniqueActors.map(\.id), [4002, 4001, 4003])
+        XCTAssertEqual(MonoPresentation.subjectVoiceActorBadgeText(count: 1), "CV")
+        XCTAssertEqual(MonoPresentation.subjectVoiceActorBadgeText(count: 3), "CV +2")
+        let menuTitle = MonoPresentation.subjectCharacterVoiceActorsMenuTitle(characterName: "野比大雄")
+        XCTAssertEqual(menuTitle, "野比大雄 全部配音")
+        let multiA11y = MonoPresentation.subjectCharacterVoiceActorsAccessibilityLabel(
+            characterName: "野比大雄",
+            primaryActorName: "大原惠美",
+            totalCount: 3
+        )
+        XCTAssertEqual(multiA11y, "查看 野比大雄 的全部 3 位配音，默认 大原惠美")
+        let singleA11y = MonoPresentation.subjectCharacterVoiceActorsAccessibilityLabel(
+            characterName: "哆啦A梦",
+            primaryActorName: "水田山葵",
+            totalCount: 1
+        )
+        XCTAssertEqual(singleA11y, "配音 水田山葵")
+
+        let formattedTexts: [String] = [
+            freqHero.voiceActorPillTitle ?? "",
+            freqHero.voiceActorPillCountSuffix ?? "",
+            freqHero.voiceActorPillAccessibilityLabel ?? "",
+            from2005Hero.voiceActorPillTitle ?? "",
+            sheetCountText,
+            menuTitle,
+            multiA11y,
+            singleA11y,
+            MonoPresentation.subjectVoiceActorBadgeText(count: 3),
+        ] + freqHero.voiceActors.flatMap { [$0.workCountText, $0.worksSummaryText ?? ""] }
+
+        for text in formattedTexts {
+            assertZeroMiddleDotsAndCommas(in: text)
+        }
     }
 
     private func assertZeroMiddleDotsAndCommas(in text: String, file: StaticString = #filePath, line: UInt = #line) {

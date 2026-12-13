@@ -25,6 +25,11 @@ public enum ProfileLayoutMetrics {
     public nonisolated static let collageMaxPartialRows: Int = 4
     public nonisolated static let coverAspectRatio: CGFloat = 3.0 / 4.0
     public nonisolated static let shelfGridColumnCount: Int = 3
+    public nonisolated static let collectionListPosterSize = CGSize(width: 56, height: 75)
+    public nonisolated static let collectionListPosterCornerRadius: CGFloat = ChogumiRadius.sm
+    public nonisolated static let collectionListCommentFoldLineLimit: Int = 3
+    public nonisolated static let collectionListMaxTags: Int = 3
+    public nonisolated static let collectionListCommentUnitsPerLine: Double = 24.0
     public nonisolated static let navSegmentedWidth: CGFloat = 176
     public nonisolated static let avatarUploadMaxEdgePx: Int = 600
     public nonisolated static let compactViewportScrollThreshold: CGFloat = 620
@@ -138,6 +143,175 @@ public enum ProfileShelfDomain: Hashable, Identifiable, Sendable {
         case .person:
             return user.personCount
         }
+    }
+}
+
+/// 收藏页（`UserCollectionsScreen`）作品域的视图模式：默认 3 列纯海报网格，支持切换至 `56×75pt` 紧凑无框编辑列表。
+public enum UserCollectionsViewMode: String, CaseIterable, Hashable, Identifiable, Sendable {
+    case grid
+    case list
+
+    public nonisolated static let storageKey = "chogumi.profile.collections.viewMode"
+
+    public nonisolated var id: Self { self }
+
+    public nonisolated var toggled: UserCollectionsViewMode {
+        switch self {
+        case .grid: .list
+        case .list: .grid
+        }
+    }
+
+    public nonisolated var toggleSymbolName: String {
+        switch self {
+        case .grid: "list.bullet"
+        case .list: "square.grid.2x2"
+        }
+    }
+
+    public nonisolated var toggleAccessibilityLabel: String {
+        switch self {
+        case .grid: "切换为列表视图"
+        case .list: "切换为网格视图"
+        }
+    }
+
+    public nonisolated var wireframeStyle: EmptyWireframeView.WireframeStyle {
+        switch self {
+        case .grid: .grid
+        case .list: .list
+        }
+    }
+}
+
+/// 收藏页列表模式单行纯值投影（`56×75pt` 海报 + 标题/原名 + 底部齐平评分/日期/最多 3 个纯文本标签 + 下方全宽无框短评与 3 行折叠判定）。
+public struct UserCollectionListRowPresentation: Sendable, Equatable, Hashable {
+    public let subjectId: Int
+    public let title: String
+    public let originalTitle: String?
+    public let ratingText: String?
+    public let dateText: String?
+    public let tags: [String]
+    public let tagsText: String?
+    public let comment: String?
+    public let canFoldComment: Bool
+
+    public nonisolated init(
+        subjectId: Int,
+        title: String,
+        originalTitle: String?,
+        ratingText: String?,
+        dateText: String?,
+        tags: [String],
+        tagsText: String?,
+        comment: String?,
+        canFoldComment: Bool
+    ) {
+        self.subjectId = subjectId
+        self.title = title
+        self.originalTitle = originalTitle
+        self.ratingText = ratingText
+        self.dateText = dateText
+        self.tags = tags
+        self.tagsText = tagsText
+        self.comment = comment
+        self.canFoldComment = canFoldComment
+    }
+
+    public nonisolated static func project(
+        _ item: UserCollectionBo,
+        nowMillis: Int64,
+        timeZone: TimeZone = BangumiSite.displayTimeZone
+    ) -> UserCollectionListRowPresentation {
+        let resolvedTitle: String = {
+            if let display = item.subject?.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+               !display.isEmpty {
+                return display
+            }
+            return "#\(String(item.subjectId))"
+        }()
+
+        let resolvedOriginal: String? = {
+            guard let raw = item.subject?.name.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  raw != resolvedTitle else {
+                return nil
+            }
+            return raw
+        }()
+
+        let ratingText: String? = item.rate > 0 ? "★ \(String(item.rate))" : nil
+        let formattedDate = item.updatedAtMillis > 0
+            ? ChogumiTextFormatting.tabularRelativeTimeText(
+                millis: item.updatedAtMillis,
+                nowMillis: nowMillis,
+                timeZone: timeZone
+            )
+            : ""
+        let dateText = formattedDate.isEmpty ? nil : formattedDate
+
+        let cleanTags = Array(
+            item.tags
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .prefix(ProfileLayoutMetrics.collectionListMaxTags)
+        )
+        let tagsText = cleanTags.isEmpty ? nil : cleanTags.joined(separator: " ")
+
+        let trimmedComment = item.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        let comment: String? = trimmedComment.isEmpty ? nil : trimmedComment
+        let canFold = comment.map { needsCommentFold($0) } ?? false
+
+        return UserCollectionListRowPresentation(
+            subjectId: item.subjectId,
+            title: resolvedTitle,
+            originalTitle: resolvedOriginal,
+            ratingText: ratingText,
+            dateText: dateText,
+            tags: cleanTags,
+            tagsText: tagsText,
+            comment: comment,
+            canFoldComment: canFold
+        )
+    }
+
+    /// 结合全局 `showListComments` 偏好返回当前行应展示的短评正文（关闭或无短评时返回 `nil`，零空占位）。
+    public nonisolated static func displayedComment(
+        from row: UserCollectionListRowPresentation,
+        showListComments: Bool
+    ) -> String? {
+        showListComments ? row.comment : nil
+    }
+
+    /// 确定性判断短评在全宽正文字阶下是否超过 `maxLines` 行（零 `GeometryReader`、零首帧抖动）。
+    public nonisolated static func needsCommentFold(
+        _ comment: String,
+        maxLines: Int = ProfileLayoutMetrics.collectionListCommentFoldLineLimit,
+        unitsPerLine: Double = ProfileLayoutMetrics.collectionListCommentUnitsPerLine
+    ) -> Bool {
+        let trimmed = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, maxLines > 0, unitsPerLine > 0 else { return false }
+
+        let normalized = trimmed
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let logicalLines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
+        var estimatedLines = 0
+        for line in logicalLines {
+            if line.isEmpty {
+                estimatedLines += 1
+            } else {
+                var units = 0.0
+                for scalar in line.unicodeScalars {
+                    units += scalar.value <= 0x02FF ? 0.52 : 1.0
+                }
+                estimatedLines += max(1, Int(ceil(units / unitsPerLine)))
+            }
+            if estimatedLines > maxLines {
+                return true
+            }
+        }
+        return false
     }
 }
 

@@ -1,3 +1,4 @@
+import ChogumiData
 import ChogumiModel
 import ChogumiUI
 import SwiftUI
@@ -80,6 +81,20 @@ struct ProgressScreen: View {
         isAuthenticatedStage && viewModel.editTarget == nil && !router.isSidebarOpen
     }
 
+    private var showListComments: Bool {
+        (container.preferences ?? AppPreferencesSnapshot()).showListComments
+    }
+
+    private var showListCommentsBinding: Binding<Bool> {
+        Binding(
+            get: { showListComments },
+            set: { nextValue in
+                guard nextValue != showListComments else { return }
+                container.selectShowListComments(nextValue)
+            }
+        )
+    }
+
     var body: some View {
         @Bindable var bindableViewModel = viewModel
 
@@ -87,6 +102,7 @@ struct ProgressScreen: View {
             sessionState: container.sessionState,
             viewModel: viewModel,
             viewMode: activeViewMode,
+            showListComments: showListComments,
             coverQuality: container.preferences?.coverQuality ?? .default,
             container: container,
             router: router,
@@ -158,12 +174,14 @@ struct ProgressScreen: View {
                 ProgressOptionsMenu(
                     viewModel: viewModel,
                     persistedViewModeRaw: $persistedViewModeRaw,
+                    showListComments: showListCommentsBinding,
                     previewViewModeOverride: $previewViewModeOverride
                 )
                 #else
                 ProgressOptionsMenu(
                     viewModel: viewModel,
-                    persistedViewModeRaw: $persistedViewModeRaw
+                    persistedViewModeRaw: $persistedViewModeRaw,
+                    showListComments: showListCommentsBinding
                 )
                 #endif
             }
@@ -331,6 +349,7 @@ private struct ProgressSubjectTypeMenu: View {
 private struct ProgressOptionsMenu: View {
     @Bindable var viewModel: ProgressViewModel
     @Binding var persistedViewModeRaw: String
+    @Binding var showListComments: Bool
     #if DEBUG
     @Binding var previewViewModeOverride: ProgressViewMode?
     #endif
@@ -364,6 +383,18 @@ private struct ProgressOptionsMenu: View {
                 }
             } header: {
                 Text(verbatim: "视图模式")
+            }
+
+            Section {
+                Toggle(isOn: $showListComments) {
+                    SwiftUI.Label {
+                        Text(verbatim: "列表显示短评")
+                    } icon: {
+                        Image(systemName: "text.quote")
+                    }
+                }
+            } header: {
+                Text(verbatim: "显示选项")
             }
 
             Section {
@@ -483,6 +514,7 @@ private struct ProgressScreenStageView: View {
     let sessionState: SessionState
     let viewModel: ProgressViewModel
     let viewMode: ProgressViewMode
+    let showListComments: Bool
     let coverQuality: CoverQuality
     let container: AppContainer
     let router: AppRouter
@@ -572,6 +604,7 @@ private struct ProgressScreenStageView: View {
                 isActiveSlot: status == viewModel.selectedCollectionType,
                 viewModel: viewModel,
                 viewMode: viewMode,
+                showListComments: showListComments,
                 scrollStore: scrollStore,
                 coverQuality: coverQuality,
                 container: container,
@@ -587,6 +620,7 @@ private struct ProgressStatusPageView: View {
     let isActiveSlot: Bool
     let viewModel: ProgressViewModel
     let viewMode: ProgressViewMode
+    let showListComments: Bool
     let scrollStore: ChogumiWheelPagerScrollStore<ProgressScrollSlotKey>
     let coverQuality: CoverQuality
     let container: AppContainer
@@ -602,6 +636,7 @@ private struct ProgressStatusPageView: View {
         isActiveSlot: Bool,
         viewModel: ProgressViewModel,
         viewMode: ProgressViewMode,
+        showListComments: Bool,
         scrollStore: ChogumiWheelPagerScrollStore<ProgressScrollSlotKey>,
         coverQuality: CoverQuality,
         container: AppContainer,
@@ -612,6 +647,7 @@ private struct ProgressStatusPageView: View {
         self.isActiveSlot = isActiveSlot
         self.viewModel = viewModel
         self.viewMode = viewMode
+        self.showListComments = showListComments
         self.scrollStore = scrollStore
         self.coverQuality = coverQuality
         self.container = container
@@ -651,6 +687,7 @@ private struct ProgressStatusPageView: View {
                 isActiveSlot: isActiveSlot,
                 viewModel: viewModel,
                 displayedViewMode: displayedViewMode,
+                showListComments: showListComments,
                 scrollStore: scrollStore,
                 coverQuality: coverQuality,
                 container: container,
@@ -713,6 +750,7 @@ private struct ProgressStatusScopedStageView: View {
     let isActiveSlot: Bool
     let viewModel: ProgressViewModel
     let displayedViewMode: ProgressViewMode
+    let showListComments: Bool
     let scrollStore: ChogumiWheelPagerScrollStore<ProgressScrollSlotKey>
     let coverQuality: CoverQuality
     let container: AppContainer
@@ -780,6 +818,7 @@ private struct ProgressStatusScopedStageView: View {
                     isActiveSlot: isActiveSlot,
                     viewModel: viewModel,
                     viewMode: displayedViewMode,
+                    showListComments: showListComments,
                     scrollStore: scrollStore,
                     coverQuality: coverQuality,
                     container: container,
@@ -799,6 +838,7 @@ private struct ProgressStatusContentScrollView: View {
     let isActiveSlot: Bool
     let viewModel: ProgressViewModel
     let viewMode: ProgressViewMode
+    let showListComments: Bool
     let scrollStore: ChogumiWheelPagerScrollStore<ProgressScrollSlotKey>
     let coverQuality: CoverQuality
     let container: AppContainer
@@ -830,6 +870,7 @@ private struct ProgressStatusContentScrollView: View {
                     LazyVStack(spacing: ProgressLayoutMetrics.listCardSpacing) {
                         ForEach(items) { item in
                             let cardPresentation = viewModel.cardPresentation(for: item)
+                                .withListCommentsVisible(showListComments)
                             EditorialProgressCardView(
                                 item: item,
                                 presentation: cardPresentation,
@@ -863,6 +904,7 @@ private struct ProgressStatusContentScrollView: View {
                         }
                     }
                     .animation(activeItemReflowAnimation, value: itemIds)
+                    .animation(activeItemReflowAnimation, value: showListComments)
                 }
                 .transition(ChogumiTransitionPolicy.inPlaceFadeTransition)
 

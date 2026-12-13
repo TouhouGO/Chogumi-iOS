@@ -1,5 +1,6 @@
 import ChogumiModel
 import ChogumiUI
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -249,5 +250,164 @@ struct ProfilePresentationTests {
         #expect(CareerCardPresentation.personaText(CareerPersona(type: .music, genre: "摇滚", trait: .strict)) == "挑剔的摇滚乐迷")
         #expect(CareerCardPresentation.personaText(CareerPersona(type: .real, genre: "悬疑", trait: .strict)) == "挑剔的悬疑剧迷")
         #expect(CareerCardPresentation.personaText(CareerPersona(type: .real, genre: nil, trait: .newcomer)) == "刚入场的剧迷")
+    }
+
+    @Test
+    func userCollectionsViewModeAndEditorialMetricsMatchOption3Contract() {
+        #expect(UserCollectionsViewMode.grid.toggleSymbolName == "list.bullet")
+        #expect(UserCollectionsViewMode.list.toggleSymbolName == "square.grid.2x2")
+        #expect(UserCollectionsViewMode.grid.toggled == .list)
+        #expect(UserCollectionsViewMode.list.toggled == .grid)
+        #expect(UserCollectionsViewMode.grid.wireframeStyle == .grid)
+        #expect(UserCollectionsViewMode.list.wireframeStyle == .list)
+        #expect(!UserCollectionsViewMode.grid.toggleAccessibilityLabel.isEmpty)
+        #expect(!UserCollectionsViewMode.list.toggleAccessibilityLabel.isEmpty)
+
+        #expect(ProfileLayoutMetrics.collectionListPosterSize == CGSize(width: 56, height: 75))
+        #expect(ProfileLayoutMetrics.collectionListPosterCornerRadius == ChogumiRadius.sm)
+        #expect(ProfileLayoutMetrics.collectionListCommentFoldLineLimit == 3)
+        #expect(ProfileLayoutMetrics.collectionListMaxTags == 3)
+    }
+
+    @Test
+    func userCollectionListRowProjectsMetadataTagCapAndFoldDetectionWithoutMiddleDots() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = BangumiSite.displayTimeZone
+        let nowDate = calendar.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 12, minute: 0))!
+        let oldDate = calendar.date(from: DateComponents(year: 2025, month: 11, day: 20, hour: 10, minute: 0))!
+        let nowMillis = Int64(nowDate.timeIntervalSince1970 * 1000)
+        let oldMillis = Int64(oldDate.timeIntervalSince1970 * 1000)
+
+        let longComment = "每隔两三年重看都会有新的共鸣。年轻时只盯着星野裕的狂气与天赋看，后来反而更心疼佐久间在屋顶说自己没有才能的那一幕，也更懂月本诚为什么把球拍递回去。十一集一气呵成，线条越粗粝情绪越直击心脏，圣诞夜的回音与最后那场对决至今挥之不去。"
+        let pingPong = UserCollectionBo(
+            subjectId: 97920,
+            subjectType: .anime,
+            type: .done,
+            rate: 10,
+            tags: ["  汤浅政明 ", "", "运动", "热血", "第四个超限标签"],
+            comment: "  \(longComment)  ",
+            updatedAtMillis: oldMillis,
+            subject: SubjectBo(
+                id: 97920,
+                type: .anime,
+                name: "ピンポン THE ANIMATION",
+                nameCn: "乒乓"
+            )
+        )
+
+        let row = UserCollectionListRowPresentation.project(
+            pingPong,
+            nowMillis: nowMillis,
+            timeZone: BangumiSite.displayTimeZone
+        )
+        #expect(row.title == "乒乓")
+        #expect(row.originalTitle == "ピンポン THE ANIMATION")
+        #expect(row.ratingText == "★ 10")
+        #expect(row.dateText == "2025-11-20")
+        #expect(row.tags == ["汤浅政明", "运动", "热血"])
+        #expect(row.tagsText == "汤浅政明 运动 热血")
+        #expect(row.comment == longComment)
+        #expect(row.canFoldComment == true)
+        #expect(UserCollectionListRowPresentation.displayedComment(from: row, showListComments: true) == longComment)
+        #expect(UserCollectionListRowPresentation.displayedComment(from: row, showListComments: false) == nil)
+
+        let middleDots: [Character] = ["\u{00B7}", "\u{2022}", "\u{30FB}"]
+        for text in [row.ratingText, row.dateText, row.tagsText].compactMap({ $0 }) {
+            #expect(!text.contains(where: { middleDots.contains($0) }))
+        }
+
+        // 无短评、无评分且原名与展示名相同：省略原名、省略评分、短评为 nil 且不可折叠
+        let blankItem = UserCollectionBo(
+            subjectId: 876,
+            subjectType: .anime,
+            type: .done,
+            rate: 0,
+            tags: [],
+            comment: "   \n  ",
+            updatedAtMillis: 0,
+            subject: SubjectBo(
+                id: 876,
+                type: .anime,
+                name: "CLANNAD",
+                nameCn: "CLANNAD"
+            )
+        )
+        let blankRow = UserCollectionListRowPresentation.project(
+            blankItem,
+            nowMillis: nowMillis,
+            timeZone: BangumiSite.displayTimeZone
+        )
+        #expect(blankRow.title == "CLANNAD")
+        #expect(blankRow.originalTitle == nil)
+        #expect(blankRow.ratingText == nil)
+        #expect(blankRow.dateText == nil)
+        #expect(blankRow.tags.isEmpty)
+        #expect(blankRow.tagsText == nil)
+        #expect(blankRow.comment == nil)
+        #expect(blankRow.canFoldComment == false)
+
+        // 短评不超过 3 行时不显示展开按钮；4 个显式换行行时触发折叠
+        #expect(UserCollectionListRowPresentation.needsCommentFold("前四集把时间流逝的重量铺得极轻又极稳。") == false)
+        #expect(UserCollectionListRowPresentation.needsCommentFold("第一行\n第二行\n第三行") == false)
+        #expect(UserCollectionListRowPresentation.needsCommentFold("第一行\n第二行\n第三行\n第四行") == true)
+    }
+
+    @Test
+    func subjectCollectionCommentPreviewReturnsNilForEmptyCommentsAndProjectsRichCard() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = BangumiSite.displayTimeZone
+        let nowDate = calendar.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 12, minute: 0))!
+        let twoDaysAgo = calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 12, minute: 0))!
+        let nowMillis = Int64(nowDate.timeIntervalSince1970 * 1000)
+        let twoDaysAgoMillis = Int64(twoDaysAgo.timeIntervalSince1970 * 1000)
+
+        let emptyCommentItem = UserCollectionBo(
+            subjectId: 110467,
+            subjectType: .anime,
+            type: .done,
+            rate: 8,
+            comment: "   ",
+            updatedAtMillis: twoDaysAgoMillis,
+            subject: SubjectBo(id: 110467, type: .anime, name: "SHIROBAKO", nameCn: "白箱")
+        )
+        #expect(
+            SubjectCollectionCommentPreview.make(
+                for: emptyCommentItem,
+                nowMillis: nowMillis,
+                timeZone: BangumiSite.displayTimeZone
+            ) == nil
+        )
+
+        let commentedItem = UserCollectionBo(
+            subjectId: 400602,
+            subjectType: .anime,
+            type: .doing,
+            rate: 9,
+            tags: ["奇幻", "公路片", "治愈", "隐藏第四标"],
+            comment: "  配乐与留白都克制得恰到好处。  ",
+            updatedAtMillis: twoDaysAgoMillis,
+            subject: SubjectBo(
+                id: 400602,
+                type: .anime,
+                name: "葬送のフリーレン",
+                nameCn: "葬送的芙莉莲",
+                imageLarge: "https://lain.bgm.tv/pic/cover/l/frieren.jpg"
+            )
+        )
+        let preview = SubjectCollectionCommentPreview.make(
+            for: commentedItem,
+            coverQuality: .large,
+            nowMillis: nowMillis,
+            timeZone: BangumiSite.displayTimeZone
+        )
+        #expect(preview != nil)
+        #expect(preview?.title == "葬送的芙莉莲")
+        #expect(preview?.originalTitle == "葬送のフリーレン")
+        #expect(preview?.coverURL == "https://lain.bgm.tv/pic/cover/l/frieren.jpg")
+        #expect(preview?.coverQuality == .large)
+        #expect(preview?.ratingText == "★ 9")
+        #expect(preview?.dateText == "2 天前")
+        #expect(preview?.tagsText == "奇幻 公路片 治愈")
+        #expect(preview?.comment == "配乐与留白都克制得恰到好处。")
     }
 }

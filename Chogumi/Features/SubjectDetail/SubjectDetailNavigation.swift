@@ -21,7 +21,7 @@ struct SubjectNavigationActions: Sendable {
     var onOpenReviews: @MainActor @Sendable (Int) -> Void
     var onOpenTopics: @MainActor @Sendable (Int) -> Void
     var onOpenIndexes: @MainActor @Sendable (Int) -> Void
-    var onOpenMono: @MainActor @Sendable (MonoType, Int) -> Void
+    var onOpenMono: @MainActor @Sendable (MonoType, Int, Int?) -> Void
     var onOpenUser: @MainActor @Sendable (String) -> Void
     var onOpenTopic: @MainActor @Sendable (TopicType, Int, Int?) -> Void
     var onOpenBlog: @MainActor @Sendable (Int, Int?) -> Void
@@ -41,7 +41,7 @@ struct SubjectNavigationActions: Sendable {
         onOpenReviews: @escaping @MainActor @Sendable (Int) -> Void = { _ in },
         onOpenTopics: @escaping @MainActor @Sendable (Int) -> Void = { _ in },
         onOpenIndexes: @escaping @MainActor @Sendable (Int) -> Void = { _ in },
-        onOpenMono: @escaping @MainActor @Sendable (MonoType, Int) -> Void = { _, _ in },
+        onOpenMono: @escaping @MainActor @Sendable (MonoType, Int, Int?) -> Void = { _, _, _ in },
         onOpenUser: @escaping @MainActor @Sendable (String) -> Void = { _ in },
         onOpenTopic: @escaping @MainActor @Sendable (TopicType, Int, Int?) -> Void = { _, _, _ in },
         onOpenBlog: @escaping @MainActor @Sendable (Int, Int?) -> Void = { _, _ in },
@@ -79,8 +79,8 @@ struct SubjectNavigationActions: Sendable {
     }
 
     @MainActor
-    func openMono(type: MonoType, id: Int) {
-        onOpenMono(type, id)
+    func openMono(type: MonoType, id: Int, sourceSubjectId: Int? = nil) {
+        onOpenMono(type, id, sourceSubjectId)
     }
 
     /// 将富文本或站内链接解析出的 `InAppRoute` 分发至语义路由回调。
@@ -94,7 +94,7 @@ struct SubjectNavigationActions: Sendable {
         case .topic(let type, let id, let focusPostId):
             onOpenTopic(type, id, focusPostId)
         case .mono(let type, let id):
-            onOpenMono(type, id)
+            onOpenMono(type, id, nil)
         case .user(let userKey):
             onOpenUser(userKey)
         case .index(let id):

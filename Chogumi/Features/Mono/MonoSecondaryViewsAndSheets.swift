@@ -450,7 +450,7 @@ struct MonoCommentsSectionView: View {
         case .subject(let subjectId):
             navigation.onOpenSubject(subjectId)
         case .mono(let type, let targetId):
-            navigation.onOpenMono(type, targetId)
+            navigation.openMono(type: type, id: targetId)
         case .index(let indexId):
             navigation.onOpenIndexDetail(indexId)
         case .user(let userKey):
@@ -536,6 +536,172 @@ struct MonoInfoboxSheet: View {
     }
 }
 
+// MARK: - 角色全部配音半屏面板（MonoVoiceActorsSheet）
+
+struct MonoVoiceActorsSheet: View {
+    let characterTitle: String
+    let voiceActors: [MonoVoiceActorItem]
+    let onSelectVoiceActor: @MainActor (MonoVoiceActorItem) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let shape = ChogumiCornerShape(radius: ChogumiRadius.lg)
+        let firstActorId = voiceActors.first?.id
+
+        NavigationStack {
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: ChogumiSpacing.sm) {
+                    MetaText(
+                        [
+                            characterTitle,
+                            MonoPresentation.voiceActorsSheetCountText(count: voiceActors.count),
+                        ],
+                        font: ChogumiTypography.meta.monospacedDigit(),
+                        color: ChogumiColors.inkSecondary,
+                        lineLimit: 1
+                    )
+                    .padding(.horizontal, ChogumiSpacing.xs)
+
+                    VStack(spacing: 0) {
+                        ForEach(voiceActors) { actor in
+                            VStack(spacing: 0) {
+                                if actor.id != firstActorId {
+                                    Divider()
+                                        .overlay(ChogumiColors.strokeSubtle)
+                                        .padding(
+                                            .leading,
+                                            MonoLayoutMetrics.voiceActorRowAvatarSize + ChogumiSpacing.md * 2
+                                        )
+                                }
+
+                                voiceActorRow(actor)
+                            }
+                        }
+                    }
+                    .background {
+                        shape
+                            .fill(ChogumiColors.elevated)
+                            .strokeBorder(
+                                ChogumiColors.strokeSubtle,
+                                lineWidth: ChogumiControlMetrics.strokeBorderWidth
+                            )
+                    }
+                    .clipShape(shape)
+                }
+                .padding(.horizontal, ChogumiSpacing.lg)
+                .padding(.top, ChogumiSpacing.sm)
+                .padding(.bottom, ChogumiSpacing.xxl)
+            }
+            .scrollEdgeEffectStyle(.soft, for: .top)
+            .chogumiCanvasBackground()
+            .navigationTitle(Text(verbatim: MonoPresentation.voiceActorsSheetTitle))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "checkmark")
+                            .fontWeight(.semibold)
+                    }
+                    .accessibilityLabel(Text(verbatim: "完成"))
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private func voiceActorRow(_ actor: MonoVoiceActorItem) -> some View {
+        Button {
+            MonoPortraitHintCache.shared.record(
+                type: .person,
+                id: actor.id,
+                portraitURL: actor.avatarURL,
+                name: actor.name
+            )
+            dismiss()
+            onSelectVoiceActor(actor)
+        } label: {
+            HStack(spacing: ChogumiSpacing.md) {
+                MonoCircularAvatarView(
+                    rawURL: actor.avatarURL,
+                    name: actor.name,
+                    seed: actor.id,
+                    size: MonoLayoutMetrics.voiceActorRowAvatarSize
+                )
+
+                VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
+                    HStack(spacing: ChogumiSpacing.xs) {
+                        Text(verbatim: actor.name)
+                            .font(ChogumiTypography.body.weight(.semibold))
+                            .foregroundStyle(ChogumiColors.inkPrimary)
+                            .lineLimit(1)
+
+                        if actor.isOriginatingWork {
+                            Text(verbatim: MonoPresentation.originatingWorkBadgeText)
+                                .font(ChogumiTypography.badge)
+                                .foregroundStyle(ChogumiColors.accent)
+                                .padding(.horizontal, ChogumiSpacing.xs)
+                                .padding(.vertical, 2)
+                                .background(ChogumiColors.accentSoft, in: .capsule)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+
+                    voiceActorSubtitle(actor)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(.caption, design: .default, weight: .semibold))
+                    .foregroundStyle(ChogumiColors.inkTertiary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, ChogumiSpacing.md)
+            .padding(.vertical, ChogumiSpacing.sm)
+            .frame(minHeight: ChogumiControlMetrics.primaryButtonMinHeight)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    @ViewBuilder
+    private func voiceActorSubtitle(_ actor: MonoVoiceActorItem) -> some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
+                Text(verbatim: actor.workCountText)
+                    .font(ChogumiTypography.meta.monospacedDigit())
+                    .foregroundStyle(ChogumiColors.inkTertiary)
+
+                if let summaryText = actor.worksSummaryText {
+                    Text(verbatim: summaryText)
+                        .font(ChogumiTypography.meta)
+                        .foregroundStyle(ChogumiColors.inkSecondary)
+                        .lineLimit(2)
+                }
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: ChogumiSpacing.sm) {
+                Text(verbatim: actor.workCountText)
+                    .font(ChogumiTypography.meta.monospacedDigit())
+                    .foregroundStyle(ChogumiColors.inkTertiary)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+
+                if let summaryText = actor.worksSummaryText {
+                    Text(verbatim: summaryText)
+                        .font(ChogumiTypography.meta)
+                        .foregroundStyle(ChogumiColors.inkSecondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - 全部配音角色分页半屏面板（Pager 续取 + PersonCastFilter）
 
 struct MonoPersonCastsSheet: View {
@@ -609,7 +775,11 @@ struct MonoPersonCastsSheet: View {
                                             name: row.characterName
                                         )
                                         dismiss()
-                                        navigation.openMono(type: .character, id: charId)
+                                        navigation.openMono(
+                                            type: .character,
+                                            id: charId,
+                                            sourceSubjectId: row.workId
+                                        )
                                     }
                                 )
                                 .padding(.horizontal, ChogumiSpacing.lg)

@@ -10,14 +10,14 @@ import SwiftUI
 /// 角色与人物详情页强类型出站动作表，供 `AppDestinationRegistry` 统一接线 `.mono(type:id:)`。
 struct MonoNavigationActions: Sendable {
     let onOpenSubject: @MainActor @Sendable (Int) -> Void
-    let onOpenMono: @MainActor @Sendable (MonoType, Int) -> Void
+    let onOpenMono: @MainActor @Sendable (MonoType, Int, Int?) -> Void
     let onOpenIndexDetail: @MainActor @Sendable (Int) -> Void
     let onOpenUser: @MainActor @Sendable (String) -> Void
     let onOpenCollectIndex: @MainActor @Sendable (IndexTarget) -> Void
 
     init(
         onOpenSubject: @escaping @MainActor @Sendable (Int) -> Void,
-        onOpenMono: @escaping @MainActor @Sendable (MonoType, Int) -> Void,
+        onOpenMono: @escaping @MainActor @Sendable (MonoType, Int, Int?) -> Void,
         onOpenIndexDetail: @escaping @MainActor @Sendable (Int) -> Void,
         onOpenUser: @escaping @MainActor @Sendable (String) -> Void,
         onOpenCollectIndex: @escaping @MainActor @Sendable (IndexTarget) -> Void
@@ -31,7 +31,7 @@ struct MonoNavigationActions: Sendable {
 
     static let noop = MonoNavigationActions(
         onOpenSubject: { _ in },
-        onOpenMono: { _, _ in },
+        onOpenMono: { _, _, _ in },
         onOpenIndexDetail: { _ in },
         onOpenUser: { _ in },
         onOpenCollectIndex: { _ in }
@@ -43,8 +43,8 @@ struct MonoNavigationActions: Sendable {
     }
 
     @MainActor
-    func openMono(type: MonoType, id: Int) {
-        onOpenMono(type, id)
+    func openMono(type: MonoType, id: Int, sourceSubjectId: Int? = nil) {
+        onOpenMono(type, id, sourceSubjectId)
     }
 
     @MainActor
@@ -56,8 +56,8 @@ struct MonoNavigationActions: Sendable {
             onOpenSubject: { subjectId in
                 router.openSubject(id: subjectId)
             },
-            onOpenMono: { type, id in
-                router.openMono(type: type, id: id)
+            onOpenMono: { type, id, sourceSubjectId in
+                router.openMono(type: type, id: id, sourceSubjectId: sourceSubjectId)
             },
             onOpenIndexDetail: { indexId in
                 router.openInAppRoute(.index(id: indexId))
@@ -78,6 +78,7 @@ struct MonoNavigationActions: Sendable {
 /// - 底部 `.safeAreaInset(edge: .bottom, spacing: 0)` 右对齐悬浮拇指区收藏胶囊（`＋ 收藏` / `✓ 已收藏`），并上推失败横幅避让高度；
 /// - 正文区块严格由 `monoTypeSpec(type)` 与 `AppFeatures` 驱动。
 enum MonoSheetTriggerKind: String, Sendable {
+    case voiceActors
     case allWorks
     case personCasts
     case relations
@@ -114,11 +115,17 @@ struct MonoScreen: View {
     init(
         monoType: MonoType,
         id: Int,
+        sourceSubjectId: Int? = nil,
         container: AppContainer,
         navigation: MonoNavigationActions
     ) {
         self._model = State(
-            initialValue: MonoViewModel(monoType: monoType, id: id, container: container)
+            initialValue: MonoViewModel(
+                monoType: monoType,
+                id: id,
+                sourceSubjectId: sourceSubjectId,
+                container: container
+            )
         )
         self._moderationController = State(initialValue: CommentModerationController(container: container))
         self.navigation = navigation
@@ -127,6 +134,7 @@ struct MonoScreen: View {
     init(
         monoType: MonoType,
         id: Int,
+        sourceSubjectId: Int? = nil,
         container: AppContainer,
         router: AppRouter,
         onOpenCollectIndex: (@MainActor @Sendable (IndexTarget) -> Void)? = nil
@@ -134,6 +142,7 @@ struct MonoScreen: View {
         self.init(
             monoType: monoType,
             id: id,
+            sourceSubjectId: sourceSubjectId,
             container: container,
             navigation: .using(
                 router: router,
@@ -188,6 +197,25 @@ struct MonoScreen: View {
                 target: $model.activeCollectionEditTarget,
                 container: model.container
             )
+            .sheet(isPresented: $model.isVoiceActorsSheetPresented) {
+                if let hero = model.heroPresentation, !hero.voiceActors.isEmpty {
+                    MonoVoiceActorsSheet(
+                        characterTitle: hero.title,
+                        voiceActors: hero.voiceActors,
+                        onSelectVoiceActor: { actor in
+                            navigation.openMono(type: .person, id: actor.id)
+                        }
+                    )
+                    .environment(\.chogumiImageProvider, model.container.imageDataProvider)
+                    .environment(\.chogumiMediaURLResolver, model.container.mediaURLResolver)
+                    .preferredColorScheme(model.container.preferredColorScheme)
+                    .tint(ChogumiColors.accent)
+                    .chogumiAnchoredSheetTransition(
+                        sourceID: monoSheetSourceID(.voiceActors),
+                        in: sheetTransitionNamespace
+                    )
+                }
+            }
             .sheet(isPresented: $model.isInfoboxSheetPresented) {
                 if let hero = model.heroPresentation {
                     MonoInfoboxSheet(title: hero.title, rows: hero.infoRows)
@@ -372,6 +400,8 @@ struct MonoScreen: View {
                 MonoHeroStageView(
                     hero: hero,
                     observedRestingTopInset: insetState.restingTopInset,
+                    voiceActorsSheetSourceID: monoSheetSourceID(.voiceActors),
+                    transitionNamespace: sheetTransitionNamespace,
                     onPaletteResolved: { palette in
                         let anim = ChogumiMotion.resolved(ChogumiMotion.indicator, reducedMotion: reduceMotion)
                         withAnimation(anim) {
@@ -380,6 +410,9 @@ struct MonoScreen: View {
                     },
                     onOpenVoiceActor: { actor in
                         navigation.openMono(type: .person, id: actor.id)
+                    },
+                    onOpenVoiceActorsSheet: {
+                        model.isVoiceActorsSheetPresented = true
                     }
                 )
 

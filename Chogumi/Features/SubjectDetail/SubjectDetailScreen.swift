@@ -375,7 +375,7 @@ struct SubjectDetailScreen: View {
                     charactersLoad: viewModel.charactersLoad,
                     personsLoad: viewModel.personsLoad,
                     onSelectCharacter: { characterId in
-                        navigation.openMono(type: .character, id: characterId)
+                        navigation.openMono(type: .character, id: characterId, sourceSubjectId: subject.id)
                     },
                     onOpenPeople: {
                         let chars = viewModel.charactersLoad.valueOrNil ?? []

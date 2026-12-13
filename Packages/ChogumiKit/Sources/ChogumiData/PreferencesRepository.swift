@@ -15,6 +15,7 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
     public var readingTextSize: ReadingTextSize
     public var progressDefaultType: SubjectType?
     public var exploreSearchAll: Bool
+    public var showListComments: Bool
     public var coverQuality: CoverQuality
     public var gestureTourShown: Bool
     public var productIntroSeenVersion: Int
@@ -36,6 +37,7 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
         readingTextSize: ReadingTextSize = ReadingTextSize.default,
         progressDefaultType: SubjectType? = .anime,
         exploreSearchAll: Bool = false,
+        showListComments: Bool = true,
         coverQuality: CoverQuality = CoverQuality.default,
         gestureTourShown: Bool = false,
         productIntroSeenVersion: Int = 0,
@@ -56,6 +58,7 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
         self.readingTextSize = readingTextSize
         self.progressDefaultType = progressDefaultType.flatMap { SubjectType.contentDomains.contains($0) ? $0 : nil }
         self.exploreSearchAll = exploreSearchAll
+        self.showListComments = showListComments
         self.coverQuality = coverQuality
         self.gestureTourShown = gestureTourShown
         self.productIntroSeenVersion = max(0, productIntroSeenVersion)
@@ -87,6 +90,7 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
         case readingTextSize
         case progressDefaultType
         case exploreSearchAll
+        case showListComments
         case coverQuality
         case gestureTourShown
         case productIntroSeenVersion
@@ -131,6 +135,7 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
             self.progressDefaultType = .anime
         }
         self.exploreSearchAll = (try? container.decodeIfPresent(Bool.self, forKey: .exploreSearchAll)) ?? false
+        self.showListComments = (try? container.decodeIfPresent(Bool.self, forKey: .showListComments)) ?? true
         self.coverQuality = (try? container.decodeIfPresent(String.self, forKey: .coverQuality))
             .flatMap(CoverQuality.init(rawValue:)) ?? CoverQuality.default
         self.gestureTourShown = (try? container.decodeIfPresent(Bool.self, forKey: .gestureTourShown)) ?? false
@@ -165,6 +170,7 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
             try container.encodeNil(forKey: .progressDefaultType)
         }
         try container.encode(exploreSearchAll, forKey: .exploreSearchAll)
+        try container.encode(showListComments, forKey: .showListComments)
         try container.encode(coverQuality, forKey: .coverQuality)
         try container.encode(gestureTourShown, forKey: .gestureTourShown)
         try container.encode(productIntroSeenVersion, forKey: .productIntroSeenVersion)
@@ -441,6 +447,10 @@ public final class PreferencesRepository: CommunityFeatureGate, Sendable {
         _ = try await store.update { $0.exploreSearchAll = value }
     }
 
+    public func setShowListComments(_ value: Bool) async throws {
+        _ = try await store.update { $0.showListComments = value }
+    }
+
     public func setCoverQuality(_ value: CoverQuality) async throws {
         _ = try await store.update { $0.coverQuality = value }
     }
@@ -583,6 +593,25 @@ public final class PreferencesMutationCoordinator {
         drainTask?.cancel()
         drainTask = nil
         isDraining = false
+    }
+
+    @discardableResult
+    public func selectShowListComments(
+        _ value: Bool,
+        currentSnapshot: AppPreferencesSnapshot?
+    ) -> Bool {
+        submit(
+            currentSnapshot: currentSnapshot,
+            optimistic: { snapshot in
+                guard snapshot.showListComments != value else { return false }
+                snapshot.showListComments = value
+                return true
+            },
+            persist: { try await $0.setShowListComments(value) },
+            retry: { [weak self] in
+                _ = self?.selectShowListComments(value, currentSnapshot: nil)
+            }
+        )
     }
 
     @discardableResult

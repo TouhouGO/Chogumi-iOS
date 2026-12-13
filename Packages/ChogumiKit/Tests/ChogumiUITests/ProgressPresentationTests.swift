@@ -922,4 +922,68 @@ final class ProgressPresentationTests: XCTestCase {
             .keepCurrent
         )
     }
+
+    func testCardPresentationCommentExcerptGatedByShowListCommentsAndNormalizesNewlines() {
+        let subject = SubjectBo(
+            id: 400602,
+            type: .anime,
+            name: "Sousou no Frieren",
+            nameCn: "葬送的芙莉莲",
+            date: "2023-09-29",
+            eps: 28
+        )
+        let commented = UserCollectionBo(
+            subjectId: 400602,
+            subjectType: .anime,
+            type: .doing,
+            rate: 9,
+            epStatus: 18,
+            comment: "  一级魔法使测验篇\n作画张力拉满  ",
+            subject: subject
+        )
+
+        let shownCard = ProgressPresentation.cardPresentation(
+            for: commented,
+            episodes: nil,
+            watchStates: nil,
+            loadFailed: false,
+            pending: nil,
+            today: fixedToday,
+            showListComments: true
+        )
+        XCTAssertEqual(shownCard.commentExcerpt, "一级魔法使测验篇 作画张力拉满")
+
+        let hiddenCard = ProgressPresentation.cardPresentation(
+            for: commented,
+            episodes: nil,
+            watchStates: nil,
+            loadFailed: false,
+            pending: nil,
+            today: fixedToday,
+            showListComments: false
+        )
+        XCTAssertNil(hiddenCard.commentExcerpt)
+        XCTAssertEqual(shownCard.withListCommentsVisible(false), hiddenCard)
+        XCTAssertEqual(shownCard.withListCommentsVisible(true), shownCard)
+
+        let blankComment = UserCollectionBo(
+            subjectId: 400602,
+            subjectType: .anime,
+            type: .doing,
+            rate: 9,
+            epStatus: 18,
+            comment: "  \n  ",
+            subject: subject
+        )
+        let blankCard = ProgressPresentation.cardPresentation(
+            for: blankComment,
+            episodes: nil,
+            watchStates: nil,
+            loadFailed: false,
+            pending: nil,
+            today: fixedToday,
+            showListComments: true
+        )
+        XCTAssertNil(blankCard.commentExcerpt)
+    }
 }

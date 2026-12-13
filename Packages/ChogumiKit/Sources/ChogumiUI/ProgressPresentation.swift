@@ -309,7 +309,7 @@ public enum ProgressListTrailingSlot: Sendable, Equatable, Hashable {
     case statusBadge(title: String)
 }
 
-/// `EditorialProgressCardView` 的纯值投影模型（列表卡片仅保留标题、个人评分、进度尺、底栏计数与右侧动作槽，不展示类型/年份/已播未看眉栏）。
+/// `EditorialProgressCardView` 的纯值投影模型（列表卡片仅保留标题、个人评分、进度尺、底栏计数、右侧动作槽与可选 1 行静默短评摘录，不展示类型/年份/已播未看眉栏）。
 public struct ProgressCardPresentation: Sendable, Equatable, Hashable {
     public let subjectId: Int
     public let resolvedSubjectType: SubjectType
@@ -320,6 +320,7 @@ public struct ProgressCardPresentation: Sendable, Equatable, Hashable {
     public let secondaryTagsPreview: [String]
     public let trailingSlot: ProgressListTrailingSlot
     public let pending: EpPendingVisual?
+    public let commentExcerpt: String?
 
     public init(
         subjectId: Int,
@@ -330,7 +331,8 @@ public struct ProgressCardPresentation: Sendable, Equatable, Hashable {
         progressLabel: String?,
         secondaryTagsPreview: [String],
         trailingSlot: ProgressListTrailingSlot,
-        pending: EpPendingVisual?
+        pending: EpPendingVisual?,
+        commentExcerpt: String? = nil
     ) {
         self.subjectId = subjectId
         self.resolvedSubjectType = resolvedSubjectType
@@ -341,6 +343,23 @@ public struct ProgressCardPresentation: Sendable, Equatable, Hashable {
         self.secondaryTagsPreview = secondaryTagsPreview
         self.trailingSlot = trailingSlot
         self.pending = pending
+        self.commentExcerpt = commentExcerpt
+    }
+
+    public func withListCommentsVisible(_ isVisible: Bool) -> ProgressCardPresentation {
+        guard !isVisible, commentExcerpt != nil else { return self }
+        return ProgressCardPresentation(
+            subjectId: subjectId,
+            resolvedSubjectType: resolvedSubjectType,
+            title: title,
+            ratingBadgeText: ratingBadgeText,
+            gauge: gauge,
+            progressLabel: progressLabel,
+            secondaryTagsPreview: secondaryTagsPreview,
+            trailingSlot: trailingSlot,
+            pending: pending,
+            commentExcerpt: nil
+        )
     }
 }
 
@@ -631,14 +650,29 @@ public enum ProgressPresentation {
         )
     }
 
-    /// 推导列表模式卡片 `EditorialProgressCardView` 的全部展示字段（不展示类型/年份/已播未看眉栏，仅保留标题、个人评分、进度尺与底栏操作）。
+    /// 规范化进度列表卡片底部的 1 行静默短评摘录（受共享 `showListComments` 偏好门控，合并换行并剔除首尾空白，空串返回 `nil`）。
+    public static func listCommentExcerpt(
+        for rawComment: String,
+        showListComments: Bool
+    ) -> String? {
+        guard showListComments else { return nil }
+        let normalized = rawComment
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return normalized.isEmpty ? nil : normalized
+    }
+
+    /// 推导列表模式卡片 `EditorialProgressCardView` 的全部展示字段（不展示类型/年份/已播未看眉栏，仅保留标题、个人评分、进度尺、底栏操作与可选 1 行静默短评摘录）。
     public static func cardPresentation(
         for item: UserCollectionBo,
         episodes: [EpisodeBo]?,
         watchStates: [Int: EpisodeStatus]?,
         loadFailed: Bool,
         pending: EpPendingVisual?,
-        today: BangumiSite.CalendarDay
+        today: BangumiSite.CalendarDay,
+        showListComments: Bool = true
     ) -> ProgressCardPresentation {
         let subjectType = resolvedSubjectType(for: item)
         let title = displayTitle(for: item)
@@ -684,6 +718,11 @@ public enum ProgressPresentation {
                 .prefix(2)
         )
 
+        let commentExcerpt = listCommentExcerpt(
+            for: item.comment,
+            showListComments: showListComments
+        )
+
         return ProgressCardPresentation(
             subjectId: item.subjectId,
             resolvedSubjectType: subjectType,
@@ -693,7 +732,8 @@ public enum ProgressPresentation {
             progressLabel: progressText,
             secondaryTagsPreview: cleanTags,
             trailingSlot: trailingSlot,
-            pending: pending
+            pending: pending,
+            commentExcerpt: commentExcerpt
         )
     }
 

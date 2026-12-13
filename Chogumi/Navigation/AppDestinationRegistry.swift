@@ -198,11 +198,12 @@ struct AppDestinationRegistry {
                 )
             }
 
-        case .mono(let type, let id):
+        case .mono(let type, let id, let sourceSubjectId):
             DestinationIndexCollectHost(container: container) { openCollectIndex in
                 MonoScreen(
                     monoType: type,
                     id: id,
+                    sourceSubjectId: sourceSubjectId,
                     container: container,
                     router: router,
                     onOpenCollectIndex: openCollectIndex
@@ -699,8 +700,8 @@ struct AppDestinationRegistry {
             onOpenIndexes: { subjectId in
                 router.push(.subjectIndexes(subjectId: subjectId))
             },
-            onOpenMono: { type, id in
-                router.openMono(type: type, id: id)
+            onOpenMono: { type, id, sourceSubjectId in
+                router.openMono(type: type, id: id, sourceSubjectId: sourceSubjectId)
             },
             onOpenUser: { userKey in
                 router.openInAppRoute(.user(userKey: userKey))
