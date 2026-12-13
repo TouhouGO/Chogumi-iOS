@@ -932,6 +932,11 @@ final class AppContainer {
         )
     }
 
+    /// 同步乐观更新进度页与收藏页列表模式的短评显示开关，并串行落盘；失败时自动回滚并经全局唯一失败通道提示。
+    func selectShowListComments(_ value: Bool) {
+        preferencesMutationCoordinator.selectShowListComments(value, currentSnapshot: preferences)
+    }
+
     /// 同步乐观更新作品列表封面画质档位，并串行落盘；失败时自动回滚并经全局唯一失败通道提示。
     func selectCoverQuality(_ quality: CoverQuality) {
         preferencesMutationCoordinator.submit(

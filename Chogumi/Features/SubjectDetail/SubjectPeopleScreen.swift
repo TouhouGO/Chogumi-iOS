@@ -245,7 +245,8 @@ struct SubjectPeopleScreen: View {
 
     private func characterRowCard(_ character: RelatedCharacterBo) -> some View {
         let shape = ChogumiCornerShape(radius: ChogumiRadius.lg)
-        let primaryActor = character.actors.first
+        let actors = MonoPresentation.uniqueSubjectVoiceActors(character.actors)
+        let primaryActor = actors.first
 
         return HStack(spacing: ChogumiSpacing.sm) {
             Button {
@@ -255,7 +256,7 @@ struct SubjectPeopleScreen: View {
                     portraitURL: character.images?.avatarURL,
                     name: character.displayName
                 )
-                navigation.openMono(type: .character, id: character.id)
+                navigation.openMono(type: .character, id: character.id, sourceSubjectId: subjectId)
             } label: {
                 HStack(spacing: ChogumiSpacing.sm) {
                     MonoCircularAvatarView(
@@ -301,41 +302,11 @@ struct SubjectPeopleScreen: View {
             .buttonStyle(.plain)
 
             if let primaryActor {
-                let cvAvatarSize: CGFloat = 38
-                Button {
-                    MonoPortraitHintCache.shared.record(
-                        type: .person,
-                        id: primaryActor.id,
-                        portraitURL: primaryActor.images?.avatarURL,
-                        name: primaryActor.name
-                    )
-                    navigation.openMono(type: .person, id: primaryActor.id)
-                } label: {
-                    HStack(spacing: ChogumiSpacing.xs) {
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(verbatim: primaryActor.name)
-                                .font(ChogumiTypography.badge)
-                                .foregroundStyle(ChogumiColors.inkPrimary)
-                                .lineLimit(1)
-                            Text(
-                                verbatim: character.actors.count > 1
-                                    ? "CV +\(String(character.actors.count - 1))"
-                                    : "CV"
-                            )
-                            .font(ChogumiTypography.meta.monospacedDigit())
-                            .foregroundStyle(ChogumiColors.inkSecondary)
-                        }
-
-                        MonoCircularAvatarView(
-                            rawURL: primaryActor.images?.avatarURL,
-                            name: primaryActor.name,
-                            seed: primaryActor.id,
-                            size: cvAvatarSize
-                        )
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
+                characterVoiceActorControl(
+                    characterName: character.displayName,
+                    primaryActor: primaryActor,
+                    actors: actors
+                )
             }
         }
         .padding(ChogumiSpacing.md)
@@ -343,6 +314,102 @@ struct SubjectPeopleScreen: View {
         .overlay {
             shape.strokeBorder(ChogumiColors.strokeSubtle, lineWidth: ChogumiControlMetrics.strokeHairlineWidth)
         }
+    }
+
+    @ViewBuilder
+    private func characterVoiceActorControl(
+        characterName: String,
+        primaryActor: RelatedPersonBo,
+        actors: [RelatedPersonBo]
+    ) -> some View {
+        let accessibilityLabel = MonoPresentation.subjectCharacterVoiceActorsAccessibilityLabel(
+            characterName: characterName,
+            primaryActorName: primaryActor.name,
+            totalCount: actors.count
+        )
+        if actors.count > 1 {
+            Menu {
+                Section {
+                    ForEach(actors) { actor in
+                        Button {
+                            openVoiceActor(actor)
+                        } label: {
+                            SwiftUI.Label {
+                                Text(verbatim: actor.name)
+                            } icon: {
+                                Image(systemName: "person")
+                            }
+                        }
+                    }
+                } header: {
+                    Text(
+                        verbatim: MonoPresentation.subjectCharacterVoiceActorsMenuTitle(
+                            characterName: characterName
+                        )
+                    )
+                }
+            } label: {
+                characterVoiceActorLabel(primaryActor: primaryActor, totalCount: actors.count)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: accessibilityLabel))
+        } else {
+            Button {
+                openVoiceActor(primaryActor)
+            } label: {
+                characterVoiceActorLabel(primaryActor: primaryActor, totalCount: 1)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: accessibilityLabel))
+        }
+    }
+
+    private func characterVoiceActorLabel(
+        primaryActor: RelatedPersonBo,
+        totalCount: Int
+    ) -> some View {
+        let cvAvatarSize: CGFloat = 38
+        let isMultiple = totalCount > 1
+
+        return HStack(spacing: ChogumiSpacing.xs) {
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(verbatim: primaryActor.name)
+                    .font(ChogumiTypography.badge)
+                    .foregroundStyle(ChogumiColors.inkPrimary)
+                    .lineLimit(1)
+
+                HStack(spacing: 2) {
+                    Text(verbatim: MonoPresentation.subjectVoiceActorBadgeText(count: totalCount))
+                        .font(ChogumiTypography.meta.monospacedDigit())
+
+                    if isMultiple {
+                        Image(systemName: "chevron.down")
+                            .font(.system(.caption2, design: .default, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .foregroundStyle(isMultiple ? ChogumiColors.accent : ChogumiColors.inkSecondary)
+            }
+
+            MonoCircularAvatarView(
+                rawURL: primaryActor.images?.avatarURL,
+                name: primaryActor.name,
+                seed: primaryActor.id,
+                size: cvAvatarSize
+            )
+        }
+        .frame(minHeight: ChogumiControlMetrics.secondaryButtonHitHeight)
+        .contentShape(.rect)
+    }
+
+    private func openVoiceActor(_ actor: RelatedPersonBo) {
+        MonoPortraitHintCache.shared.record(
+            type: .person,
+            id: actor.id,
+            portraitURL: actor.images?.avatarURL,
+            name: actor.name
+        )
+        navigation.openMono(type: .person, id: actor.id)
     }
 
     // MARK: 制作人员按职位聚合行（+N 内联展开 + 未关联人物卡的补充资料）

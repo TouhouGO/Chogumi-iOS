@@ -68,6 +68,7 @@ final class MonoViewModel {
 
     let monoType: MonoType
     let id: Int
+    let sourceSubjectId: Int?
     let container: AppContainer
     let markOrigin = MarkOrigin()
 
@@ -134,6 +135,7 @@ final class MonoViewModel {
 
     // MARK: 二级半屏与编辑器弹窗状态
 
+    var isVoiceActorsSheetPresented = false
     var isInfoboxSheetPresented = false
     var isAllWorksSheetPresented = false
     var isCastSheetPresented = false
@@ -169,9 +171,10 @@ final class MonoViewModel {
     @ObservationIgnored private let previewFeaturesOverride: AppFeatures?
     #endif
 
-    init(monoType: MonoType, id: Int, container: AppContainer) {
+    init(monoType: MonoType, id: Int, sourceSubjectId: Int? = nil, container: AppContainer) {
         self.monoType = monoType
         self.id = id
+        self.sourceSubjectId = monoType == .character ? sourceSubjectId : nil
         self.container = container
         let hint = MonoPortraitHintCache.shared.hint(type: monoType, id: id)
         self.previewHint = hint
@@ -194,6 +197,7 @@ final class MonoViewModel {
     init(
         previewMonoType: MonoType,
         id: Int,
+        sourceSubjectId: Int? = nil,
         container: AppContainer,
         details: MonoDetailsBo,
         works: [MonoWorkBo] = [],
@@ -207,6 +211,7 @@ final class MonoViewModel {
     ) {
         self.monoType = previewMonoType
         self.id = id
+        self.sourceSubjectId = previewMonoType == .character ? sourceSubjectId : nil
         self.container = container
         self.previewHint = nil
         self.initialAmbientPalette = nil
@@ -325,6 +330,7 @@ final class MonoViewModel {
             type: monoType,
             details: details,
             works: worksLoad.valueOrNil ?? [],
+            preferredSubjectId: sourceSubjectId,
             isCollected: isCollected,
             collectCount: collectCount
         )

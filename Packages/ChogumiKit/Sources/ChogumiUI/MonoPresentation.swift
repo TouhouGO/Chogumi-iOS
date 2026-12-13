@@ -14,6 +14,7 @@ public enum MonoLayoutMetrics {
     public nonisolated static let heroBackdropMaxPullExtension: CGFloat = 280
     public nonisolated static let heroInlineTitleScrollThreshold: CGFloat = 180
     public nonisolated static let heroVoiceActorAvatarSize: CGFloat = 20
+    public nonisolated static let voiceActorRowAvatarSize: CGFloat = 40
     public nonisolated static let heroPortraitMaxPullScale: CGFloat = 1.12
     public nonisolated static let heroPortraitPullScaleDivisor: CGFloat = 900
     public nonisolated static let summaryCollapsedLineLimit: Int = 3
@@ -35,6 +36,62 @@ public enum MonoLayoutMetrics {
 
 // MARK: - 头部、代表作、作品网格与留言楼层纯展示模型
 
+/// 角色配音清单单项展示模型：由 `ChogumiModel.characterVoiceActors(_:preferredSubjectId:)` 唯一派生。
+public struct MonoVoiceActorItem: Identifiable, Sendable, Equatable, Hashable {
+    public let id: Int
+    public let name: String
+    public let avatarURL: String?
+    public let workCount: Int
+    public let sampleWorkTitles: [String]
+    public let hasMoreWorkTitles: Bool
+    public let summary: String?
+    public let isOriginatingWork: Bool
+
+    public init(
+        id: Int,
+        name: String,
+        avatarURL: String? = nil,
+        workCount: Int,
+        sampleWorkTitles: [String] = [],
+        hasMoreWorkTitles: Bool = false,
+        summary: String? = nil,
+        isOriginatingWork: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.avatarURL = avatarURL
+        self.workCount = max(0, workCount)
+        self.sampleWorkTitles = sampleWorkTitles
+        self.hasMoreWorkTitles = hasMoreWorkTitles
+        self.summary = summary
+        self.isOriginatingWork = isOriginatingWork
+    }
+
+    /// 出演作品计数文案（汉字与数字间保留半角空格、无千分位逗号）。
+    public var workCountText: String {
+        "出演 \(String(workCount)) 部"
+    }
+
+    /// 代表作品与可选演职备注紧凑摘要（顿号列举、零中点分隔符）。
+    public var worksSummaryText: String? {
+        let baseTitles: String
+        if sampleWorkTitles.isEmpty {
+            baseTitles = ""
+        } else {
+            let joined = sampleWorkTitles.joined(separator: "、")
+            baseTitles = hasMoreWorkTitles ? "\(joined)等" : joined
+        }
+        let trimmedSummary = summary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !baseTitles.isEmpty, !trimmedSummary.isEmpty {
+            return baseTitles.contains(trimmedSummary) ? baseTitles : "\(baseTitles) \(trimmedSummary)"
+        }
+        if !baseTitles.isEmpty {
+            return baseTitles
+        }
+        return trimmedSummary.isEmpty ? nil : trimmedSummary
+    }
+}
+
 /// 角色/人物单肖像舞台展示模型：统一由 `MonoDetailsBo`、`monoTypeSpec` 与作品快照纯函数派生。
 public struct MonoHeroPresentation: Sendable, Equatable {
     public let id: Int
@@ -46,7 +103,7 @@ public struct MonoHeroPresentation: Sendable, Equatable {
     public let metaParts: [String]
     public let summary: String
     public let billingRole: CastRole?
-    public let voiceActor: MonoPersonRefBo?
+    public let voiceActors: [MonoVoiceActorItem]
     public let infoRows: [SubjectInfoboxBo]
     public let showsInfoMenuAction: Bool
     public let collectIndexTarget: IndexTarget
@@ -64,7 +121,7 @@ public struct MonoHeroPresentation: Sendable, Equatable {
         metaParts: [String],
         summary: String,
         billingRole: CastRole?,
-        voiceActor: MonoPersonRefBo?,
+        voiceActors: [MonoVoiceActorItem],
         infoRows: [SubjectInfoboxBo],
         showsInfoMenuAction: Bool,
         collectIndexTarget: IndexTarget,
@@ -81,13 +138,33 @@ public struct MonoHeroPresentation: Sendable, Equatable {
         self.metaParts = metaParts
         self.summary = summary
         self.billingRole = billingRole
-        self.voiceActor = voiceActor
+        self.voiceActors = voiceActors
         self.infoRows = infoRows
         self.showsInfoMenuAction = showsInfoMenuAction
         self.collectIndexTarget = collectIndexTarget
         self.isCollected = isCollected
         self.collectCount = collectCount
         self.collectButtonTitle = collectButtonTitle
+    }
+
+    public var primaryVoiceActor: MonoVoiceActorItem? {
+        voiceActors.first
+    }
+
+    public var hasMultipleVoiceActors: Bool {
+        voiceActors.count > 1
+    }
+
+    public var voiceActorPillTitle: String? {
+        MonoPresentation.voiceActorPillTitle(for: voiceActors)
+    }
+
+    public var voiceActorPillCountSuffix: String? {
+        MonoPresentation.voiceActorPillCountSuffix(for: voiceActors)
+    }
+
+    public var voiceActorPillAccessibilityLabel: String? {
+        MonoPresentation.voiceActorPillAccessibilityLabel(for: voiceActors)
     }
 }
 
@@ -230,11 +307,97 @@ public struct MonoWorksProjection: Sendable, Equatable {
 public enum MonoPresentation {
     public static let representativeCharactersSectionTitle = "代表角色"
     public static let commentsSectionTitle = "吐槽留言"
+    public static let voiceActorsSheetTitle = "配音"
+    public static let originatingWorkBadgeText = "当前作品"
+    public static let voiceActorSampleWorkLimit = 2
     public static let minVotesHintText = "满 \(String(workMinVotes)) 人评分优先"
 
     /// 收录目录紧凑入口文案（无千分位逗号、汉字与数字间保留半角空格）。
     public static func indexesEntryTitle(totalCount: Int) -> String {
         "被 \(String(max(0, totalCount))) 个目录收录"
+    }
+
+    /// 角色配音半屏清单总数文案（无千分位逗号、汉字与数字间保留半角空格）。
+    public static func voiceActorsSheetCountText(count: Int) -> String {
+        "共 \(String(max(0, count))) 位"
+    }
+
+    /// 聚合角色全量声优（唯一委托 `ChogumiModel.characterVoiceActors`，排除三次元、按来源作品置顶或按出演作品数降序）。
+    public static func characterVoiceActors(
+        _ works: [MonoWorkBo],
+        preferredSubjectId: Int? = nil
+    ) -> [MonoVoiceActorItem] {
+        ChogumiModel.characterVoiceActors(works, preferredSubjectId: preferredSubjectId).map { entry in
+            let sampleTitles = Array(entry.workTitles.prefix(voiceActorSampleWorkLimit))
+            let joinedSummary = entry.summaries.isEmpty ? nil : entry.summaries.joined(separator: "、")
+            return MonoVoiceActorItem(
+                id: entry.id,
+                name: entry.name,
+                avatarURL: normalizedNonEmpty(entry.avatarURL),
+                workCount: entry.workCount,
+                sampleWorkTitles: sampleTitles,
+                hasMoreWorkTitles: entry.workTitles.count > sampleTitles.count,
+                summary: normalizedNonEmpty(joinedSummary),
+                isOriginatingWork: entry.matchesPreferredSubject
+            )
+        }
+    }
+
+    /// 角色头图单枚 CV 胶囊完整文案（1 位为 `CV 名字`，多位为 `CV 名字 等 N 位`，数字两侧保留半角空格且零中点）。
+    public static func voiceActorPillTitle(for voiceActors: [MonoVoiceActorItem]) -> String? {
+        guard let primary = voiceActors.first else { return nil }
+        if voiceActors.count > 1 {
+            return "CV \(primary.name) 等 \(String(voiceActors.count)) 位"
+        }
+        return "CV \(primary.name)"
+    }
+
+    /// 角色头图单枚 CV 胶囊多位后缀（仅 `N > 1` 返回 `等 N 位`）。
+    public static func voiceActorPillCountSuffix(for voiceActors: [MonoVoiceActorItem]) -> String? {
+        guard voiceActors.count > 1 else { return nil }
+        return "等 \(String(voiceActors.count)) 位"
+    }
+
+    /// 角色头图单枚 CV 胶囊无障碍标签。
+    public static func voiceActorPillAccessibilityLabel(for voiceActors: [MonoVoiceActorItem]) -> String? {
+        guard let primary = voiceActors.first else { return nil }
+        if voiceActors.count > 1 {
+            return "配音 \(primary.name) 等 \(String(voiceActors.count)) 位"
+        }
+        return "配音 \(primary.name)"
+    }
+
+    /// 作品「角色与制作人员」单角色配音按人物 ID 保序去重。
+    public static func uniqueSubjectVoiceActors(_ actors: [RelatedPersonBo]) -> [RelatedPersonBo] {
+        var seen = Set<Int>()
+        return actors.filter { seen.insert($0.id).inserted }
+    }
+
+    /// 作品「角色与制作人员」右侧 CV 副标题（1 位为 `CV`，多位为 `CV +(N-1)`）。
+    public static func subjectVoiceActorBadgeText(count: Int) -> String {
+        count > 1 ? "CV +\(String(count - 1))" : "CV"
+    }
+
+    /// 作品「角色与制作人员」多位配音原生菜单标题。
+    public static func subjectCharacterVoiceActorsMenuTitle(characterName: String) -> String {
+        let trimmed = characterName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "全部配音" : "\(trimmed) 全部配音"
+    }
+
+    /// 作品「角色与制作人员」配音热区无障碍标签。
+    public static func subjectCharacterVoiceActorsAccessibilityLabel(
+        characterName: String,
+        primaryActorName: String,
+        totalCount: Int
+    ) -> String {
+        guard totalCount > 1 else {
+            return "配音 \(primaryActorName)"
+        }
+        let trimmedCharacter = characterName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedCharacter.isEmpty {
+            return "查看全部 \(String(totalCount)) 位配音，默认 \(primaryActorName)"
+        }
+        return "查看 \(trimmedCharacter) 的全部 \(String(totalCount)) 位配音，默认 \(primaryActorName)"
     }
 
     /// 顶部径向氛围背板跟随滚动与下拉的垂直定位与有效高度（复用 `HeroLayoutMetrics.pinnedArtworkLayout` 并在下拉延展上叠加 `+280pt` 上限）。
@@ -377,6 +540,7 @@ public enum MonoPresentation {
         type: MonoType,
         details: MonoDetailsBo,
         works: [MonoWorkBo] = [],
+        preferredSubjectId: Int? = nil,
         isCollected: Bool? = nil,
         collectCount: Int? = nil
     ) -> MonoHeroPresentation {
@@ -391,7 +555,9 @@ public enum MonoPresentation {
         let spec = monoTypeSpec(type)
 
         let billingRole: CastRole? = type == .character ? characterBillingRole(works) : nil
-        let voiceActor: MonoPersonRefBo? = type == .character ? characterVoiceActor(works) : nil
+        let voiceActors: [MonoVoiceActorItem] = type == .character
+            ? characterVoiceActors(works, preferredSubjectId: preferredSubjectId)
+            : []
 
         return MonoHeroPresentation(
             id: details.id,
@@ -408,7 +574,7 @@ public enum MonoPresentation {
             ),
             summary: details.summary.trimmingCharacters(in: .whitespacesAndNewlines),
             billingRole: billingRole,
-            voiceActor: voiceActor,
+            voiceActors: voiceActors,
             infoRows: infoRows,
             showsInfoMenuAction: !infoRows.isEmpty,
             collectIndexTarget: IndexTarget(category: spec.indexCategory, id: details.id),

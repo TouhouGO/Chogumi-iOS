@@ -237,14 +237,27 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("public enum CachedImagePlaceholderPhase:", "`CachedAsyncImage` must distinguish `.loading` vs `.failed` placeholders so remote portraits never flash text crests while loading"),
         ("firstCachedData(in:", "`CachedAsyncImage` load coordinator must fall back to disk-cached placeholder candidates before flashing empty/failed"),
     ],
+    "Packages/ChogumiKit/Sources/ChogumiModel/MonoModels.swift": [
+        ("public struct CharacterVoiceActorBo:", "multi-VA domain aggregation model must live in MonoModels.swift (SSOT)"),
+        ("public func characterVoiceActors(", "character voice actor deduplication & originating-work pinning must live in MonoModels.swift (SSOT)"),
+    ],
     "Packages/ChogumiKit/Sources/ChogumiUI/MonoPresentation.swift": [
         ("public final class MonoPortraitHintCache:", "list-to-detail mono portrait hints must live in bounded thread-safe `MonoPortraitHintCache`"),
         ("phasePlaceholder:", "`MonoCircularAvatarView` must use `phasePlaceholder:` so `.loading` shows neutral skeleton and text crest appears only on `.failed` or missing URL"),
         ("portraitURL(raw:", "`MonoCircularAvatarView` must resolve mono/user portrait URLs via `portraitURL(raw:quality:)`"),
+        ("public struct MonoVoiceActorItem:", "character multi-VA presentation item must live in `MonoPresentation.swift`"),
+        ("public static func characterVoiceActors(", "`MonoPresentation` must expose single-source `characterVoiceActors(_:preferredSubjectId:)` projection"),
+        ("public static func voiceActorPillTitle(", "`MonoHeroStageView` single CV pill copy must derive from `MonoPresentation.voiceActorPillTitle`"),
+        ("public static func uniqueSubjectVoiceActors(", "`SubjectPeopleScreen` must deduplicate character CVs via `MonoPresentation.uniqueSubjectVoiceActors`"),
     ],
     "Chogumi/Features/Mono/MonoHeroStageView.swift": [
         ("previewPortraitURL", "`MonoPageSkeletonView` must render cached `previewPortraitURL` immediately on frame 0 while mono details load"),
         ("ImageViewerRequest.portrait(", "`MonoHeroStageView` portrait tap must open the unified global image viewer"),
+        ("hero.primaryVoiceActor", "`MonoHeroStageView` must render the single CV pill from `hero.primaryVoiceActor`"),
+        ("hero.hasMultipleVoiceActors", "`MonoHeroStageView` must branch single-VA direct tap vs multi-VA sheet via `hero.hasMultipleVoiceActors`"),
+        ("onOpenVoiceActorsSheet", "`MonoHeroStageView` must trigger the native multi-VA sheet via `onOpenVoiceActorsSheet`"),
+        ("hero.voiceActorPillCountSuffix", "`MonoHeroStageView` must render the multi-VA count suffix via `hero.voiceActorPillCountSuffix`"),
+        ('"chevron.down"', "`MonoHeroStageView` multi-VA CV pill must display `chevron.down`"),
     ],
     "Chogumi/Features/Mono/MonoViewModel.swift": [
         ("MonoPortraitHintCache.shared", "`MonoViewModel` must read & update `MonoPortraitHintCache.shared` so entering MonoScreen renders the cached list portrait on frame 0"),
@@ -378,6 +391,12 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
     ],
     "Chogumi/Features/Profile/UserProfileViewModel.swift": [
         (re.compile(r"\bisAvatarPreviewPresented\b"), "UserProfileViewModel must not retain dead `isAvatarPreviewPresented` state after migrating to global image viewer"),
+    ],
+    "Packages/ChogumiKit/Sources/ChogumiModel/MonoModels.swift": [
+        (re.compile(r"\bfunc\s+characterVoiceActor\s*\("), "do not reintroduce retired single-VA `characterVoiceActor(_:)`; use `characterVoiceActors(_:preferredSubjectId:)`"),
+    ],
+    "Chogumi/Features/Mono/MonoHeroStageView.swift": [
+        (re.compile(r"\bhero\.voiceActor\b"), "`MonoHeroStageView` must read `hero.primaryVoiceActor` / `hero.voiceActors` instead of retired single-VA `hero.voiceActor`"),
     ],
     "Chogumi/Features/Shared/ChogumiImageViewerController.swift": [
         (re.compile(r"\bQLPreviewController\b|\.quickLookPreview\s*\("), "remote image viewer must use native `UIScrollView` + `ImageDataProviding`, not local-file-only `QuickLook`"),

@@ -76,6 +76,12 @@ private struct ProgressPosterGridCellView: View {
     let onEditCollection: @MainActor () -> Void
 
     var body: some View {
+        let commentPreview = SubjectCollectionCommentPreview.make(
+            for: item,
+            coverQuality: coverQuality,
+            nowMillis: container.appTime.nowMillis
+        )
+
         ZStack(alignment: .bottomTrailing) {
             VStack(alignment: .leading, spacing: 0) {
                 Button(action: onOpenSubject) {
@@ -96,6 +102,7 @@ private struct ProgressPosterGridCellView: View {
                     currentCollectionType: currentCollectionType,
                     origin: markOrigin,
                     cornerRadius: ProgressLayoutMetrics.gridPosterCornerRadius,
+                    commentPreview: commentPreview,
                     container: container,
                     router: router,
                     onOpenDetail: onOpenSubject,

@@ -2007,4 +2007,42 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
         XCTAssertEqual(switchedOutcome.failureOrNil, .sessionChanged)
         XCTAssertEqual(switchedWebCalls.withLock { $0 }, 0)
     }
+
+    func testCharacterSubjectMapperPreservesCastSummaryAndMultipleVoiceActors() throws {
+        let json = """
+        {
+            "subject": {
+                "id": 1979,
+                "name": "ドラえもん",
+                "nameCN": "哆啦A梦 (1979)",
+                "type": 2,
+                "nsfw": false,
+                "rating": {"score": 8.6, "total": 1200}
+            },
+            "casts": [
+                {
+                    "person": {"id": 4001, "name": "小原乃梨子", "nameCN": ""},
+                    "relation": 0,
+                    "summary": ""
+                },
+                {
+                    "person": {"id": 4004, "name": "丸山裕子", "nameCN": ""},
+                    "relation": 0,
+                    "summary": "代理演出"
+                }
+            ],
+            "type": 1
+        }
+        """
+        let dto = try JSONDecoder().decode(P1CharacterSubjectDTO.self, from: Data(json.utf8))
+        let work = dto.toBo()
+        XCTAssertEqual(work.id, 1979)
+        XCTAssertEqual(work.actors.count, 2)
+        XCTAssertEqual(work.actors[0].id, 4001)
+        XCTAssertEqual(work.actors[0].name, "小原乃梨子")
+        XCTAssertEqual(work.actors[0].summary, "")
+        XCTAssertEqual(work.actors[1].id, 4004)
+        XCTAssertEqual(work.actors[1].name, "丸山裕子")
+        XCTAssertEqual(work.actors[1].summary, "代理演出")
+    }
 }

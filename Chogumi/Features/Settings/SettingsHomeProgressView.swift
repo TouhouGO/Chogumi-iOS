@@ -3,7 +3,7 @@ import ChogumiModel
 import ChogumiUI
 import SwiftUI
 
-/// 设置 › 首页与进度：今日「待看」展示数量、进度页默认作品分类、探索页搜索默认行为。
+/// 设置 › 首页与进度：今日「待看」展示数量、进度页默认作品分类、列表短评显示开关、探索页搜索默认行为。
 struct SettingsHomeProgressView: View {
     let container: AppContainer
 
@@ -19,6 +19,7 @@ struct SettingsHomeProgressView: View {
         Form {
             toWatchLimitSection
             progressDefaultTypeSection
+            listCommentsSection
             exploreSearchSection
         }
         .chogumiSettingsListChrome()
@@ -85,6 +86,21 @@ struct SettingsHomeProgressView: View {
         .chogumiSettingsCardSection()
     }
 
+    private var listCommentsSection: some View {
+        Section {
+            Toggle(isOn: showListCommentsBinding) {
+                Text(verbatim: "列表显示短评")
+                    .font(ChogumiTypography.body)
+                    .foregroundStyle(ChogumiColors.inkPrimary)
+            }
+        } header: {
+            Text(verbatim: "列表短评")
+        } footer: {
+            Text(verbatim: "控制进度页与收藏页在列表模式下是否显示条目短评；网格模式长按封面预览始终可用。")
+        }
+        .chogumiSettingsCardSection()
+    }
+
     private var exploreSearchSection: some View {
         Section {
             Toggle(isOn: exploreSearchAllBinding) {
@@ -106,6 +122,18 @@ struct SettingsHomeProgressView: View {
             set: { nextLimit in
                 guard nextLimit != preferences.toWatchLimit else { return }
                 container.selectToWatchLimit(nextLimit)
+            }
+        )
+    }
+
+    private var showListCommentsBinding: Binding<Bool> {
+        Binding(
+            get: { (container.preferences ?? AppPreferencesSnapshot()).showListComments },
+            set: { nextValue in
+                guard nextValue != (container.preferences ?? AppPreferencesSnapshot()).showListComments else {
+                    return
+                }
+                container.selectShowListComments(nextValue)
             }
         )
     }

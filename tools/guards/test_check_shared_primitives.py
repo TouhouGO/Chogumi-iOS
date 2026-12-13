@@ -698,6 +698,63 @@ class CheckSharedPrimitivesTests(unittest.TestCase):
             hits = check_file_content(rel, "struct Stub {}\n")
             self.assertTrue(any("router.rootTabRetapEvent" in h for h in hits), (rel, hits))
 
+    def test_guards_mono_multi_va_presentation_and_hero_pill_contracts(self) -> None:
+        bad_models = "public func characterVoiceActor(_ works: [MonoWorkBo]) -> MonoPersonRefBo? { nil }\n"
+        model_hits = check_file_content("Packages/ChogumiKit/Sources/ChogumiModel/MonoModels.swift", bad_models)
+        self.assertTrue(any("CharacterVoiceActorBo" in h for h in model_hits), model_hits)
+        self.assertTrue(any("characterVoiceActors(" in h for h in model_hits), model_hits)
+        self.assertTrue(any("characterVoiceActor" in h and "forbidden pattern" in h for h in model_hits), model_hits)
+
+        bad_pres = (
+            "public final class MonoPortraitHintCache: Sendable {}\n"
+            "struct MonoCircularAvatarView { var body: some View { CachedAsyncImage(url: url, phasePlaceholder: { _ in EmptyView() }); _ = resolver.portraitURL(raw: nil, quality: .default) } }\n"
+        )
+        pres_hits = check_file_content("Packages/ChogumiKit/Sources/ChogumiUI/MonoPresentation.swift", bad_pres)
+        for token in (
+            "MonoVoiceActorItem",
+            "characterVoiceActors(",
+            "voiceActorPillTitle(",
+            "uniqueSubjectVoiceActors(",
+        ):
+            self.assertTrue(any(token in h for h in pres_hits), (token, pres_hits))
+
+        bad_hero = (
+            "struct MonoHeroStageView {\n"
+            "  let previewPortraitURL: String?\n"
+            "  var body: some View {\n"
+            "    let _ = ImageViewerRequest.portrait(rawURL: nil, resolver: r, sourceID: s)\n"
+            "    if let actor = hero.voiceActor { Text(actor.name) }\n"
+            "  }\n"
+            "}\n"
+        )
+        hero_hits = check_file_content("Chogumi/Features/Mono/MonoHeroStageView.swift", bad_hero)
+        for token in (
+            "hero.primaryVoiceActor",
+            "hero.hasMultipleVoiceActors",
+            "onOpenVoiceActorsSheet",
+            "hero.voiceActorPillCountSuffix",
+            '"chevron.down"',
+            "hero\\.voiceActor",
+        ):
+            self.assertTrue(any(token in h for h in hero_hits), (token, hero_hits))
+
+        good_hero = (
+            "struct MonoHeroStageView {\n"
+            "  let previewPortraitURL: String?\n"
+            "  let onOpenVoiceActorsSheet: () -> Void\n"
+            "  var body: some View {\n"
+            "    let _ = ImageViewerRequest.portrait(rawURL: nil, resolver: r, sourceID: s)\n"
+            "    if let actor = hero.primaryVoiceActor {\n"
+            "      let isMultiple = hero.hasMultipleVoiceActors\n"
+            "      let suffix = hero.voiceActorPillCountSuffix\n"
+            "      let icon = isMultiple ? \"chevron.down\" : \"chevron.right\"\n"
+            "      Text(verbatim: actor.name + (suffix ?? \"\") + icon)\n"
+            "    }\n"
+            "  }\n"
+            "}\n"
+        )
+        self.assertEqual(check_file_content("Chogumi/Features/Mono/MonoHeroStageView.swift", good_hero), [])
+
 
 if __name__ == "__main__":
     unittest.main()

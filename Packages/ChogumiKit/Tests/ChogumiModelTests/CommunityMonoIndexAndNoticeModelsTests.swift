@@ -83,8 +83,8 @@ final class CommunityMonoIndexAndNoticeModelsTests: XCTestCase {
         XCTAssertEqual(sortByRating(works).map(\.id), [3, 2, 1])
         // 关闭公共评分强制按时间（新在前、无日期沉底）
         XCTAssertEqual(sortMonoWorks(works, sort: .rating, publicRatings: false).map(\.id), [1, 2, 3])
-        // 主力声优：花泽香菜在主角(3) + 配角(2) 累计 5 > 早见(客串 1)
-        XCTAssertEqual(characterVoiceActor(works)?.id, 1)
+        // 主力声优：花泽香菜出演 2 部 > 早见沙织出演 1 部
+        XCTAssertEqual(characterVoiceActors(works).first?.id, 1)
         XCTAssertEqual(characterBillingRole(works), .main)
 
         // 筛选选项：按首次出现顺序（works 中为 guest, main, supporting）
@@ -104,6 +104,127 @@ final class CommunityMonoIndexAndNoticeModelsTests: XCTestCase {
         ]
         XCTAssertEqual(monoFacts(type: .character, infobox: infobox).map(\.kind), [.gender, .birthday])
         XCTAssertEqual(monoInfoRows(infobox: infobox, title: "测试角色").map(\.key), ["性别", "生日"])
+    }
+
+    func testCharacterVoiceActorsAggregationDeduplicationPreferredSubjectAndRealExclusion() {
+        // 0 VAs：空列表、无 actors 与纯三次元真人作品均返回空数组
+        XCTAssertTrue(characterVoiceActors([]).isEmpty)
+        let realOnly = [
+            MonoWorkBo(
+                id: 900,
+                name: "Live Action",
+                nameCn: "真人版",
+                subjectType: .real,
+                actors: [MonoPersonRefBo(id: 99, name: "真人演员")]
+            ),
+            MonoWorkBo(
+                id: 901,
+                name: "Manga",
+                nameCn: "原作漫画",
+                subjectType: .book,
+                actors: []
+            ),
+        ]
+        XCTAssertTrue(characterVoiceActors(realOnly).isEmpty)
+        XCTAssertTrue(characterVoiceActors(realOnly, preferredSubjectId: 900).isEmpty)
+
+        // 多作品聚合：按作品 ID 去重、保留 cast.summary、排除 .real、支持头像补全与来源作品置顶
+        let works: [MonoWorkBo] = [
+            MonoWorkBo(
+                id: 1979,
+                name: "Doraemon 1979",
+                nameCn: "哆啦A梦 (1979)",
+                subjectType: .anime,
+                actors: [
+                    MonoPersonRefBo(id: 4001, name: "小原乃梨子", avatarURL: nil),
+                    MonoPersonRefBo(id: 4004, name: "丸山裕子", summary: "代理演出"),
+                ]
+            ),
+            MonoWorkBo(
+                id: 1980,
+                name: "Dinosaur",
+                nameCn: "剧场版大雄的恐龙",
+                subjectType: .anime,
+                actors: [
+                    MonoPersonRefBo(id: 4001, name: "小原乃梨子", avatarURL: "https://lain.bgm.tv/pic/crt/m/4001.jpg"),
+                ]
+            ),
+            // 同一 subject.id 重复出现且同一作品内重复列同一演员：去重计数仍为 1，但合并不同 summary
+            MonoWorkBo(
+                id: 1980,
+                name: "Dinosaur",
+                nameCn: "剧场版大雄的恐龙",
+                subjectType: .anime,
+                actors: [
+                    MonoPersonRefBo(id: 4001, name: "小原乃梨子", summary: "剧场版"),
+                ]
+            ),
+            MonoWorkBo(
+                id: 1981,
+                name: "Spaceblazer",
+                nameCn: "大雄的宇宙开拓史",
+                subjectType: .anime,
+                actors: [MonoPersonRefBo(id: 4001, name: "小原乃梨子")]
+            ),
+            MonoWorkBo(
+                id: 2006,
+                name: "New Dinosaur",
+                nameCn: "新大雄的恐龙",
+                subjectType: .anime,
+                actors: [MonoPersonRefBo(id: 4002, name: "大原惠美")]
+            ),
+            MonoWorkBo(
+                id: 2005,
+                name: "Doraemon 2005",
+                nameCn: "哆啦A梦 (2005)",
+                subjectType: .anime,
+                actors: [
+                    MonoPersonRefBo(id: 4002, name: "大原惠美", avatarURL: "https://lain.bgm.tv/pic/crt/m/4002.jpg"),
+                    MonoPersonRefBo(id: 4005, name: "门胁舞以", summary: "幼年期"),
+                ]
+            ),
+            MonoWorkBo(
+                id: 1973,
+                name: "Doraemon 1973",
+                nameCn: "哆啦A梦 (1973)",
+                subjectType: .anime,
+                actors: [MonoPersonRefBo(id: 4003, name: "太田淑子")]
+            ),
+            MonoWorkBo(
+                id: 2011,
+                name: "Live CM",
+                nameCn: "真人广告",
+                subjectType: .real,
+                actors: [MonoPersonRefBo(id: 4099, name: "妻夫木聪")]
+            ),
+        ]
+
+        // 无 preferredSubjectId：按去重作品数降序，同票按首次出现顺序（4004 在 1979 先于 4005 在 2005 先于 4003 在 1973）
+        let byFrequency = characterVoiceActors(works)
+        XCTAssertEqual(byFrequency.map(\.id), [4001, 4002, 4004, 4005, 4003])
+        XCTAssertEqual(byFrequency[0].workCount, 3)
+        XCTAssertEqual(byFrequency[0].avatarURL, "https://lain.bgm.tv/pic/crt/m/4001.jpg")
+        XCTAssertEqual(byFrequency[0].workTitles, ["哆啦A梦 (1979)", "剧场版大雄的恐龙", "大雄的宇宙开拓史"])
+        XCTAssertEqual(byFrequency[0].summaries, ["剧场版"])
+        XCTAssertEqual(byFrequency[1].workCount, 2)
+        XCTAssertEqual(byFrequency[1].workTitles, ["新大雄的恐龙", "哆啦A梦 (2005)"])
+        XCTAssertEqual(byFrequency[2].summaries, ["代理演出"])
+        XCTAssertTrue(byFrequency.allSatisfy { !$0.matchesPreferredSubject })
+        XCTAssertFalse(byFrequency.contains { $0.id == 4099 }, "三次元真人演员不得混入声优列表")
+
+        // 指定 preferredSubjectId == 2005：来源作品的两位声优按作品内顺序置顶，且来源作品标题排到代表作首位
+        let from2005 = characterVoiceActors(works, preferredSubjectId: 2005)
+        XCTAssertEqual(from2005.map(\.id), [4002, 4005, 4001, 4004, 4003])
+        XCTAssertTrue(from2005[0].matchesPreferredSubject)
+        XCTAssertTrue(from2005[1].matchesPreferredSubject)
+        XCTAssertFalse(from2005[2].matchesPreferredSubject)
+        XCTAssertEqual(from2005[0].workTitles, ["哆啦A梦 (2005)", "新大雄的恐龙"])
+        XCTAssertEqual(from2005[1].workTitles, ["哆啦A梦 (2005)"])
+
+        // preferredSubjectId 指向不存在或无声优作品时自然回退频次排序
+        let fromMissing = characterVoiceActors(works, preferredSubjectId: 999_999)
+        XCTAssertEqual(fromMissing.map(\.id), [4001, 4002, 4004, 4005, 4003])
+        XCTAssertTrue(fromMissing.allSatisfy { !$0.matchesPreferredSubject })
     }
 
     // MARK: - 目录最小编辑重排 DP 与通知类型

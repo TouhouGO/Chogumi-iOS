@@ -217,20 +217,248 @@ public extension SubjectPoster where Overlay == EmptyView {
     }
 }
 
+/// 长按封面短评预览卡几何与排版常量（4pt 网格）。
+public enum SubjectCollectionPreviewMetrics {
+    public nonisolated static let cardWidth: CGFloat = 318
+    public nonisolated static let posterSize = CGSize(width: 50, height: 67)
+    public nonisolated static let posterCornerRadius: CGFloat = ChogumiRadius.sm
+    public nonisolated static let commentLineLimit: Int = 8
+    public nonisolated static let maxTags: Int = 3
+}
+
+/// 长按作品封面时原生 `.contextMenu` 短评预览卡的纯值投影（短评为空或纯空白时返回 `nil`，回落纯封面浮起）。
+public struct SubjectCollectionCommentPreview: Sendable, Equatable, Hashable {
+    public let title: String
+    public let originalTitle: String?
+    public let coverURL: String?
+    public let coverQuality: CoverQuality
+    public let ratingText: String?
+    public let dateText: String?
+    public let tagsText: String?
+    public let comment: String
+
+    public nonisolated init(
+        title: String,
+        originalTitle: String? = nil,
+        coverURL: String? = nil,
+        coverQuality: CoverQuality = .default,
+        ratingText: String? = nil,
+        dateText: String? = nil,
+        tagsText: String? = nil,
+        comment: String
+    ) {
+        self.title = title
+        self.originalTitle = originalTitle
+        self.coverURL = coverURL
+        self.coverQuality = coverQuality
+        self.ratingText = ratingText
+        self.dateText = dateText
+        self.tagsText = tagsText
+        self.comment = comment
+    }
+
+    public nonisolated static func make(
+        for item: UserCollectionBo,
+        coverQuality: CoverQuality = .default,
+        nowMillis: Int64,
+        timeZone: TimeZone = BangumiSite.displayTimeZone
+    ) -> SubjectCollectionCommentPreview? {
+        let trimmedComment = item.comment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedComment.isEmpty else { return nil }
+
+        let resolvedTitle: String = {
+            if let display = item.subject?.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
+               !display.isEmpty {
+                return display
+            }
+            return "作品 #\(String(item.subjectId))"
+        }()
+
+        let resolvedOriginal: String? = {
+            guard let raw = item.subject?.name.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !raw.isEmpty,
+                  raw != resolvedTitle else {
+                return nil
+            }
+            return raw
+        }()
+
+        let ratingText: String? = item.rate > 0 ? "★ \(String(item.rate))" : nil
+        let rawDate = item.updatedAtMillis > 0
+            ? ChogumiTextFormatting.tabularRelativeTimeText(
+                millis: item.updatedAtMillis,
+                nowMillis: nowMillis,
+                timeZone: timeZone
+            )
+            : ""
+        let dateText = rawDate.isEmpty ? nil : rawDate
+
+        let cleanTags = Array(
+            item.tags
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .prefix(SubjectCollectionPreviewMetrics.maxTags)
+        )
+        let tagsText = cleanTags.isEmpty ? nil : cleanTags.joined(separator: " ")
+
+        return SubjectCollectionCommentPreview(
+            title: resolvedTitle,
+            originalTitle: resolvedOriginal,
+            coverURL: item.subject?.coverURL,
+            coverQuality: coverQuality,
+            ratingText: ratingText,
+            dateText: dateText,
+            tagsText: tagsText,
+            comment: trimmedComment
+        )
+    }
+}
+
+/// 100% 不透明原生 `.contextMenu` 短评预览卡（无透明外边距与透明角落，适配浅色暖纸面与深色中性炭黑）。
+public struct SubjectCollectionCommentPreviewCard: View {
+    public let preview: SubjectCollectionCommentPreview
+
+    public init(preview: SubjectCollectionCommentPreview) {
+        self.preview = preview
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: ChogumiSpacing.sm) {
+            HStack(alignment: .top, spacing: ChogumiSpacing.sm) {
+                SubjectPoster(
+                    rawURL: preview.coverURL,
+                    quality: preview.coverQuality,
+                    cornerRadius: SubjectCollectionPreviewMetrics.posterCornerRadius
+                )
+                .frame(
+                    width: SubjectCollectionPreviewMetrics.posterSize.width,
+                    height: SubjectCollectionPreviewMetrics.posterSize.height
+                )
+
+                VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
+                    Text(verbatim: preview.title)
+                        .font(ChogumiTypography.body.weight(.semibold))
+                        .foregroundStyle(ChogumiColors.inkPrimary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let originalTitle = preview.originalTitle {
+                        Text(verbatim: originalTitle)
+                            .font(ChogumiTypography.badge)
+                            .foregroundStyle(ChogumiColors.inkTertiary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+
+                    Spacer(minLength: ChogumiSpacing.xxs)
+
+                    if preview.ratingText != nil || preview.dateText != nil || preview.tagsText != nil {
+                        HStack(alignment: .firstTextBaseline, spacing: ChogumiSpacing.xs) {
+                            if let ratingText = preview.ratingText {
+                                Text(verbatim: ratingText)
+                                    .font(ChogumiTypography.numericBadge)
+                                    .foregroundStyle(ChogumiColors.warning)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+
+                            if let dateText = preview.dateText {
+                                Text(verbatim: dateText)
+                                    .font(ChogumiTypography.badge.monospacedDigit())
+                                    .foregroundStyle(ChogumiColors.inkTertiary)
+                                    .lineLimit(1)
+                                    .fixedSize()
+                            }
+
+                            if let tagsText = preview.tagsText {
+                                Text(verbatim: tagsText)
+                                    .font(ChogumiTypography.badge)
+                                    .foregroundStyle(ChogumiColors.inkTertiary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .frame(
+                    minHeight: SubjectCollectionPreviewMetrics.posterSize.height,
+                    alignment: .topLeading
+                )
+            }
+
+            Rectangle()
+                .fill(ChogumiColors.strokeSubtle)
+                .frame(height: ChogumiControlMetrics.strokeHairlineWidth)
+                .accessibilityHidden(true)
+
+            Text(verbatim: preview.comment)
+                .font(ChogumiTypography.body)
+                .foregroundStyle(ChogumiColors.inkPrimary)
+                .lineSpacing(ChogumiReadingMetrics.lineSpacing(for: .standard, role: .compact))
+                .lineLimit(SubjectCollectionPreviewMetrics.commentLineLimit)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(ChogumiSpacing.md)
+        .frame(width: SubjectCollectionPreviewMetrics.cardWidth, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(ChogumiColors.elevated)
+    }
+}
+
+#if os(iOS)
+private struct SubjectPosterContextMenuModifier<MenuContent: View>: ViewModifier {
+    let cornerRadius: CGFloat
+    let commentPreview: SubjectCollectionCommentPreview?
+    let menu: MenuContent
+
+    @Environment(\.chogumiThemePalette) private var themePalette
+    @Environment(\.chogumiImageProvider) private var imageProvider
+    @Environment(\.chogumiMediaURLResolver) private var mediaURLResolver
+
+    func body(content: Content) -> some View {
+        let previewShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if let commentPreview {
+            content
+                .contentShape(.contextMenuPreview, previewShape)
+                .contextMenu {
+                    menu
+                } preview: {
+                    SubjectCollectionCommentPreviewCard(preview: commentPreview)
+                        .environment(\.chogumiThemePalette, themePalette)
+                        .environment(\.chogumiImageProvider, imageProvider)
+                        .environment(\.chogumiMediaURLResolver, mediaURLResolver)
+                }
+        } else {
+            content
+                .contentShape(.contextMenuPreview, previewShape)
+                .contextMenu {
+                    menu
+                }
+        }
+    }
+}
+#endif
+
 public extension View {
     /// 将上下文菜单挂载于不透明表面（仅包裹 `SubjectPoster` 的按钮或自带实底卡片容器），与内层 `.matchedTransitionSource` 解耦，
-    /// 防止长按预览将透明外置标题区卷入阴影底板或在形变落位时发生单帧跳变。
+    /// 防止长按预览将透明外置标题区卷入阴影底板或在形变落位时发生单帧跳变；
+    /// 传入非空 `commentPreview` 时以 100% 不透明 `SubjectCollectionCommentPreviewCard` 呈递原生预览卡，为 `nil` 时保持原位纯封面浮起。
     @ViewBuilder
     func subjectPosterContextMenu<MenuContent: View>(
         cornerRadius: CGFloat = 12,
+        commentPreview: SubjectCollectionCommentPreview? = nil,
         @ViewBuilder menu: () -> MenuContent
     ) -> some View {
         #if os(iOS)
-        self
-            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .contextMenu {
-                menu()
-            }
+        modifier(
+            SubjectPosterContextMenuModifier(
+                cornerRadius: cornerRadius,
+                commentPreview: commentPreview,
+                menu: menu()
+            )
+        )
         #else
         self.contextMenu {
             menu()

@@ -27,11 +27,26 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("public struct ChogumiProfileAmbientBackdrop", "expanded upper-half profile ambient wash must live in shared AmbientCoverPalette.swift"),
         ("public func profileGlowPrimary(", "profile ambient primary tint must derive from CoverAmbientPalette"),
     ],
+    "Packages/ChogumiKit/Sources/ChogumiUI/SubjectPoster.swift": [
+        ("public struct SubjectCollectionCommentPreview:", "native context-menu short-comment preview model must live in shared SubjectPoster.swift"),
+        ("public struct SubjectCollectionCommentPreviewCard: View", "100% opaque native context-menu short-comment preview card must live in shared SubjectPoster.swift"),
+        ("commentPreview: SubjectCollectionCommentPreview? = nil", "subjectPosterContextMenu must accept optional commentPreview (nil keeps in-place opaque poster lift)"),
+        (".background(ChogumiColors.elevated)", "SubjectCollectionCommentPreviewCard must render a 100% opaque elevated surface with zero transparent pixels"),
+    ],
     "Packages/ChogumiKit/Sources/ChogumiUI/ProfilePresentation.swift": [
         ("public enum ProfileShortcutKind", "Scheme B profile shortcut definitions must live in ProfilePresentation.swift"),
         ("public enum CareerCardPresentation", "career card portrait projection must live in ProfilePresentation.swift"),
         ("public enum CareerCollageLayout", "3:4 career collage layout algorithm must live in ProfilePresentation.swift"),
         ("public nonisolated func groupUserTimelineByDay", "day-grouped user timeline projection must live in ProfilePresentation.swift"),
+        ("public enum UserCollectionsViewMode:", "UserCollections grid/list view mode SSOT must live in ProfilePresentation.swift"),
+        ("public struct UserCollectionListRowPresentation:", "UserCollections Option 3 editorial list row projection must live in ProfilePresentation.swift"),
+        ("collectionListPosterSize = CGSize(width: 56, height: 75)", "UserCollections Option 3 editorial list poster must be locked to 56x75pt"),
+        ("public struct UserCollectionCommentMeasurement:", "UserCollections editorial list comment truncation must carry rendered geometry measurements"),
+        ("func showsCommentFoldToggle(", "UserCollections editorial list comment fold toggle must evaluate measured geometry"),
+        ("CollapsibleTextBlock.isTruncatable(", "UserCollections editorial list comment fold toggle must delegate to CollapsibleTextBlock.isTruncatable"),
+    ],
+    "Chogumi/Features/Shared/CollectionEditSheet.swift": [
+        ("commentPreview: SubjectCollectionCommentPreview? = nil", "subjectCollectionContextMenu must forward optional commentPreview to subjectPosterContextMenu"),
     ],
     "Chogumi/Features/Profile/UserProfileScreen.swift": [
         ("ChogumiProfileAmbientBackdrop(", "UserProfileScreen must wrap upper half and Liquid Glass tiles with expanded ChogumiProfileAmbientBackdrop"),
@@ -81,6 +96,16 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         (".chogumiCardZoomPosterAnchor(", "UserCollectionsScreen posters must anchor matchedTransitionSource on the opaque SubjectPoster"),
         (".chogumiCardZoomTouchScope(", "UserCollectionsScreen cards must attach chogumiCardZoomTouchScope outside the poster and title buttons"),
         (".subjectCollectionContextMenu(", "UserCollectionsScreen posters must attach shared subjectCollectionContextMenu"),
+        ("commentPreview:", "UserCollectionsScreen grid and list posters must wire commentPreview into subjectCollectionContextMenu"),
+        ("UserCollectionsViewMode", "UserCollectionsScreen must support native grid/list switching via UserCollectionsViewMode"),
+        ("UserCollectionListRowPresentation", "UserCollectionsScreen list rows must derive content from UserCollectionListRowPresentation"),
+        ("UserCollectionCommentMeasurement(", "UserCollectionsScreen list comments must capture rendered geometry measurements via UserCollectionCommentMeasurement"),
+        ("showsCommentFoldToggle(", "UserCollectionsScreen list comments must decide expand/collapse visibility via showsCommentFoldToggle"),
+        (".onGeometryChange(", "UserCollectionsScreen list comments must measure rendered text height via .onGeometryChange instead of fixed char-count heuristics"),
+        ("ProfileLayoutMetrics.collectionListPosterSize", "UserCollectionsScreen list rows must use 56x75pt ProfileLayoutMetrics.collectionListPosterSize"),
+        ("ToolbarItemGroup(placement: .topBarTrailing)", "UserCollectionsScreen subject domains must expose native top-right layout toggle and options menu"),
+        ('"列表显示短评"', "UserCollectionsScreen options menu must expose synced 列表显示短评 toggle"),
+        ("container.selectShowListComments(", "UserCollectionsScreen options menu must update shared showListComments synchronously"),
         ("ProfileMonoCollectionsGrid(", "Collection mono tabs must mount the shared character and person grid"),
         ("PageStateScrollStage(", "UserCollectionsScreen empty and failed states must render inside shared PageStateScrollStage"),
         (".scrollEdgeEffectStyle(.soft, for: .top)", "UserCollectionsScreen must enable soft top scroll edge feathering"),
@@ -145,6 +170,8 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (re.compile(r"\benum\s+TasteLean\b"), "TasteLean domain derivation must live in ChogumiModel"),
         (re.compile(r"\bstruct\s+CareerPortrait\b"), "CareerPortrait domain derivation must live in ChogumiModel"),
         (re.compile(r"\bfunc\s+resolvedCount\b"), "ProfileShortcutKind must not retain unused profile-tile resolvedCount helper"),
+        (re.compile(r"\bneedsCommentFold\b"), "UserCollectionListRowPresentation must not use fixed char-count needsCommentFold heuristics (use measured geometry via CollapsibleTextBlock.isTruncatable)"),
+        (re.compile(r"\bcollectionListCommentUnitsPerLine\b"), "ProfileLayoutMetrics must not hardcode collectionListCommentUnitsPerLine char-count heuristics"),
     ],
     "Chogumi/Features/Profile/UserProfileScreen.swift": [
         (re.compile(r"\bChogumiUnderlineTabStrip\b"), "UserProfileScreen uses Scheme B non-tab hardware backplate, never inline underline tabs"),
@@ -159,6 +186,12 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
     "Chogumi/Features/Profile/UserProfileViewModel.swift": [
         (re.compile(r"\bfunc\s+shortcutCount\b"), "UserProfileViewModel must not expose profile shortcut tile counts (shortcut tiles are icon + text only)"),
     ],
+    "Chogumi/Features/Shared/CollectionEditSheet.swift": [
+        (
+            re.compile(r'"查看短评"'),
+            "subjectCollectionContextMenu must not add an extra 查看短评 menu item; native contextMenu preview card surfaces short comments directly",
+        ),
+    ],
     "Chogumi/Features/Profile/UserCollectionsScreen.swift": [
         (
             re.compile(r"\.chogumiCardZoomSource\s*\("),
@@ -167,6 +200,10 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (
             re.compile(r"\bChogumiTactileKeyButtonStyle\b"),
             "UserCollectionsScreen poster cells must use .buttonStyle(.plain) instead of ChogumiTactileKeyButtonStyle so press scaling never interferes with card zoom or context menu lifting",
+        ),
+        (
+            re.compile(r'"查看短评"'),
+            "UserCollectionsScreen must not add a 查看短评 menu action; native contextMenu preview renders short comments directly",
         ),
     ],
     "Chogumi/Features/Profile/UserArchivesScreens.swift": [
@@ -339,8 +376,19 @@ def check_file_content(rel: str, text: str) -> list[str]:
             violations.append(f"{rel}: missing required `{token}` ({reason})")
 
     for pattern, reason in FORBIDDEN_PATTERNS_BY_FILE.get(rel, []):
-        if pattern.search(code_only):
+        target_code = prod_code if '"' in pattern.pattern else code_only
+        if pattern.search(target_code):
             violations.append(f"{rel}: forbidden pattern `{pattern.pattern}` ({reason})")
+
+    if rel == "Chogumi/Features/Profile/UserCollectionsScreen.swift":
+        poster_cell_match = re.search(r"\bfunc\s+subjectPosterCell\s*\([^{]*\{", prod_code)
+        if poster_cell_match:
+            poster_cell_block = _extract_brace_block(prod_code, poster_cell_match.end() - 1)
+            for forbidden_badge in ('"text.quote"', '"quote.bubble"', '"quote.opening"'):
+                if forbidden_badge in poster_cell_block:
+                    violations.append(
+                        f"{rel}: `subjectPosterCell` grid must remain 100% pure with zero quote badge ({forbidden_badge})"
+                    )
 
     if rel == "Packages/ChogumiKit/Sources/ChogumiUI/ProfilePresentation.swift":
         shortcut_match = re.search(r"\benum\s+ProfileShortcutKind\b[^{]*\{", code_only)

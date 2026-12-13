@@ -286,7 +286,8 @@ public extension P1CharacterSubjectDTO {
                 MonoPersonRefBo(
                     id: cast.person.id,
                     name: displayNameOf(name: cast.person.name, nameCn: cast.person.nameCN),
-                    avatarURL: cast.person.images?.toRelatedImagesBo().avatarURL
+                    avatarURL: cast.person.images?.toRelatedImagesBo().avatarURL,
+                    summary: cast.summary
                 )
             }
         )

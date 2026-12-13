@@ -144,11 +144,13 @@ public struct MonoPersonRefBo: Identifiable, Sendable, Equatable, Hashable {
     public let id: Int
     public let name: String
     public let avatarURL: String?
+    public let summary: String
 
-    public init(id: Int, name: String, avatarURL: String? = nil) {
+    public init(id: Int, name: String, avatarURL: String? = nil, summary: String = "") {
         self.id = id
         self.name = name
         self.avatarURL = avatarURL
+        self.summary = summary
     }
 }
 
@@ -311,32 +313,152 @@ public func characterBillingRole(_ works: [MonoWorkBo]) -> CastRole? {
     works.compactMap(\.role).min()
 }
 
-/// 角色的代表声优：排除三次元作品（真人演员非声优），统计出现作品数最多者（同票按首次出现顺序）。
-public func characterVoiceActor(_ works: [MonoWorkBo]) -> MonoPersonRefBo? {
-    var order: [Int] = []
-    var counts: [Int: Int] = [:]
-    var people: [Int: MonoPersonRefBo] = [:]
+/// 角色聚合后的单条声优条目（唯一领域推导输出，排除三次元真人作品、按作品 ID 去重计数）。
+public struct CharacterVoiceActorBo: Identifiable, Sendable, Equatable, Hashable {
+    public let id: Int
+    public let name: String
+    public let avatarURL: String?
+    public let workCount: Int
+    public let workTitles: [String]
+    public let summaries: [String]
+    public let matchesPreferredSubject: Bool
+
+    public init(
+        id: Int,
+        name: String,
+        avatarURL: String? = nil,
+        workCount: Int,
+        workTitles: [String] = [],
+        summaries: [String] = [],
+        matchesPreferredSubject: Bool = false
+    ) {
+        self.id = id
+        self.name = name
+        self.avatarURL = avatarURL
+        self.workCount = workCount
+        self.workTitles = workTitles
+        self.summaries = summaries
+        self.matchesPreferredSubject = matchesPreferredSubject
+    }
+}
+
+/// 角色的声优列表（排除三次元作品，真人演员非声优）：
+/// - 按声优 ID 聚合去重并按去重作品 ID 统计出演作品数，同时保留作品标题与 `cast.summary` 备注；
+/// - 若 `preferredSubjectId` 命中一部存在声优的非三次元作品，则将该来源作品的声优按其在作品内出现顺序置顶，
+///   并将其代表作品列表首位对齐为该来源作品标题；
+/// - 其余声优按出演作品数降序排列，同票按首次出现顺序决胜。
+public func characterVoiceActors(
+    _ works: [MonoWorkBo],
+    preferredSubjectId: Int? = nil
+) -> [CharacterVoiceActorBo] {
+    struct Accumulator {
+        let id: Int
+        var name: String
+        var avatarURL: String?
+        let firstAppearanceIndex: Int
+        var originatingOrder: Int?
+        var originatingWorkTitle: String?
+        var seenSubjectIds: Set<Int> = []
+        var workTitles: [String] = []
+        var seenWorkTitles: Set<String> = []
+        var summaries: [String] = []
+        var seenSummaries: Set<String> = []
+    }
+
+    var accumulators: [Int: Accumulator] = [:]
+    var nextAppearanceIndex = 0
+    var nextOriginatingOrder = 0
 
     for work in works where work.subjectType != .real {
-        var seenInWork = Set<Int>()
-        for actor in work.actors where seenInWork.insert(actor.id).inserted {
-            if people[actor.id] == nil {
-                people[actor.id] = actor
-                order.append(actor.id)
+        let isPreferredWork = preferredSubjectId != nil && work.id == preferredSubjectId
+        let trimmedWorkTitle = work.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        for actor in work.actors {
+            let trimmedName = actor.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalizedAvatar: String? = {
+                guard let raw = actor.avatarURL?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !raw.isEmpty else {
+                    return nil
+                }
+                return raw
+            }()
+            let trimmedSummary = actor.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            var entry: Accumulator
+            if let existing = accumulators[actor.id] {
+                entry = existing
+                if entry.name.isEmpty, !trimmedName.isEmpty {
+                    entry.name = trimmedName
+                }
+                if entry.avatarURL == nil, let normalizedAvatar {
+                    entry.avatarURL = normalizedAvatar
+                }
+            } else {
+                entry = Accumulator(
+                    id: actor.id,
+                    name: trimmedName,
+                    avatarURL: normalizedAvatar,
+                    firstAppearanceIndex: nextAppearanceIndex
+                )
+                nextAppearanceIndex += 1
             }
-            counts[actor.id, default: 0] += 1
+
+            if isPreferredWork {
+                if entry.originatingOrder == nil {
+                    entry.originatingOrder = nextOriginatingOrder
+                    nextOriginatingOrder += 1
+                }
+                if entry.originatingWorkTitle == nil, !trimmedWorkTitle.isEmpty {
+                    entry.originatingWorkTitle = trimmedWorkTitle
+                }
+            }
+
+            if entry.seenSubjectIds.insert(work.id).inserted {
+                if !trimmedWorkTitle.isEmpty, entry.seenWorkTitles.insert(trimmedWorkTitle).inserted {
+                    entry.workTitles.append(trimmedWorkTitle)
+                }
+            }
+
+            if !trimmedSummary.isEmpty, entry.seenSummaries.insert(trimmedSummary).inserted {
+                entry.summaries.append(trimmedSummary)
+            }
+
+            accumulators[actor.id] = entry
         }
     }
-    var bestId: Int?
-    var bestCount = 0
-    for id in order {
-        let count = counts[id] ?? 0
-        if count > bestCount {
-            bestCount = count
-            bestId = id
+
+    let sorted = accumulators.values.sorted { lhs, rhs in
+        switch (lhs.originatingOrder, rhs.originatingOrder) {
+        case (.some(let lo), .some(let ro)):
+            return lo < ro
+        case (.some, .none):
+            return true
+        case (.none, .some):
+            return false
+        case (.none, .none):
+            if lhs.seenSubjectIds.count != rhs.seenSubjectIds.count {
+                return lhs.seenSubjectIds.count > rhs.seenSubjectIds.count
+            }
+            return lhs.firstAppearanceIndex < rhs.firstAppearanceIndex
         }
     }
-    return bestId.flatMap { people[$0] }
+
+    return sorted.map { entry in
+        var orderedTitles = entry.workTitles
+        if let originatingTitle = entry.originatingWorkTitle, !originatingTitle.isEmpty {
+            orderedTitles.removeAll { $0 == originatingTitle }
+            orderedTitles.insert(originatingTitle, at: 0)
+        }
+        return CharacterVoiceActorBo(
+            id: entry.id,
+            name: entry.name,
+            avatarURL: entry.avatarURL,
+            workCount: entry.seenSubjectIds.count,
+            workTitles: orderedTitles,
+            summaries: entry.summaries,
+            matchesPreferredSubject: entry.originatingOrder != nil
+        )
+    }
 }
 
 /// 头部事实标签提取（仅取 `monoTypeSpec` 定义的种类，缺失跳过）。

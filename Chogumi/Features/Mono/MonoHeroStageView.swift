@@ -10,8 +10,11 @@ import SwiftUI
 struct MonoHeroStageView: View {
     let hero: MonoHeroPresentation
     var observedRestingTopInset: CGFloat? = nil
+    var voiceActorsSheetSourceID: ChogumiTransitionSourceID? = nil
+    var transitionNamespace: Namespace.ID? = nil
     let onPaletteResolved: (CoverAmbientPalette) -> Void
-    let onOpenVoiceActor: @MainActor (MonoPersonRefBo) -> Void
+    let onOpenVoiceActor: @MainActor (MonoVoiceActorItem) -> Void
+    let onOpenVoiceActorsSheet: @MainActor () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.chogumiMediaURLResolver) private var mediaURLResolver
@@ -23,8 +26,8 @@ struct MonoHeroStageView: View {
 
             identityBlock
 
-            if let voiceActor = hero.voiceActor {
-                voiceActorPill(voiceActor)
+            if let primaryVoiceActor = hero.primaryVoiceActor {
+                voiceActorPill(primaryVoiceActor)
             }
 
             if !hero.summary.isEmpty {
@@ -126,15 +129,22 @@ struct MonoHeroStageView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func voiceActorPill(_ actor: MonoPersonRefBo) -> some View {
-        Button {
-            MonoPortraitHintCache.shared.record(
-                type: .person,
-                id: actor.id,
-                portraitURL: actor.avatarURL,
-                name: actor.name
-            )
-            onOpenVoiceActor(actor)
+    private func voiceActorPill(_ actor: MonoVoiceActorItem) -> some View {
+        let isMultiple = hero.hasMultipleVoiceActors
+        let accessibilityLabel = hero.voiceActorPillAccessibilityLabel ?? "配音 \(actor.name)"
+
+        return Button {
+            if isMultiple {
+                onOpenVoiceActorsSheet()
+            } else {
+                MonoPortraitHintCache.shared.record(
+                    type: .person,
+                    id: actor.id,
+                    portraitURL: actor.avatarURL,
+                    name: actor.name
+                )
+                onOpenVoiceActor(actor)
+            }
         } label: {
             HStack(spacing: ChogumiSpacing.xs) {
                 MonoCircularAvatarView(
@@ -144,12 +154,22 @@ struct MonoHeroStageView: View {
                     size: MonoLayoutMetrics.heroVoiceActorAvatarSize
                 )
 
-                Text(verbatim: "CV \(actor.name)")
-                    .font(ChogumiTypography.badge)
-                    .foregroundStyle(ChogumiColors.inkPrimary)
-                    .lineLimit(1)
+                HStack(spacing: ChogumiSpacing.xxs) {
+                    Text(verbatim: "CV \(actor.name)")
+                        .font(ChogumiTypography.badge)
+                        .foregroundStyle(ChogumiColors.inkPrimary)
+                        .lineLimit(1)
 
-                Image(systemName: "chevron.right")
+                    if let countSuffix = hero.voiceActorPillCountSuffix {
+                        Text(verbatim: countSuffix)
+                            .font(ChogumiTypography.badge.monospacedDigit())
+                            .foregroundStyle(ChogumiColors.inkSecondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+
+                Image(systemName: isMultiple ? "chevron.down" : "chevron.right")
                     .font(.system(.caption2, design: .default, weight: .semibold))
                     .foregroundStyle(ChogumiColors.inkTertiary)
                     .accessibilityHidden(true)
@@ -170,7 +190,12 @@ struct MonoHeroStageView: View {
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: "配音 \(actor.name)"))
+        .accessibilityLabel(Text(verbatim: accessibilityLabel))
+        .chogumiZoomSource(
+            id: isMultiple ? voiceActorsSheetSourceID : nil,
+            in: transitionNamespace,
+            cornerRadius: ChogumiControlMetrics.secondaryButtonMinHeight / 2
+        )
     }
 }
 

@@ -182,7 +182,7 @@ nonisolated enum AppRouteDestination: Hashable, Sendable {
     case topic(type: TopicType, id: Int, focusPostId: Int? = nil)
     case group(name: String)
     case allGroups
-    case mono(type: MonoType, id: Int)
+    case mono(type: MonoType, id: Int, sourceSubjectId: Int? = nil)
     case user(userKey: String)
     case index(id: Int)
     case blog(id: Int, focusPostId: Int? = nil)
@@ -233,7 +233,7 @@ nonisolated enum AppRouteDestination: Hashable, Sendable {
         case .allGroups:
             self = .allGroups
         case .mono(let type, let id):
-            self = .mono(type: type, id: id)
+            self = .mono(type: type, id: id, sourceSubjectId: nil)
         case .user(let userKey):
             self = .user(userKey: userKey)
         case .index(let id):
@@ -260,7 +260,7 @@ nonisolated enum AppRouteDestination: Hashable, Sendable {
             .group(name: name)
         case .allGroups:
             .allGroups
-        case .mono(let type, let id):
+        case .mono(let type, let id, _):
             .mono(type: type, id: id)
         case .user(let userKey):
             .user(userKey: userKey)
@@ -926,8 +926,12 @@ final class AppRouter {
     }
 
     /// 推入角色或人物详情页：收起搜索浮层与个人侧栏；同栈完整人物卡片入口自动绑定连续缩放源，跨栈或行内圆形小头像入口走原生 120Hz 侧推。
-    func openMono(type: MonoType, id: Int) {
-        let destination: AppRouteDestination = .mono(type: type, id: id)
+    func openMono(type: MonoType, id: Int, sourceSubjectId: Int? = nil) {
+        let destination: AppRouteDestination = .mono(
+            type: type,
+            id: id,
+            sourceSubjectId: type == .character ? sourceSubjectId : nil
+        )
         guard features.community || !destination.requiresCommunity else { return }
         let isCrossStack = activeSearchContext != nil || isSidebarOpen
         hasUserInteractedDuringLaunch = true
@@ -1019,7 +1023,7 @@ final class AppRouter {
         switch destination {
         case .subject(let id):
             .subject(id: id)
-        case .mono(let type, let id):
+        case .mono(let type, let id, _):
             .mono(type: type, id: id)
         default:
             nil

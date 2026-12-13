@@ -200,14 +200,22 @@ class CheckSettingsSuiteTests(unittest.TestCase):
         self.assertTrue(any("container\\.update" in h for h in home_hits), home_hits)
         self.assertTrue(any("container.selectToWatchLimit(" in h for h in home_hits), home_hits)
         self.assertTrue(any("container.selectExploreSearchAll(" in h for h in home_hits), home_hits)
+        self.assertTrue(any("列表显示短评" in h for h in home_hits), home_hits)
+        self.assertTrue(any("container.selectShowListComments(" in h for h in home_hits), home_hits)
 
         prefs_hits = check_file_content(
             "Packages/ChogumiKit/Sources/ChogumiData/PreferencesRepository.swift",
             "public struct AppPreferencesSnapshot {}\n",
         )
         self.assertTrue(any("exploreSearchAll" in h for h in prefs_hits), prefs_hits)
+        self.assertTrue(any("showListComments" in h for h in prefs_hits), prefs_hits)
+        self.assertTrue(any("setShowListComments(" in h for h in prefs_hits), prefs_hits)
+        self.assertTrue(any("selectShowListComments(" in h for h in prefs_hits), prefs_hits)
         self.assertTrue(any("encodeNil(forKey: .progressDefaultType)" in h for h in prefs_hits), prefs_hits)
         self.assertTrue(any("contains(.progressDefaultType)" in h for h in prefs_hits), prefs_hits)
+
+        container_hits = check_file_content("Chogumi/App/AppContainer.swift", "final class AppContainer {}\n")
+        self.assertTrue(any("func selectShowListComments(" in h for h in container_hits), container_hits)
 
         async_app = """
         struct SettingsAppearanceView {

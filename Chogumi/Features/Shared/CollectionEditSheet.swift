@@ -1536,7 +1536,7 @@ extension View {
         )
     }
 
-    /// 挂载与 `SubjectPoster` 解耦的标准收藏上下文菜单（快捷五态标记 + 待提交撤销 + 编辑收藏与评分 + 可选查看详情）。
+    /// 挂载与 `SubjectPoster` 解耦的标准收藏上下文菜单（快捷五态标记 + 待提交撤销 + 编辑收藏与评分 + 可选查看详情 + 可选短评预览卡）。
     func subjectCollectionContextMenu(
         subjectId: Int,
         subjectType: SubjectType,
@@ -1544,13 +1544,14 @@ extension View {
         hasPendingMark: Bool = false,
         origin: MarkOrigin,
         cornerRadius: CGFloat = ChogumiRadius.md,
+        commentPreview: SubjectCollectionCommentPreview? = nil,
         showsOpenDetail: Bool = true,
         container: AppContainer,
         router: AppRouter? = nil,
         onOpenDetail: (@MainActor () -> Void)? = nil,
         onEditCollection: @escaping @MainActor () -> Void
     ) -> some View {
-        subjectPosterContextMenu(cornerRadius: cornerRadius) {
+        subjectPosterContextMenu(cornerRadius: cornerRadius, commentPreview: commentPreview) {
             ForEach(CollectionType.progressDisplayOrder, id: \.self) { type in
                 Button {
                     container.makeLoginGate().run {

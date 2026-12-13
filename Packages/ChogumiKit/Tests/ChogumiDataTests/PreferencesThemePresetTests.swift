@@ -326,4 +326,53 @@ struct PreferencesThemePresetTests {
         let restartedRepo = PreferencesRepository(backend: FilePreferencesStorageBackend(fileURL: fileURL))
         #expect(try await restartedRepo.snapshot().exploreSearchAll == true)
     }
+
+    @Test
+    @MainActor
+    func showListCommentsDefaultsToTrueDecodesLegacyJSONAndPersistsOptimistically() async throws {
+        #expect(AppPreferencesSnapshot().showListComments == true)
+
+        let legacyWithoutKey = try JSONDecoder().decode(
+            AppPreferencesSnapshot.self,
+            from: Data(#"{"themeMode":"LIGHT","exploreSearchAll":true}"#.utf8)
+        )
+        #expect(legacyWithoutKey.showListComments == true)
+
+        let disabledSnapshot = AppPreferencesSnapshot(showListComments: false)
+        let encoded = try JSONEncoder().encode(disabledSnapshot)
+        let roundTripped = try JSONDecoder().decode(AppPreferencesSnapshot.self, from: encoded)
+        #expect(roundTripped.showListComments == false)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appending(path: "ChogumiShowListComments-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let fileURL = tempDir.appending(path: "prefs.json")
+
+        let repo = PreferencesRepository(backend: FilePreferencesStorageBackend(fileURL: fileURL))
+        #expect(try await repo.snapshot().showListComments == true)
+
+        var appliedSnapshots: [AppPreferencesSnapshot] = []
+        let coordinator = PreferencesMutationCoordinator(
+            repository: repo,
+            onApplySnapshot: { appliedSnapshots.append($0) },
+            onFailure: { _, _ in }
+        )
+
+        let changed = coordinator.selectShowListComments(false, currentSnapshot: nil)
+        #expect(changed == true)
+        #expect(appliedSnapshots.last?.showListComments == false)
+
+        let redundant = coordinator.selectShowListComments(false, currentSnapshot: appliedSnapshots.last)
+        #expect(redundant == false)
+
+        await coordinator.flush()
+        #expect(try await repo.snapshot().showListComments == false)
+
+        let restartedRepo = PreferencesRepository(backend: FilePreferencesStorageBackend(fileURL: fileURL))
+        #expect(try await restartedRepo.snapshot().showListComments == false)
+
+        try await restartedRepo.setShowListComments(true)
+        let reopenedRepo = PreferencesRepository(backend: FilePreferencesStorageBackend(fileURL: fileURL))
+        #expect(try await reopenedRepo.snapshot().showListComments == true)
+    }
 }

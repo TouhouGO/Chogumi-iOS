@@ -5,7 +5,7 @@ import ChogumiUI
 import Observation
 import SwiftUI
 
-// MARK: - 用户收藏二级页（无 M3 悬浮按钮：左侧单枚原生玻璃 Menu 切 7 域 + 同行无框五态文字切签 + 3 列海报 / 圆形头像网格）
+// MARK: - 用户收藏二级页（左侧单枚原生玻璃 Menu 切 7 域 + 同行无框五态文字切签 + 3 列纯海报网格 / 56×75pt 无框编辑列表）
 
 @Observable
 @MainActor
@@ -36,6 +36,7 @@ final class UserCollectionsViewModel {
     private(set) var characters: PagedList<RelatedCharacterBo> = PagedList()
     private(set) var persons: PagedList<RelatedPersonBo> = PagedList()
     private(set) var viewerMarks = CollectionMarks()
+    private(set) var expandedCommentSubjectIds: Set<Int> = []
 
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var ownLoadGeneration: UInt64 = 0
@@ -90,6 +91,26 @@ final class UserCollectionsViewModel {
 
     var features: AppFeatures {
         container.resolvedFeatures
+    }
+
+    var coverQuality: CoverQuality {
+        container.preferences?.coverQuality ?? .default
+    }
+
+    var showListComments: Bool {
+        (container.preferences ?? AppPreferencesSnapshot()).showListComments
+    }
+
+    func toggleCommentExpanded(subjectId: Int) {
+        if expandedCommentSubjectIds.contains(subjectId) {
+            expandedCommentSubjectIds.remove(subjectId)
+        } else {
+            expandedCommentSubjectIds.insert(subjectId)
+        }
+    }
+
+    func collapseComment(subjectId: Int) {
+        expandedCommentSubjectIds.remove(subjectId)
     }
 
     func statusCount(for status: CollectionType) -> Int {
@@ -290,9 +311,11 @@ final class UserCollectionsViewModel {
         personsPager?.clear()
         personsPager = nil
         shownMonoDomains.removeAll()
+        expandedCommentSubjectIds.removeAll()
         otherCollections = PagedList()
         characters = PagedList()
         persons = PagedList()
+        expandedCommentSubjectIds.removeAll()
         loadOwnerCounts(refresh: true)
         scheduleWarmAllOwnPartitionsIfNeeded()
         showActiveDomain(forceRefresh: true)
@@ -768,6 +791,7 @@ struct UserCollectionsScreen: View {
 
     @State private var model: UserCollectionsViewModel
     @State private var editingTarget: CollectionEditTarget?
+    @AppStorage(UserCollectionsViewMode.storageKey) private var persistedViewModeRaw: String = UserCollectionsViewMode.grid.rawValue
     @Namespace private var statusUnderlineNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -805,6 +829,20 @@ struct UserCollectionsScreen: View {
         return nil
     }
 
+    private var collectionsViewMode: UserCollectionsViewMode {
+        UserCollectionsViewMode(rawValue: persistedViewModeRaw) ?? .grid
+    }
+
+    private var showListCommentsBinding: Binding<Bool> {
+        Binding(
+            get: { model.showListComments },
+            set: { nextValue in
+                guard nextValue != model.showListComments else { return }
+                container.selectShowListComments(nextValue)
+            }
+        )
+    }
+
     var body: some View {
         let stageKey = PartitionStageKey(domain: model.selectedDomain, status: effectiveStatus)
 
@@ -824,6 +862,14 @@ struct UserCollectionsScreen: View {
         .chogumiCanvasBackground()
         .navigationTitle(Text(verbatim: navigationTitleText))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !model.selectedDomain.isMono {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    viewModeToolbarButton
+                    optionsToolbarMenu
+                }
+            }
+        }
         .collectionEditSheet(target: $editingTarget, container: container)
         .task(id: userKey) {
             model.startIfNeeded()
@@ -833,6 +879,44 @@ struct UserCollectionsScreen: View {
         }
         .onChange(of: userKey) { _, newKey in
             model.handleSessionChange(userKey: newKey)
+        }
+    }
+
+    private var viewModeToolbarButton: some View {
+        let mode = collectionsViewMode
+        return Button {
+            persistedViewModeRaw = mode.toggled.rawValue
+        } label: {
+            SwiftUI.Label {
+                Text(verbatim: mode.toggleAccessibilityLabel)
+            } icon: {
+                Image(systemName: mode.toggleSymbolName)
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+            }
+            .labelStyle(.iconOnly)
+        }
+    }
+
+    private var optionsToolbarMenu: some View {
+        Menu {
+            Section {
+                Toggle(isOn: showListCommentsBinding) {
+                    SwiftUI.Label {
+                        Text(verbatim: "列表显示短评")
+                    } icon: {
+                        Image(systemName: "text.quote")
+                    }
+                }
+            } header: {
+                Text(verbatim: "显示选项")
+            }
+        } label: {
+            SwiftUI.Label {
+                Text(verbatim: "显示选项")
+            } icon: {
+                Image(systemName: "ellipsis")
+            }
+            .labelStyle(.iconOnly)
         }
     }
 
@@ -1016,7 +1100,7 @@ struct UserCollectionsScreen: View {
             switch model.ownCollectionsLoad {
             case .pending:
                 ScrollView(.vertical) {
-                    subjectSkeletonGrid
+                    subjectSkeletonStage
                         .padding(.bottom, ChogumiSpacing.xxl)
                 }
                 .scrollEdgeEffectStyle(.soft, for: .top)
@@ -1039,7 +1123,7 @@ struct UserCollectionsScreen: View {
                         onRefresh: { await model.refreshActive() }
                     ) {
                         EmptyWireframeView(
-                            style: .grid,
+                            style: collectionsViewMode.wireframeStyle,
                             title: "暂无\(model.selectedStatus.displayLabel(for: subjectType))的\(subjectType.displayName)",
                             message: "标记对应状态后作品会同步显示在这里。"
                         )
@@ -1047,7 +1131,7 @@ struct UserCollectionsScreen: View {
                     .transition(ChogumiTransitionPolicy.inPlaceFadeTransition)
                 } else {
                     ScrollView(.vertical) {
-                        subjectPosterGrid(
+                        subjectCollectionStage(
                             subjectType: subjectType,
                             items: items,
                             showsViewerOrb: false
@@ -1077,7 +1161,7 @@ struct UserCollectionsScreen: View {
         let list = model.otherCollections
         if list.isLoading && list.items.isEmpty {
             ScrollView(.vertical) {
-                subjectSkeletonGrid
+                subjectSkeletonStage
                     .padding(.bottom, ChogumiSpacing.xxl)
             }
             .scrollEdgeEffectStyle(.soft, for: .top)
@@ -1097,7 +1181,7 @@ struct UserCollectionsScreen: View {
                 onRefresh: { await model.refreshActive() }
             ) {
                 EmptyWireframeView(
-                    style: .grid,
+                    style: collectionsViewMode.wireframeStyle,
                     title: "暂无\(model.selectedStatus.displayLabel(for: subjectType))的\(subjectType.displayName)",
                     message: "对方在该状态下还没有公开收藏。"
                 )
@@ -1105,7 +1189,7 @@ struct UserCollectionsScreen: View {
         } else {
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
-                    subjectPosterGrid(
+                    subjectCollectionStage(
                         subjectType: subjectType,
                         items: list.items,
                         showsViewerOrb: true
@@ -1122,6 +1206,37 @@ struct UserCollectionsScreen: View {
                 await model.refreshActive()
             }
         }
+    }
+
+    private func subjectCollectionStage(
+        subjectType: SubjectType,
+        items: [UserCollectionBo],
+        showsViewerOrb: Bool
+    ) -> some View {
+        ZStack(alignment: .top) {
+            Group {
+                switch collectionsViewMode {
+                case .grid:
+                    subjectPosterGrid(
+                        subjectType: subjectType,
+                        items: items,
+                        showsViewerOrb: showsViewerOrb
+                    )
+                case .list:
+                    subjectEditorialList(
+                        subjectType: subjectType,
+                        items: items,
+                        showsViewerOrb: showsViewerOrb
+                    )
+                }
+            }
+            .id(collectionsViewMode)
+            .transition(ChogumiTransitionPolicy.inPlaceFadeTransition)
+        }
+        .animation(
+            ChogumiMotion.resolved(ChogumiMotion.stageCrossfade, reducedMotion: reduceMotion),
+            value: collectionsViewMode
+        )
     }
 
     private func subjectPosterGrid(
@@ -1147,6 +1262,210 @@ struct UserCollectionsScreen: View {
         .padding(.top, ChogumiSpacing.xxs)
     }
 
+    private func subjectEditorialList(
+        subjectType: SubjectType,
+        items: [UserCollectionBo],
+        showsViewerOrb: Bool
+    ) -> some View {
+        let firstSubjectId = items.first?.subjectId
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(items, id: \.subjectId) { item in
+                subjectEditorialListRow(
+                    subjectType: subjectType,
+                    item: item,
+                    showsViewerOrb: showsViewerOrb,
+                    showsTopDivider: item.subjectId != firstSubjectId
+                )
+                .transition(ChogumiTransitionPolicy.inPlaceFadeTransition)
+            }
+        }
+        .padding(.horizontal, ChogumiSpacing.md)
+        .animation(
+            ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion),
+            value: model.showListComments
+        )
+    }
+
+    private func subjectEditorialListRow(
+        subjectType: SubjectType,
+        item: UserCollectionBo,
+        showsViewerOrb: Bool,
+        showsTopDivider: Bool
+    ) -> some View {
+        let subject = item.subject ?? SubjectBo(
+            id: item.subjectId,
+            type: item.subjectType,
+            name: "#\(String(item.subjectId))",
+            nameCn: ""
+        )
+        let nowMillis = container.appTime.nowMillis
+        let row = UserCollectionListRowPresentation.project(item, nowMillis: nowMillis)
+        let displayedComment = UserCollectionListRowPresentation.displayedComment(
+            from: row,
+            showListComments: model.showListComments
+        )
+        let isExpanded = model.expandedCommentSubjectIds.contains(item.subjectId)
+        let viewerType = showsViewerOrb ? model.viewerCollectionType(for: item.subjectId) : nil
+        let isPendingMark = model.hasPendingMark(for: item.subjectId)
+        let effectiveCurrent = showsViewerOrb ? viewerType : item.type
+        let commentPreview = SubjectCollectionCommentPreview.make(
+            for: item,
+            coverQuality: model.coverQuality,
+            nowMillis: nowMillis
+        )
+        let openSubject: @MainActor () -> Void = {
+            SubjectCoverHintCache.shared.record(
+                subjectId: item.subjectId,
+                coverURL: subject.coverURL,
+                displayName: subject.displayName
+            )
+            navigation.openSubject(id: item.subjectId)
+        }
+
+        var accessibilityParts = [row.title]
+        if let viewerType {
+            let statusLabel = viewerType.displayLabel(for: item.subjectType)
+            accessibilityParts.append(isPendingMark ? "\(statusLabel)，待提交" : statusLabel)
+        }
+        if let ratingText = row.ratingText {
+            accessibilityParts.append(ratingText)
+        }
+        if let dateText = row.dateText {
+            accessibilityParts.append(dateText)
+        }
+        let posterAccessibilityLabel = accessibilityParts.joined(separator: "，")
+
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: ChogumiSpacing.md) {
+                Button(action: openSubject) {
+                    SubjectPoster(
+                        rawURL: subject.coverURL,
+                        quality: model.coverQuality,
+                        cornerRadius: ProfileLayoutMetrics.collectionListPosterCornerRadius
+                    ) {
+                        if let viewerType {
+                            ChogumiCoverBadgeOverlay(
+                                posterCornerRadius: ProfileLayoutMetrics.collectionListPosterCornerRadius,
+                                topTrailing: {
+                                    ChogumiCoverCollectionOrb(
+                                        collectionType: viewerType,
+                                        subjectType: item.subjectType,
+                                        isPending: isPendingMark
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    .frame(
+                        width: ProfileLayoutMetrics.collectionListPosterSize.width,
+                        height: ProfileLayoutMetrics.collectionListPosterSize.height
+                    )
+                    .chogumiCardZoomPosterAnchor(cornerRadius: ProfileLayoutMetrics.collectionListPosterCornerRadius)
+                    .contentShape(ChogumiCornerShape(radius: ProfileLayoutMetrics.collectionListPosterCornerRadius))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: posterAccessibilityLabel))
+                .subjectCollectionContextMenu(
+                    subjectId: item.subjectId,
+                    subjectType: item.subjectType,
+                    currentCollectionType: effectiveCurrent,
+                    hasPendingMark: isPendingMark,
+                    origin: model.markOrigin,
+                    cornerRadius: ProfileLayoutMetrics.collectionListPosterCornerRadius,
+                    commentPreview: commentPreview,
+                    container: container,
+                    onOpenDetail: openSubject,
+                    onEditCollection: {
+                        editingTarget = CollectionEditTarget(id: subject.id, fallbackSubject: subject)
+                    }
+                )
+
+                Button(action: openSubject) {
+                    VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
+                        Text(verbatim: row.title)
+                            .font(ChogumiTypography.body.weight(.semibold))
+                            .foregroundStyle(ChogumiColors.inkPrimary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        if let originalTitle = row.originalTitle {
+                            Text(verbatim: originalTitle)
+                                .font(ChogumiTypography.badge)
+                                .foregroundStyle(ChogumiColors.inkTertiary)
+                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+
+                        Spacer(minLength: ChogumiSpacing.xxs)
+
+                        if row.ratingText != nil || row.dateText != nil || row.tagsText != nil {
+                            HStack(alignment: .firstTextBaseline, spacing: ChogumiSpacing.xs) {
+                                if let ratingText = row.ratingText {
+                                    Text(verbatim: ratingText)
+                                        .font(ChogumiTypography.numericBadge)
+                                        .foregroundStyle(ChogumiColors.warning)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+
+                                if let dateText = row.dateText {
+                                    Text(verbatim: dateText)
+                                        .font(ChogumiTypography.badge.monospacedDigit())
+                                        .foregroundStyle(ChogumiColors.inkTertiary)
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+
+                                if let tagsText = row.tagsText {
+                                    Text(verbatim: tagsText)
+                                        .font(ChogumiTypography.badge)
+                                        .foregroundStyle(ChogumiColors.inkTertiary)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: ProfileLayoutMetrics.collectionListPosterSize.height,
+                        alignment: .topLeading
+                    )
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true)
+            }
+
+            if let displayedComment {
+                UserCollectionListCommentBlock(
+                    text: displayedComment,
+                    isExpanded: isExpanded,
+                    onOpenSubject: openSubject,
+                    onToggleExpanded: {
+                        model.toggleCommentExpanded(subjectId: item.subjectId)
+                    },
+                    onResetExpanded: {
+                        model.collapseComment(subjectId: item.subjectId)
+                    }
+                )
+            }
+        }
+        .padding(.vertical, ChogumiSpacing.sm)
+        .overlay(alignment: .top) {
+            if showsTopDivider {
+                ChogumiFeatheredDivider(leadingInset: 0, trailingInset: 0)
+            }
+        }
+        .chogumiCardZoomTouchScope(
+            target: .subject(id: item.subjectId),
+            surface: showsViewerOrb
+                ? "userCollections.other.list.\(subjectType.rawValue)"
+                : "userCollections.own.list.\(subjectType.rawValue)"
+        )
+    }
+
     private func subjectPosterCell(
         subjectType: SubjectType,
         item: UserCollectionBo,
@@ -1161,6 +1480,11 @@ struct UserCollectionsScreen: View {
         let viewerType = showsViewerOrb ? model.viewerCollectionType(for: item.subjectId) : nil
         let isPendingMark = model.hasPendingMark(for: item.subjectId)
         let effectiveCurrent = showsViewerOrb ? viewerType : item.type
+        let commentPreview = SubjectCollectionCommentPreview.make(
+            for: item,
+            coverQuality: model.coverQuality,
+            nowMillis: container.appTime.nowMillis
+        )
         let openSubject: @MainActor () -> Void = {
             SubjectCoverHintCache.shared.record(
                 subjectId: item.subjectId,
@@ -1196,6 +1520,7 @@ struct UserCollectionsScreen: View {
             Button(action: openSubject) {
                 SubjectPoster(
                     rawURL: subject.coverURL,
+                    quality: model.coverQuality,
                     cornerRadius: ChogumiRadius.md,
                     aspectRatio: ProfileLayoutMetrics.coverAspectRatio
                 ) {
@@ -1240,6 +1565,7 @@ struct UserCollectionsScreen: View {
                 hasPendingMark: isPendingMark,
                 origin: model.markOrigin,
                 cornerRadius: ChogumiRadius.md,
+                commentPreview: commentPreview,
                 container: container,
                 onOpenDetail: openSubject,
                 onEditCollection: {
@@ -1268,6 +1594,57 @@ struct UserCollectionsScreen: View {
         )
     }
 
+    @ViewBuilder
+    private var subjectSkeletonStage: some View {
+        switch collectionsViewMode {
+        case .grid:
+            subjectSkeletonGrid
+        case .list:
+            subjectSkeletonList
+        }
+    }
+
+    private var subjectSkeletonList: some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(0..<6, id: \.self) { index in
+                HStack(alignment: .top, spacing: ChogumiSpacing.md) {
+                    ChogumiCornerShape(radius: ProfileLayoutMetrics.collectionListPosterCornerRadius)
+                        .fill(ChogumiColors.skeletonFill)
+                        .frame(
+                            width: ProfileLayoutMetrics.collectionListPosterSize.width,
+                            height: ProfileLayoutMetrics.collectionListPosterSize.height
+                        )
+
+                    VStack(alignment: .leading, spacing: ChogumiSpacing.xs) {
+                        Capsule()
+                            .fill(ChogumiColors.skeletonFill)
+                            .frame(width: 168, height: ChogumiSpacing.sm)
+                        Capsule()
+                            .fill(ChogumiColors.skeletonFill.opacity(0.75))
+                            .frame(width: 112, height: ChogumiSpacing.xs)
+                        Spacer(minLength: ChogumiSpacing.xs)
+                        Capsule()
+                            .fill(ChogumiColors.skeletonFill.opacity(0.65))
+                            .frame(width: 140, height: ChogumiSpacing.xs)
+                    }
+                    .frame(
+                        maxWidth: .infinity,
+                        minHeight: ProfileLayoutMetrics.collectionListPosterSize.height,
+                        alignment: .topLeading
+                    )
+                }
+                .padding(.vertical, ChogumiSpacing.sm)
+                .overlay(alignment: .top) {
+                    if index > 0 {
+                        ChogumiFeatheredDivider(leadingInset: 0, trailingInset: 0)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, ChogumiSpacing.md)
+        .accessibilityHidden(true)
+    }
+
     private var subjectSkeletonGrid: some View {
         let columns = Array(
             repeating: GridItem(.flexible(), spacing: ChogumiSpacing.sm, alignment: .top),
@@ -1290,4 +1667,117 @@ struct UserCollectionsScreen: View {
         .accessibilityHidden(true)
     }
 
+}
+
+private struct UserCollectionListCommentBlock: View {
+    let text: String
+    let isExpanded: Bool
+    let onOpenSubject: () -> Void
+    let onToggleExpanded: () -> Void
+    let onResetExpanded: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var collapsedMeasurement: UserCollectionCommentMeasurement?
+    @State private var fullMeasurement: UserCollectionCommentMeasurement?
+
+    private var showsToggleButton: Bool {
+        UserCollectionListRowPresentation.showsCommentFoldToggle(
+            text: text,
+            isExpanded: isExpanded,
+            dynamicTypeSize: dynamicTypeSize,
+            collapsed: collapsedMeasurement,
+            full: fullMeasurement
+        )
+    }
+
+    var body: some View {
+        let lineSpacing = ChogumiReadingMetrics.lineSpacing(for: .standard, role: .compact)
+        let currentText = text
+        let currentExpanded = isExpanded
+        let currentDynamicType = dynamicTypeSize
+
+        VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
+            Button(action: onOpenSubject) {
+                Text(verbatim: text)
+                    .font(ChogumiTypography.body)
+                    .foregroundStyle(ChogumiColors.inkSecondary)
+                    .lineSpacing(lineSpacing)
+                    .lineLimit(isExpanded ? nil : ProfileLayoutMetrics.collectionListCommentFoldLineLimit)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: UserCollectionCommentMeasurement.self) { proxy in
+                        UserCollectionCommentMeasurement(
+                            text: currentText,
+                            isExpanded: currentExpanded,
+                            dynamicTypeSize: currentDynamicType,
+                            width: proxy.size.width,
+                            height: proxy.size.height
+                        )
+                    } action: { _, measurement in
+                        if !measurement.isExpanded, measurement.width > 0, measurement.height > 0 {
+                            collapsedMeasurement = measurement
+                        }
+                    }
+                    .background(alignment: .topLeading) {
+                        if !isExpanded {
+                            Text(verbatim: text)
+                                .font(ChogumiTypography.body)
+                                .lineSpacing(lineSpacing)
+                                .lineLimit(nil)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .hidden()
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                                .onGeometryChange(for: UserCollectionCommentMeasurement.self) { proxy in
+                                    UserCollectionCommentMeasurement(
+                                        text: currentText,
+                                        isExpanded: false,
+                                        dynamicTypeSize: currentDynamicType,
+                                        width: proxy.size.width,
+                                        height: proxy.size.height
+                                    )
+                                } action: { _, measurement in
+                                    if measurement.width > 0, measurement.height > 0 {
+                                        fullMeasurement = measurement
+                                    }
+                                }
+                        }
+                    }
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            if showsToggleButton {
+                Button {
+                    ChogumiPushZoomRegistry.shared.clearTouchDown()
+                    withAnimation(
+                        ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)
+                    ) {
+                        onToggleExpanded()
+                    }
+                } label: {
+                    HStack(spacing: ChogumiSpacing.xxs) {
+                        Text(verbatim: isExpanded ? "收起" : "展开")
+                            .font(ChogumiTypography.badge.weight(.medium))
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(.caption2, design: .default, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(ChogumiColors.accent)
+                    .padding(.vertical, ChogumiSpacing.xxs)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.top, ChogumiSpacing.xs)
+        .onChange(of: text) { _, _ in
+            if isExpanded {
+                onResetExpanded()
+            }
+        }
+    }
 }
