@@ -400,6 +400,9 @@ public enum TurnstileChallengeMessage: Equatable, Hashable, Sendable {
     public nonisolated static let failedPayload = "failed"
     public nonisolated static let widgetWidth: CGFloat = 300
     public nonisolated static let widgetHeight: CGFloat = 65
+    /// 为 300×65pt 验证组件四周预留对称呼吸边距（左右各 2pt、上下各 4pt），避免圆角与外框描边在 WebView 边界处被裁切。
+    public nonisolated static let widgetFrameWidth: CGFloat = widgetWidth + ChogumiSpacing.xxs
+    public nonisolated static let widgetFrameHeight: CGFloat = widgetHeight + ChogumiSpacing.xs
 
     public nonisolated static func parse(
         data: String?,
@@ -431,8 +434,8 @@ public enum TurnstileChallengeMessage: Equatable, Hashable, Sendable {
         <!doctype html>
         <html>
         <head>
-        <meta name="viewport" content="width=\(Int(widgetWidth)), initial-scale=1.0, user-scalable=no">
-        <style>html, body { margin: 0; padding: 0; background: transparent; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; overflow: hidden; } #widget { min-width: \(Int(widgetWidth))px; min-height: \(Int(widgetHeight))px; }</style>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+        <style>html, body { margin: 0; padding: 0; background: transparent; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; overflow: hidden; } #widget { min-width: \(Int(widgetWidth))px; min-height: \(Int(widgetHeight))px; } #widget, #widget > div { display: flex; align-items: center; justify-content: center; line-height: 0; font-size: 0; } #widget iframe { display: block; }</style>
         <script>
         function sendToHost(payload) {
           if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.\(bridgeName)) {

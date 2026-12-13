@@ -11,6 +11,7 @@ from tools.guards.sources import (
     format_violations,
     mask_swift,
     strip_debug_blocks,
+    swift_call_arguments,
 )
 
 REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
@@ -34,6 +35,12 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("public struct ChogumiPostReplyCountLabel", "shared right-edge aligned reply count label (showing 0) must live in CommunityPresentation.swift"),
         ("ChogumiTextFormatting.relativeTimeText(", "CommunityPresentation.projectTopicRow must use minute-level relativeTimeText"),
         ("public enum TurnstileChallengeMessage", "Turnstile main-frame & origin parser must be testable in ChogumiUI"),
+        ("widgetFrameWidth", "TurnstileChallengeMessage must expose padded widgetFrameWidth for symmetric WKWebView breathing room"),
+        ("widgetFrameHeight", "TurnstileChallengeMessage must expose padded widgetFrameHeight for symmetric WKWebView breathing room"),
+        ("width=device-width, initial-scale=1.0, user-scalable=no", "TurnstileChallengeMessage.htmlDocument must use width=device-width viewport so the padded WKWebView renders 1:1 without scaling"),
+        ("line-height: 0", "TurnstileChallengeMessage.htmlDocument must zero line-height on #widget to eliminate HTML5 baseline descender space"),
+        ("font-size: 0", "TurnstileChallengeMessage.htmlDocument must zero font-size on #widget to eliminate inline baseline space"),
+        ("#widget iframe { display: block; }", "TurnstileChallengeMessage.htmlDocument must render #widget iframe as block so the 300x65px card never clips at the top border"),
         ("pin.fill", "ChogumiGroupIconView must use semantic pin.fill badge for pinned groups"),
     ],
     "Packages/ChogumiKit/Sources/ChogumiUI/TimelinePresentation.swift": [
@@ -64,6 +71,9 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("webSessionBridge.makeDataStore()", "TurnstileChallengeSheet must obtain WKWebsiteDataStore via WebSessionBridge"),
         ("NetworkConstants.webUserAgent", "TurnstileChallengeSheet must set NetworkConstants.webUserAgent"),
         ("TurnstileChallengeMessage.parse(", "TurnstileChallengeSheet must validate main-frame and origin via TurnstileChallengeMessage.parse"),
+        ("contentInsetAdjustmentBehavior = .never", "TurnstileWebWidgetView must disable scrollView automatic safe-area inset adjustment inside modal NavigationStack sheets"),
+        ("TurnstileChallengeMessage.widgetFrameWidth", "TurnstileChallengeSheet must size WKWebView with padded TurnstileChallengeMessage.widgetFrameWidth"),
+        ("TurnstileChallengeMessage.widgetFrameHeight", "TurnstileChallengeSheet must size WKWebView with padded TurnstileChallengeMessage.widgetFrameHeight"),
     ],
     "Chogumi/Features/Community/CircleScreen.swift": [
         ("WheelCapsulePicker", "CircleScreen must mount centered 3-slot cyclic WheelCapsulePicker"),
@@ -193,6 +203,11 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
     "Packages/ChogumiKit/Sources/ChogumiUI/CommunityPresentation.swift": [
         (re.compile(r'"star\.fill"'), "pinned group icon badge must use semantic pin.fill, never star.fill"),
         (re.compile(r"\bformatTabularPastDate\b"), "CommunityPresentation.projectTopicRow must use relativeTimeText instead of date-only formatTabularPastDate"),
+        (re.compile(r'name="viewport"\s+content="width=(?!device-width\b)'), "TurnstileChallengeMessage.htmlDocument viewport must use width=device-width instead of a fixed pixel width"),
+    ],
+    "Chogumi/Features/Shared/TurnstileChallengeSheet.swift": [
+        (re.compile(r"\bwidth\s*:\s*TurnstileChallengeMessage\.widgetWidth\s*(?:,|\))"), "TurnstileChallengeSheet must never frame TurnstileWebWidgetView to exact unpadded widgetWidth"),
+        (re.compile(r"\bheight\s*:\s*TurnstileChallengeMessage\.widgetHeight\s*(?:,|\))"), "TurnstileChallengeSheet must never frame TurnstileWebWidgetView to exact unpadded widgetHeight"),
     ],
     "Chogumi/Navigation/AppRouter.swift": [
         (re.compile(r"\bcase\s+friendsFeed\b"), "Friends feed must jump to Circle .timeline instead of a standalone .friendsFeed route"),
@@ -233,6 +248,37 @@ FORBIDDEN_FILES = (
 )
 
 
+TIMELINE_ROW_REL = "Chogumi/Features/Community/TimelineRowView.swift"
+ZOOM_SOURCE_CALL_RE = re.compile(r"\.chogumiZoomSource\s*\(")
+CORNER_RADIUS_ARG_RE = re.compile(r"\bcornerRadius\s*:\s*([^,)]+)")
+
+
+def _check_timeline_row_zoom_source(rel: str, code_only: str) -> list[str]:
+    violations: list[str] = []
+    matches = list(ZOOM_SOURCE_CALL_RE.finditer(code_only))
+    if not matches:
+        violations.append(
+            f"{rel}: missing `.chogumiZoomSource(..., cornerRadius: nil)` on frameless TimelineEntryBodyView"
+        )
+        return violations
+
+    for match in matches:
+        args = swift_call_arguments(code_only, match.end() - 1)
+        radius_match = CORNER_RADIUS_ARG_RE.search(args)
+        if not radius_match:
+            violations.append(
+                f"{rel}: `.chogumiZoomSource(...)` on frameless TimelineEntryBodyView must explicitly pass `cornerRadius: nil`"
+            )
+            continue
+        found = radius_match.group(1).strip()
+        if found != "nil":
+            violations.append(
+                f"{rel}: `.chogumiZoomSource(...)` on frameless TimelineEntryBodyView must pass `cornerRadius: nil` "
+                f"(found `cornerRadius: {found}`, which clips flush reaction icons and poster corners)"
+            )
+    return violations
+
+
 def check_file_content(rel: str, text: str) -> list[str]:
     violations: list[str] = []
     prod_code = mask_swift(strip_debug_blocks(text), keep_strings=True)
@@ -247,6 +293,9 @@ def check_file_content(rel: str, text: str) -> list[str]:
         haystack = prod_code if '"' in pattern.pattern else code_only
         if pattern.search(haystack):
             violations.append(f"{rel}: forbidden pattern `{pattern.pattern}` ({reason})")
+
+    if rel == TIMELINE_ROW_REL:
+        violations.extend(_check_timeline_row_zoom_source(rel, code_only))
 
     return violations
 

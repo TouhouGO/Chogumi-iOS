@@ -64,8 +64,8 @@ struct TurnstileChallengeSheet: View {
                         )
                         .id("\(attempt)-\(colorScheme == .dark)")
                         .frame(
-                            width: TurnstileChallengeMessage.widgetWidth,
-                            height: TurnstileChallengeMessage.widgetHeight
+                            width: TurnstileChallengeMessage.widgetFrameWidth,
+                            height: TurnstileChallengeMessage.widgetFrameHeight
                         )
 
                         if isLoadingWidget {
@@ -76,7 +76,7 @@ struct TurnstileChallengeSheet: View {
                         }
                     }
                     .frame(
-                        minHeight: TurnstileChallengeMessage.widgetHeight + ChogumiSpacing.sm
+                        minHeight: TurnstileChallengeMessage.widgetFrameHeight
                     )
                     .frame(maxWidth: .infinity)
                 }
@@ -149,6 +149,7 @@ private struct TurnstileWebWidgetView: UIViewRepresentable {
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.bounces = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
 
         let baseURL = URL(string: TurnstileChallengeMessage.pageURL)
         webView.loadHTMLString(

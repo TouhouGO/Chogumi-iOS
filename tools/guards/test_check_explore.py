@@ -147,6 +147,62 @@ class CheckExploreTests(unittest.TestCase):
         self.assertTrue(any("router.openBrowseSearch(" in h for h in hits), hits)
         self.assertTrue(any("router.openSearch(" in h for h in hits), hits)
 
+    def test_catches_hero_drag_gesture_and_requires_shared_horizontal_pan_bridge(self) -> None:
+        multiline_drag_hero = (
+            "struct ExploreCinemaHeroView {\n"
+            "  var body: some View {\n"
+            "    ZStack {}\n"
+            "      .chogumiWheelSwipeExcluded()\n"
+            "      .gesture(\n"
+            "          DragGesture(minimumDistance: 10)\n"
+            "      )\n"
+            "  }\n"
+            "}\n"
+        )
+        hits = check_file_contract("Chogumi/Features/Explore/ExploreCinemaHeroView.swift", multiline_drag_hero)
+        self.assertTrue(any(".gesture(DragGesture" in h for h in hits), hits)
+        self.assertTrue(any("DragGesture(" in h for h in hits), hits)
+        self.assertTrue(any(".chogumiHorizontalPanGesture(" in h for h in hits), hits)
+        self.assertTrue(any("ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(" in h for h in hits), hits)
+        self.assertTrue(any("ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(" in h for h in hits), hits)
+
+        single_line_high_prio = (
+            "struct ExploreCinemaHeroView {\n"
+            "  var body: some View { ZStack {}.highPriorityGesture(DragGesture()) }\n"
+            "}\n"
+        )
+        hp_hits = check_file_contract("Chogumi/Features/Explore/ExploreCinemaHeroView.swift", single_line_high_prio)
+        self.assertTrue(any(".gesture(DragGesture" in h for h in hp_hits), hp_hits)
+
+        valid_hero = (
+            "struct ExploreCinemaHeroView {\n"
+            "  var body: some View {\n"
+            "    let _ = ExplorePresentation.cinemaSlideGeometry(delta: 0)\n"
+            "    let _ = ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(0, stepOffset: 168, itemCount: 2, reduceMotion: false)\n"
+            "    let _ = ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(translationX: 0, velocityX: 0, commitDistance: 48, commitVelocity: 300, itemCount: 2, isCancelled: false)\n"
+            "    ZStack {\n"
+            "      ChogumiCoverBadgeOverlay(posterCornerRadius: 20)\n"
+            "      ExploreHeroCaptionView(rankIndex: 0, totalCount: 1, title: \"A\", year: nil, ratingScore: nil)\n"
+            "    }\n"
+            "    .subjectCollectionContextMenu()\n"
+            "    .chogumiWheelSwipeExcluded()\n"
+            "    .chogumiHorizontalPanGesture(isEnabled: true, onChanged: { _ in }, onEnded: { _, _, _ in })\n"
+            "  }\n"
+            "}\n"
+        )
+        self.assertEqual(
+            check_file_contract("Chogumi/Features/Explore/ExploreCinemaHeroView.swift", valid_hero),
+            [],
+        )
+
+        wheel_hits = check_file_contract(
+            "Packages/ChogumiKit/Sources/ChogumiUI/WheelPagerStage.swift",
+            "struct StubWheelPagerStage {}\n",
+        )
+        self.assertTrue(any("func chogumiHorizontalPanGesture(" in h for h in wheel_hits), wheel_hits)
+        self.assertTrue(any("public enum ChogumiHorizontalPanPolicy" in h for h in wheel_hits), wheel_hits)
+        self.assertTrue(any("public enum ChogumiHorizontalCarouselSwipeMath" in h for h in wheel_hits), wheel_hits)
+
 
 if __name__ == "__main__":
     unittest.main()

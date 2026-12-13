@@ -3185,61 +3185,18 @@ struct BBCodeParagraphView: View {
             }
         } else {
             let lineMaxWidth = resolvedSmileyLineWidth
-            let allLines = BBCodeInlineLineBreaker.layoutLines(
+            let layoutBlocks = BBCodeInlineLineBreaker.layoutBlocks(
                 segments: segments,
                 maxWidth: lineMaxWidth,
                 textSize: textSize,
                 tracking: effectiveTracking,
+                maxLines: maxLines,
                 fontContext: fontResolutionContext,
                 isRenderableSmiley: isRenderableSmiley
             )
-            let lines: [[FlowToken]] = if let maxLines, maxLines > 0, allLines.count > maxLines {
-                BBCodeInlineLineBreaker.truncatedLines(
-                    allLines,
-                    maxLines: maxLines,
-                    maxWidth: lineMaxWidth,
-                    textSize: textSize,
-                    tracking: effectiveTracking,
-                    fontContext: fontResolutionContext
-                )
-            } else {
-                allLines
-            }
-            let allowsLineWrapping = !lineMaxWidth.isFinite
             let stack = VStack(alignment: horizontalAlignment, spacing: effectiveLineSpacing) {
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, lineTokens in
-                    if lineTokens.isEmpty {
-                        Text(verbatim: " ")
-                            .font(baseDynamicFont)
-                            .accessibilityHidden(true)
-                    } else {
-                        let backdropSlots = Self.maskBackdropSlots(
-                            for: lineTokens,
-                            allowsWrapping: allowsLineWrapping
-                        )
-                        BBCodeInlineFlowLayout(
-                            horizontalSpacing: 0,
-                            lineSpacing: effectiveLineSpacing,
-                            alignment: horizontalAlignment,
-                            expandsToFullWidth: expandsToFullWidth,
-                            allowsWrapping: allowsLineWrapping
-                        ) {
-                            ForEach(Array(backdropSlots.enumerated()), id: \.offset) { _, slot in
-                                renderMaskBackdrop(slot: slot, revealedIndices: revealed)
-                                    .layoutValue(
-                                        key: BBCodeInlineFlowRoleKey.self,
-                                        value: .maskBackdrop(maskIndex: slot.maskIndex)
-                                    )
-                            }
-                            ForEach(Array(lineTokens.enumerated()), id: \.offset) { _, token in
-                                renderFlowToken(token, revealedIndices: revealed)
-                                    .layoutValue(
-                                        key: BBCodeInlineFlowRoleKey.self,
-                                        value: .content(maskIndex: token.maskIndex)
-                                    )
-                            }
-                        }
-                    }
+                ForEach(Array(layoutBlocks.enumerated()), id: \.offset) { _, block in
+                    renderLayoutBlock(block, revealedIndices: revealed)
                 }
             }
             Group {
@@ -3253,6 +3210,64 @@ struct BBCodeParagraphView: View {
                 proxy.size.width
             } action: { newWidth in
                 updateMeasuredWidth(newWidth)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func renderLayoutBlock(
+        _ block: BBCodeInlineLineBreaker.LayoutBlock,
+        revealedIndices: Set<Int>
+    ) -> some View {
+        switch block {
+        case .blankLine:
+            Text(verbatim: " ")
+                .font(baseDynamicFont)
+                .accessibilityHidden(true)
+
+        case .pureText(let blockSegments, let blockMaxLines):
+            let hasAnyMask = blockSegments.contains {
+                if case .mask = $0 { return true }
+                return false
+            }
+            let built = buildAttributedText(from: blockSegments, revealedIndices: revealedIndices)
+            let textView = renderedText(from: built, attachMaskRenderer: hasAnyMask)
+                .lineLimit(blockMaxLines.flatMap { $0 > 0 ? $0 : nil })
+                .truncationMode(.tail)
+            if expandsToFullWidth {
+                applyMaskAccessibility(
+                    to: textView.frame(maxWidth: .infinity, alignment: frameAlignment),
+                    summary: built
+                )
+            } else {
+                applyMaskAccessibility(
+                    to: textView,
+                    summary: built
+                )
+            }
+
+        case .smileyLine(let lineTokens):
+            let backdropSlots = Self.maskBackdropSlots(for: lineTokens)
+            BBCodeInlineFlowLayout(
+                horizontalSpacing: 0,
+                lineSpacing: effectiveLineSpacing,
+                alignment: horizontalAlignment,
+                expandsToFullWidth: expandsToFullWidth
+            ) {
+                ForEach(Array(backdropSlots.enumerated()), id: \.offset) { _, slot in
+                    renderMaskBackdrop(slot: slot, revealedIndices: revealedIndices)
+                        .layoutValue(
+                            key: BBCodeInlineFlowRoleKey.self,
+                            value: .maskBackdrop(maskIndex: slot.maskIndex)
+                        )
+                }
+                ForEach(Array(lineTokens.enumerated()), id: \.offset) { _, token in
+                    renderFlowToken(token, revealedIndices: revealedIndices)
+                        .layoutValue(
+                            key: BBCodeInlineFlowRoleKey.self,
+                            value: .content(maskIndex: token.maskIndex)
+                        )
+                }
             }
         }
     }
@@ -3559,42 +3574,12 @@ struct BBCodeParagraphView: View {
 
     struct MaskBackdropSlot: Equatable {
         let maskIndex: Int
-        let isPrimary: Bool
     }
 
-    static func maskBackdropSlots(
-        for lineTokens: [FlowToken],
-        allowsWrapping: Bool
-    ) -> [MaskBackdropSlot] {
-        var slots: [MaskBackdropSlot] = []
-        var activeMaskIndex: Int?
-        var activeCount = 0
-
-        func flushSpan() {
-            guard let maskIndex = activeMaskIndex, activeCount > 0 else { return }
-            slots.append(MaskBackdropSlot(maskIndex: maskIndex, isPrimary: true))
-            if allowsWrapping, activeCount > 1 {
-                for _ in 1..<activeCount {
-                    slots.append(MaskBackdropSlot(maskIndex: maskIndex, isPrimary: false))
-                }
-            }
-            activeMaskIndex = nil
-            activeCount = 0
+    static func maskBackdropSlots(for lineTokens: [FlowToken]) -> [MaskBackdropSlot] {
+        lineTokens.compactMap { token in
+            token.maskIndex.map(MaskBackdropSlot.init(maskIndex:))
         }
-
-        for token in lineTokens {
-            if let tokenMask = token.maskIndex {
-                if activeMaskIndex != tokenMask {
-                    flushSpan()
-                    activeMaskIndex = tokenMask
-                }
-                activeCount += 1
-            } else {
-                flushSpan()
-            }
-        }
-        flushSpan()
-        return slots
     }
 
     enum FlowToken: Equatable {
@@ -3623,7 +3608,7 @@ struct BBCodeParagraphView: View {
             .onTapGesture {
                 maskStore.toggle(contentKey: contentKey, maskIndex: slot.maskIndex)
             }
-            .allowsHitTesting(isHidden && slot.isPrimary)
+            .allowsHitTesting(isHidden)
             .accessibilityHidden(true)
     }
 
@@ -3796,10 +3781,21 @@ private struct BBCodeMaskTextRenderer: TextRenderer {
 /// 让表情前后文本在同一视觉行内自然占满剩余宽度并顺畅延续到后续行，而非把整段文本视为不可拆分的整块；
 /// 无论 `[mask]` 处于隐藏态还是揭示态，一律按原文字形度量，保证切换揭示不引起任何折行跳动。
 enum BBCodeInlineLineBreaker {
+    enum LayoutBlock: Equatable {
+        case pureText(segments: [BBCodeInlineSegment], maxLines: Int?)
+        case smileyLine([BBCodeParagraphView.FlowToken])
+        case blankLine
+    }
+
     private enum InlineAtom {
         case text(BBCodeTextRun, maskIndex: Int?)
         case fallbackSmiley(BBCodeSmileyRun, maskIndex: Int?)
         case renderableSmiley(BBCodeSmileyRun, maskIndex: Int?)
+    }
+
+    private enum LogicalLinePiece {
+        case pureText([BBCodeInlineSegment])
+        case smileyLine([BBCodeParagraphView.FlowToken])
     }
 
     private struct MeasuredSpan {
@@ -3820,44 +3816,125 @@ enum BBCodeInlineLineBreaker {
         }
     }
 
-    static func layoutLines(
+    private static let displayOpticalThreshold: CGFloat = 19.5
+    private static let cjkDisplayFallbackWidthRatio: CGFloat = 0.045
+    private static let cjkTextFallbackWidthRatio: CGFloat = 0.015
+    private static let cjkLatinSpacingRatio: CGFloat = 0.20
+
+    static func layoutBlocks(
         segments: [BBCodeInlineSegment],
         maxWidth: CGFloat,
         textSize: ReadingTextSize,
         tracking: CGFloat = 0,
+        maxLines: Int? = nil,
         fontContext: Font.Context,
         isRenderableSmiley: (BBCodeSmileyRun) -> Bool
-    ) -> [[BBCodeParagraphView.FlowToken]] {
+    ) -> [LayoutBlock] {
         let logicalLines = splitIntoLogicalLines(
             segments: segments,
             isRenderableSmiley: isRenderableSmiley
         )
         guard !logicalLines.isEmpty else { return [] }
 
-        var visualLines: [[BBCodeParagraphView.FlowToken]] = []
+        var rawBlocks: [LayoutBlock] = []
+        var pendingPureTextLines: [[BBCodeInlineSegment]] = []
+        var pendingTrailingBlanks = 0
+
+        func appendPureTextLogicalLine(_ lineSegments: [BBCodeInlineSegment]) {
+            guard !lineSegments.isEmpty else {
+                if pendingPureTextLines.isEmpty {
+                    rawBlocks.append(.blankLine)
+                } else {
+                    pendingTrailingBlanks += 1
+                }
+                return
+            }
+            if pendingTrailingBlanks > 0 {
+                for _ in 0..<pendingTrailingBlanks {
+                    pendingPureTextLines.append([])
+                }
+                pendingTrailingBlanks = 0
+            }
+            pendingPureTextLines.append(lineSegments)
+        }
+
+        func flushPendingPureText() {
+            if !pendingPureTextLines.isEmpty {
+                rawBlocks.append(
+                    .pureText(
+                        segments: joinLogicalSegmentLines(pendingPureTextLines),
+                        maxLines: nil
+                    )
+                )
+                pendingPureTextLines.removeAll(keepingCapacity: true)
+            }
+            if pendingTrailingBlanks > 0 {
+                for _ in 0..<pendingTrailingBlanks {
+                    rawBlocks.append(.blankLine)
+                }
+                pendingTrailingBlanks = 0
+            }
+        }
+
         for atoms in logicalLines {
             if atoms.isEmpty {
-                visualLines.append([])
+                appendPureTextLogicalLine([])
                 continue
             }
+
+            let hasRenderableSmileyInLine = atoms.contains {
+                if case .renderableSmiley = $0 { return true }
+                return false
+            }
+
+            if !hasRenderableSmileyInLine {
+                appendPureTextLogicalLine(packAtomsIntoSegments(atoms))
+                continue
+            }
+
             if !maxWidth.isFinite || maxWidth <= 0 {
+                flushPendingPureText()
                 let tokens = packAtomsIntoTokens(atoms)
-                visualLines.append(tokens)
+                if !tokens.isEmpty {
+                    rawBlocks.append(.smileyLine(tokens))
+                }
                 continue
             }
-            let wrapped = wrapLogicalLine(
+
+            let linePieces = wrapSmileyLogicalLineIntoPieces(
                 atoms: atoms,
                 maxWidth: maxWidth,
                 textSize: textSize,
                 tracking: tracking,
                 fontContext: fontContext
             )
-            visualLines.append(contentsOf: wrapped)
+            for piece in linePieces {
+                switch piece {
+                case .pureText(let segs):
+                    appendPureTextLogicalLine(segs)
+                case .smileyLine(let tokens):
+                    flushPendingPureText()
+                    rawBlocks.append(.smileyLine(tokens))
+                }
+            }
         }
-        return visualLines
+
+        flushPendingPureText()
+
+        guard let maxLines, maxLines > 0 else {
+            return rawBlocks
+        }
+        return truncateLayoutBlocks(
+            rawBlocks,
+            maxLines: maxLines,
+            maxWidth: maxWidth,
+            textSize: textSize,
+            tracking: tracking,
+            fontContext: fontContext
+        )
     }
 
-    /// 按 CoreText 视觉折行度量段落占用的整行数（与 `layoutLines` 共享完全相同的字体、字距与表情尺寸度量）。
+    /// 按 CoreText 视觉折行度量段落占用的整行数（与 `layoutBlocks` 共享完全相同的字体、字距与表情尺寸度量）。
     static func visualLineCount(
         segments: [BBCodeInlineSegment],
         maxWidth: CGFloat,
@@ -3957,15 +4034,10 @@ enum BBCodeInlineLineBreaker {
         return segments
     }
 
-    /// 将含行内表情的视觉行数组按整行裁剪至 `maxLines`，末尾纯文本片段追加省略号且绝不拆分表情或剧透遮罩。
-    static func truncatedLines(
-        _ lines: [[BBCodeParagraphView.FlowToken]],
-        maxLines: Int
-    ) -> [[BBCodeParagraphView.FlowToken]] {
-        let safeLimit = max(1, maxLines)
-        guard lines.count > safeLimit else { return lines }
-        var kept = Array(lines.prefix(safeLimit))
-        guard var lastLine = kept.last else { return kept }
+    private static func truncatedLastLineUnbounded(
+        _ rawLastLine: [BBCodeParagraphView.FlowToken]
+    ) -> [BBCodeParagraphView.FlowToken] {
+        var lastLine = rawLastLine
         if case .inlineSegments(var segs) = lastLine.last,
            case .text(let run) = segs.last,
            !run.text.isEmpty {
@@ -3979,28 +4051,23 @@ enum BBCodeInlineLineBreaker {
             }
             segs[segs.count - 1] = .text(BBCodeTextRun(text: trimmed + "…", style: run.style))
             lastLine[lastLine.count - 1] = .inlineSegments(segs)
-            kept[kept.count - 1] = lastLine
         }
-        return kept
+        return lastLine
     }
 
-    /// 按实测行宽裁剪含行内表情的视觉行：若当前末行追加 `"…"` 后仍不超宽则零删字保留原行字形与表情坐标；
+    /// 按实测行宽裁剪单条末尾含表情的视觉行：若追加 `"…"` 后仍不超宽则零删字保留原行字形与表情坐标；
     /// 仅在超宽时从尾部文本逐字退让，确保末行不因追加省略号二次折行或改变行高。
-    static func truncatedLines(
-        _ lines: [[BBCodeParagraphView.FlowToken]],
-        maxLines: Int,
+    private static func truncatedSmileyLine(
+        _ rawLastLine: [BBCodeParagraphView.FlowToken],
         maxWidth: CGFloat,
         textSize: ReadingTextSize,
-        tracking: CGFloat = 0,
+        tracking: CGFloat,
         fontContext: Font.Context
-    ) -> [[BBCodeParagraphView.FlowToken]] {
-        let safeLimit = max(1, maxLines)
-        guard lines.count > safeLimit else { return lines }
+    ) -> [BBCodeParagraphView.FlowToken] {
+        guard !rawLastLine.isEmpty else { return rawLastLine }
         guard maxWidth.isFinite, maxWidth > 0 else {
-            return truncatedLines(lines, maxLines: safeLimit)
+            return truncatedLastLineUnbounded(rawLastLine)
         }
-        var kept = Array(lines.prefix(safeLimit))
-        guard let rawLastLine = kept.last, !rawLastLine.isEmpty else { return kept }
 
         let fitBudget = max(1, maxWidth - 1)
         var working = trimTrailingInlineWhitespace(in: rawLastLine)
@@ -4014,15 +4081,136 @@ enum BBCodeInlineLineBreaker {
                 fontContext: fontContext
             )
             if width <= fitBudget {
-                kept[kept.count - 1] = candidate
-                return kept
+                return candidate
             }
             if !dropLastInlineGrapheme(from: &working) {
                 // 末元素是行内表情且剩余空间不足以容纳省略号：保留原末行不追加省略号，确保表情位置与行高零跳动。
-                kept[kept.count - 1] = working.isEmpty ? rawLastLine : working
-                return kept
+                return working.isEmpty ? rawLastLine : working
             }
         }
+    }
+
+    private static func truncateLayoutBlocks(
+        _ blocks: [LayoutBlock],
+        maxLines: Int,
+        maxWidth: CGFloat,
+        textSize: ReadingTextSize,
+        tracking: CGFloat,
+        fontContext: Font.Context
+    ) -> [LayoutBlock] {
+        let safeLimit = max(1, maxLines)
+        var result: [LayoutBlock] = []
+        var remaining = safeLimit
+
+        for (index, block) in blocks.enumerated() {
+            guard remaining > 0 else { break }
+            let hasFollowingBlocks = index < blocks.count - 1
+
+            switch block {
+            case .blankLine:
+                result.append(.blankLine)
+                remaining -= 1
+
+            case .smileyLine(let tokens):
+                if remaining == 1, hasFollowingBlocks {
+                    let truncated = truncatedSmileyLine(
+                        tokens,
+                        maxWidth: maxWidth,
+                        textSize: textSize,
+                        tracking: tracking,
+                        fontContext: fontContext
+                    )
+                    result.append(.smileyLine(truncated))
+                    remaining = 0
+                } else {
+                    result.append(.smileyLine(tokens))
+                    remaining -= 1
+                }
+
+            case .pureText(let segs, _):
+                let lineCount = max(
+                    1,
+                    visualLineCount(
+                        segments: segs,
+                        maxWidth: maxWidth,
+                        textSize: textSize,
+                        tracking: tracking,
+                        fontContext: fontContext,
+                        isRenderableSmiley: { _ in false }
+                    )
+                )
+                if lineCount > remaining {
+                    let trimmed = segmentsForCollapsedPureText(
+                        segments: segs,
+                        maxLines: remaining,
+                        maxWidth: maxWidth,
+                        textSize: textSize,
+                        tracking: tracking,
+                        fontContext: fontContext
+                    )
+                    result.append(.pureText(segments: trimmed, maxLines: remaining))
+                    remaining = 0
+                } else if lineCount == remaining {
+                    if hasFollowingBlocks {
+                        let withEllipsis = appendEllipsisToLastPureTextLine(
+                            segments: segs,
+                            maxWidth: maxWidth,
+                            textSize: textSize,
+                            tracking: tracking,
+                            fontContext: fontContext
+                        )
+                        result.append(.pureText(segments: withEllipsis, maxLines: remaining))
+                    } else {
+                        result.append(.pureText(segments: segs, maxLines: remaining))
+                    }
+                    remaining = 0
+                } else {
+                    let cap: Int? = (!hasFollowingBlocks || !maxWidth.isFinite || maxWidth <= 0) ? remaining : nil
+                    result.append(.pureText(segments: segs, maxLines: cap))
+                    remaining -= lineCount
+                }
+            }
+        }
+
+        return result
+    }
+
+    private static func appendEllipsisToLastPureTextLine(
+        segments: [BBCodeInlineSegment],
+        maxWidth: CGFloat,
+        textSize: ReadingTextSize,
+        tracking: CGFloat,
+        fontContext: Font.Context
+    ) -> [BBCodeInlineSegment] {
+        var logicalLines = splitSegmentsIntoLogicalLines(segments)
+        guard let lastIndex = logicalLines.indices.last else {
+            return appendEllipsisToSegmentLine(segments)
+        }
+        let lastLine = logicalLines[lastIndex]
+        if !maxWidth.isFinite || maxWidth <= 0 {
+            logicalLines[lastIndex] = appendEllipsisToSegmentLine(lastLine)
+            return joinLogicalSegmentLines(logicalLines)
+        }
+        let lastLineVisualCount = max(
+            1,
+            visualLineCount(
+                segments: lastLine,
+                maxWidth: maxWidth,
+                textSize: textSize,
+                tracking: tracking,
+                fontContext: fontContext,
+                isRenderableSmiley: { _ in false }
+            )
+        )
+        logicalLines[lastIndex] = fitSegmentLineWithEllipsis(
+            lastLine,
+            maxVisualLines: lastLineVisualCount,
+            maxWidth: maxWidth,
+            textSize: textSize,
+            tracking: tracking,
+            fontContext: fontContext
+        )
+        return joinLogicalSegmentLines(logicalLines)
     }
 
     private static func splitSegmentsIntoLogicalLines(
@@ -4333,16 +4521,23 @@ enum BBCodeInlineLineBreaker {
             }
         }
         guard !atoms.isEmpty else { return 0 }
-        let (attributed, _, delegateBoxes) = buildMeasuredAttributedString(
+        let (attributed, spans, delegateBoxes) = buildMeasuredAttributedString(
             atoms: atoms,
             textSize: textSize,
             tracking: tracking,
             fontContext: fontContext
         )
         guard attributed.length > 0 else { return 0 }
+        let baseFontSize = BBCodeTypography.resolvedBasePointSize(for: textSize, in: fontContext)
+        let reserve = shapingWidthReserve(
+            from: 0,
+            to: attributed.length,
+            spans: spans,
+            baseFontSize: baseFontSize
+        )
         return withExtendedLifetime(delegateBoxes) {
             let line = CTLineCreateWithAttributedString(attributed)
-            return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil))
+            return CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)) + reserve
         }
     }
 
@@ -4413,6 +4608,19 @@ enum BBCodeInlineLineBreaker {
         return lines
     }
 
+    static func measuredTextAttributes(
+        font: CTFont,
+        tracking: CGFloat
+    ) -> [NSAttributedString.Key: Any] {
+        var attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+        ]
+        if abs(tracking) > 1e-6 {
+            attrs[NSAttributedString.Key(kCTTrackingAttributeName as String)] = NSNumber(value: Double(tracking))
+        }
+        return attrs
+    }
+
     private static func buildMeasuredAttributedString(
         atoms: [InlineAtom],
         textSize: ReadingTextSize,
@@ -4424,7 +4632,6 @@ enum BBCodeInlineLineBreaker {
         var spans: [MeasuredSpan] = []
         var delegateBoxes: [SmileyRunMetricsBox] = []
         spans.reserveCapacity(atoms.count)
-        let kernNumber: NSNumber? = abs(tracking) > 1e-6 ? NSNumber(value: Double(tracking)) : nil
 
         for atom in atoms {
             let start = attributed.length
@@ -4435,12 +4642,7 @@ enum BBCodeInlineLineBreaker {
                     textSize: textSize,
                     in: fontContext
                 )
-                var attrs: [NSAttributedString.Key: Any] = [
-                    NSAttributedString.Key(kCTFontAttributeName as String): font,
-                ]
-                if let kernNumber {
-                    attrs[NSAttributedString.Key(kCTKernAttributeName as String)] = kernNumber
-                }
+                let attrs = measuredTextAttributes(font: font, tracking: tracking)
                 attributed.append(NSAttributedString(string: run.text, attributes: attrs))
 
             case .fallbackSmiley(let smiley, _):
@@ -4449,12 +4651,7 @@ enum BBCodeInlineLineBreaker {
                     textSize: textSize,
                     in: fontContext
                 )
-                var attrs: [NSAttributedString.Key: Any] = [
-                    NSAttributedString.Key(kCTFontAttributeName as String): font,
-                ]
-                if let kernNumber {
-                    attrs[NSAttributedString.Key(kCTKernAttributeName as String)] = kernNumber
-                }
+                let attrs = measuredTextAttributes(font: font, tracking: tracking)
                 attributed.append(NSAttributedString(string: smiley.fallbackText, attributes: attrs))
 
             case .renderableSmiley(let smiley, _):
@@ -4484,13 +4681,211 @@ enum BBCodeInlineLineBreaker {
         return (attributed, spans, delegateBoxes)
     }
 
-    private static func wrapLogicalLine(
+    private static func isCJKScriptScalar(_ scalar: UnicodeScalar) -> Bool {
+        switch scalar.value {
+        case 0x3040...0x30FF,
+             0x3400...0x4DBF,
+             0x4E00...0x9FFF,
+             0xAC00...0xD7AF,
+             0xF900...0xFAFF,
+             0x20000...0x2FA1F:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isCJKWideScalar(_ scalar: UnicodeScalar) -> Bool {
+        if isCJKScriptScalar(scalar) {
+            return true
+        }
+        switch scalar.value {
+        case 0x3000...0x303F,
+             0xFF01...0xFF60,
+             0xFFE0...0xFFE6:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func isASCIIAlnumScalar(_ scalar: UnicodeScalar) -> Bool {
+        switch scalar.value {
+        case 0x30...0x39, 0x41...0x5A, 0x61...0x7A:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func cjkFallbackReservePerChar(fontPointSize: CGFloat) -> CGFloat {
+        guard fontPointSize.isFinite, fontPointSize > 0 else { return 0 }
+        let ratio = fontPointSize >= displayOpticalThreshold
+            ? cjkDisplayFallbackWidthRatio
+            : cjkTextFallbackWidthRatio
+        return fontPointSize * ratio
+    }
+
+    private static func accumulateShapingReserve(
+        for text: Substring,
+        fontPointSize: CGFloat,
+        previousScalar: inout UnicodeScalar?,
+        previousFontPointSize: inout CGFloat,
+        reserve: inout CGFloat
+    ) {
+        let perCJKChar = cjkFallbackReservePerChar(fontPointSize: fontPointSize)
+        for scalar in text.unicodeScalars {
+            if isCJKWideScalar(scalar) {
+                reserve += perCJKChar
+            }
+            if let prev = previousScalar {
+                let isTransition = (isCJKScriptScalar(prev) && isASCIIAlnumScalar(scalar))
+                    || (isASCIIAlnumScalar(prev) && isCJKScriptScalar(scalar))
+                if isTransition {
+                    reserve += max(previousFontPointSize, fontPointSize) * cjkLatinSpacingRatio
+                }
+            }
+            previousScalar = scalar
+            previousFontPointSize = fontPointSize
+        }
+    }
+
+    /// 补偿 CoreText 与 SwiftUI TextKit 2 之间的字体回退宽度差与中英自动间距，避免行内表情行过度塞满导致右缘裁切。
+    private static func shapingWidthReserve(
+        from start: Int,
+        to end: Int,
+        spans: [MeasuredSpan],
+        baseFontSize: CGFloat
+    ) -> CGFloat {
+        guard end > start, baseFontSize.isFinite, baseFontSize > 0 else { return 0 }
+        var reserve: CGFloat = 0
+        var previousScalar: UnicodeScalar?
+        var previousFontPointSize = baseFontSize
+
+        for span in spans {
+            guard span.utf16End > start else { continue }
+            guard span.utf16Start < end else { break }
+
+            let overlapStart = max(start, span.utf16Start)
+            let overlapEnd = min(end, span.utf16End)
+            guard overlapEnd > overlapStart else { continue }
+
+            switch span.atom {
+            case .renderableSmiley:
+                previousScalar = nil
+
+            case .fallbackSmiley(let smiley, _):
+                accumulateShapingReserve(
+                    for: smiley.fallbackText[...],
+                    fontPointSize: baseFontSize,
+                    previousScalar: &previousScalar,
+                    previousFontPointSize: &previousFontPointSize,
+                    reserve: &reserve
+                )
+
+            case .text(let run, _):
+                let runPointSize: CGFloat = abs(run.style.sizeScale - 1.0) > 1e-6
+                    ? max(1, baseFontSize * CGFloat(run.style.sizeScale))
+                    : baseFontSize
+                let slice: Substring
+                if overlapStart == span.utf16Start && overlapEnd == span.utf16End {
+                    slice = run.text[...]
+                } else {
+                    let localStart = overlapStart - span.utf16Start
+                    let localEnd = overlapEnd - span.utf16Start
+                    let startIdx = characterIndex(atUTF16Offset: localStart, in: run.text)
+                    let endIdx = characterIndex(atUTF16Offset: localEnd, in: run.text)
+                    guard endIdx > startIdx else { continue }
+                    slice = run.text[startIdx..<endIdx]
+                }
+                accumulateShapingReserve(
+                    for: slice,
+                    fontPointSize: runPointSize,
+                    previousScalar: &previousScalar,
+                    previousFontPointSize: &previousFontPointSize,
+                    reserve: &reserve
+                )
+            }
+        }
+
+        return reserve
+    }
+
+    private static func nextVisualLineEnd(
+        typesetter: CTTypesetter,
+        lineStart: Int,
+        totalUTF16: Int,
+        maxWidth: CGFloat,
+        spans: [MeasuredSpan],
+        baseFontSize: CGFloat
+    ) -> Int {
+        var count = CTTypesetterSuggestLineBreak(typesetter, lineStart, Double(maxWidth))
+        if count <= 0 {
+            count = CTTypesetterSuggestClusterBreak(typesetter, lineStart, Double(maxWidth))
+        }
+        if count <= 0 {
+            count = 1
+        }
+        let rawEnd = min(totalUTF16, lineStart + count)
+        var safeEnd = snapLineEnd(
+            rawEnd,
+            lineStart: lineStart,
+            spans: spans,
+            totalUTF16: totalUTF16
+        )
+
+        let reserve = shapingWidthReserve(
+            from: lineStart,
+            to: safeEnd,
+            spans: spans,
+            baseFontSize: baseFontSize
+        )
+        if reserve > 0, safeEnd > lineStart {
+            let ctLine = CTTypesetterCreateLine(
+                typesetter,
+                CFRange(location: lineStart, length: safeEnd - lineStart)
+            )
+            let ctWidth = CGFloat(CTLineGetTypographicBounds(ctLine, nil, nil, nil))
+            if ctWidth + reserve > maxWidth {
+                let tightenedBudget = max(1, maxWidth - reserve)
+                var tighterCount = CTTypesetterSuggestLineBreak(
+                    typesetter,
+                    lineStart,
+                    Double(tightenedBudget)
+                )
+                if tighterCount <= 0 {
+                    tighterCount = CTTypesetterSuggestClusterBreak(
+                        typesetter,
+                        lineStart,
+                        Double(tightenedBudget)
+                    )
+                }
+                if tighterCount > 0 {
+                    let tighterRawEnd = min(totalUTF16, lineStart + tighterCount)
+                    let tighterSafeEnd = snapLineEnd(
+                        tighterRawEnd,
+                        lineStart: lineStart,
+                        spans: spans,
+                        totalUTF16: totalUTF16
+                    )
+                    if tighterSafeEnd > lineStart, tighterSafeEnd < safeEnd {
+                        safeEnd = tighterSafeEnd
+                    }
+                }
+            }
+        }
+
+        return safeEnd
+    }
+
+    private static func wrapSmileyLogicalLineIntoPieces(
         atoms: [InlineAtom],
         maxWidth: CGFloat,
         textSize: ReadingTextSize,
         tracking: CGFloat,
         fontContext: Font.Context
-    ) -> [[BBCodeParagraphView.FlowToken]] {
+    ) -> [LogicalLinePiece] {
+        let baseFontSize = BBCodeTypography.resolvedBasePointSize(for: textSize, in: fontContext)
         let (attributed, spans, delegateBoxes) = buildMeasuredAttributedString(
             atoms: atoms,
             textSize: textSize,
@@ -4501,35 +4896,60 @@ enum BBCodeInlineLineBreaker {
         let totalUTF16 = attributed.length
         guard totalUTF16 > 0 else { return [] }
 
+        let lastSmileyUTF16End = spans.last {
+            if case .renderableSmiley = $0.atom { return true }
+            return false
+        }?.utf16End ?? 0
+
         return withExtendedLifetime(delegateBoxes) {
             let typesetter = CTTypesetterCreateWithAttributedString(attributed)
-            var lines: [[BBCodeParagraphView.FlowToken]] = []
+            var pieces: [LogicalLinePiece] = []
+            var pendingPureAtoms: [InlineAtom] = []
             var lineStart = 0
 
+            func flushPendingPureAtoms() {
+                guard !pendingPureAtoms.isEmpty else { return }
+                let segs = packAtomsIntoSegments(pendingPureAtoms)
+                if !segs.isEmpty {
+                    pieces.append(.pureText(segs))
+                }
+                pendingPureAtoms.removeAll(keepingCapacity: true)
+            }
+
             while lineStart < totalUTF16 {
-                var count = CTTypesetterSuggestLineBreak(typesetter, lineStart, Double(maxWidth))
-                if count <= 0 {
-                    count = CTTypesetterSuggestClusterBreak(typesetter, lineStart, Double(maxWidth))
+                if lineStart >= lastSmileyUTF16End {
+                    let tailAtoms = sliceAtoms(from: lineStart, to: totalUTF16, spans: spans)
+                    pendingPureAtoms.append(contentsOf: tailAtoms)
+                    break
                 }
-                if count <= 0 {
-                    count = 1
-                }
-                let rawEnd = min(totalUTF16, lineStart + count)
-                let safeEnd = snapLineEnd(
-                    rawEnd,
+
+                let safeEnd = nextVisualLineEnd(
+                    typesetter: typesetter,
                     lineStart: lineStart,
+                    totalUTF16: totalUTF16,
+                    maxWidth: maxWidth,
                     spans: spans,
-                    totalUTF16: totalUTF16
+                    baseFontSize: baseFontSize
                 )
                 let sliced = sliceAtoms(from: lineStart, to: safeEnd, spans: spans)
-                let tokens = packAtomsIntoTokens(sliced)
-                if !tokens.isEmpty {
-                    lines.append(tokens)
+                let containsSmiley = sliced.contains {
+                    if case .renderableSmiley = $0 { return true }
+                    return false
+                }
+                if containsSmiley {
+                    flushPendingPureAtoms()
+                    let tokens = packAtomsIntoTokens(sliced)
+                    if !tokens.isEmpty {
+                        pieces.append(.smileyLine(tokens))
+                    }
+                } else {
+                    pendingPureAtoms.append(contentsOf: sliced)
                 }
                 lineStart = safeEnd
             }
 
-            return lines
+            flushPendingPureAtoms()
+            return pieces
         }
     }
 
@@ -4540,6 +4960,7 @@ enum BBCodeInlineLineBreaker {
         tracking: CGFloat,
         fontContext: Font.Context
     ) -> Int {
+        let baseFontSize = BBCodeTypography.resolvedBasePointSize(for: textSize, in: fontContext)
         let (attributed, spans, delegateBoxes) = buildMeasuredAttributedString(
             atoms: atoms,
             textSize: textSize,
@@ -4556,19 +4977,13 @@ enum BBCodeInlineLineBreaker {
             var lineStart = 0
 
             while lineStart < totalUTF16 {
-                var count = CTTypesetterSuggestLineBreak(typesetter, lineStart, Double(maxWidth))
-                if count <= 0 {
-                    count = CTTypesetterSuggestClusterBreak(typesetter, lineStart, Double(maxWidth))
-                }
-                if count <= 0 {
-                    count = 1
-                }
-                let rawEnd = min(totalUTF16, lineStart + count)
-                let safeEnd = snapLineEnd(
-                    rawEnd,
+                let safeEnd = nextVisualLineEnd(
+                    typesetter: typesetter,
                     lineStart: lineStart,
+                    totalUTF16: totalUTF16,
+                    maxWidth: maxWidth,
                     spans: spans,
-                    totalUTF16: totalUTF16
+                    baseFontSize: baseFontSize
                 )
                 lineCount += 1
                 lineStart = safeEnd
@@ -4722,6 +5137,75 @@ enum BBCodeInlineLineBreaker {
         flushUnmasked()
         flushMask()
         return tokens
+    }
+
+    private static func packAtomsIntoSegments(_ atoms: [InlineAtom]) -> [BBCodeInlineSegment] {
+        var segments: [BBCodeInlineSegment] = []
+        var openMaskIndex: Int?
+        var openMaskItems: [BBCodeMaskItem] = []
+
+        func flushMask() {
+            guard let maskIndex = openMaskIndex, !openMaskItems.isEmpty else {
+                openMaskIndex = nil
+                openMaskItems.removeAll(keepingCapacity: true)
+                return
+            }
+            segments.append(.mask(BBCodeMaskRun(maskIndex: maskIndex, items: openMaskItems)))
+            openMaskIndex = nil
+            openMaskItems.removeAll(keepingCapacity: true)
+        }
+
+        func appendUnmaskedText(_ run: BBCodeTextRun) {
+            if case .text(let prev) = segments.last, prev.style == run.style {
+                segments[segments.count - 1] = .text(
+                    BBCodeTextRun(text: prev.text + run.text, style: run.style)
+                )
+            } else {
+                segments.append(.text(run))
+            }
+        }
+
+        func appendMaskText(_ run: BBCodeTextRun) {
+            if case .text(let prev) = openMaskItems.last, prev.style == run.style {
+                openMaskItems[openMaskItems.count - 1] = .text(
+                    BBCodeTextRun(text: prev.text + run.text, style: run.style)
+                )
+            } else {
+                openMaskItems.append(.text(run))
+            }
+        }
+
+        for atom in atoms {
+            switch atom {
+            case .text(let run, let maskIndex):
+                if let maskIndex {
+                    if openMaskIndex != maskIndex {
+                        flushMask()
+                        openMaskIndex = maskIndex
+                    }
+                    appendMaskText(run)
+                } else {
+                    flushMask()
+                    appendUnmaskedText(run)
+                }
+
+            case .fallbackSmiley(let smiley, let maskIndex),
+                 .renderableSmiley(let smiley, let maskIndex):
+                if let maskIndex {
+                    if openMaskIndex != maskIndex {
+                        flushMask()
+                        openMaskIndex = maskIndex
+                    }
+                    openMaskItems.append(.smiley(smiley))
+                } else {
+                    flushMask()
+                    segments.append(.smiley(smiley))
+                }
+            }
+        }
+
+        flushMask()
+        return segments
     }
 
     private static func makeRunDelegate(for box: SmileyRunMetricsBox) -> CTRunDelegate? {
@@ -5616,54 +6100,97 @@ private struct BBCodeInlineFlowRoleKey: LayoutValueKey {
     static let defaultValue: BBCodeInlineFlowRole = .content(maskIndex: nil)
 }
 
-private struct BBCodeInlineFlowLayout: Layout {
-    let horizontalSpacing: CGFloat
-    let lineSpacing: CGFloat
-    let alignment: HorizontalAlignment
-    let expandsToFullWidth: Bool
-    var allowsWrapping: Bool = true
+internal enum BBCodeInlineFlowPlanner {
+    struct ItemInput: Equatable, Sendable {
+        let size: CGSize
+        let maskIndex: Int?
+    }
 
-    private struct RowItem {
+    struct PlacedItem: Equatable, Sendable {
         let index: Int
         let maskIndex: Int?
-        let size: CGSize
+        let frame: CGRect
     }
 
-    private struct Row {
-        var items: [RowItem] = []
-        var width: CGFloat = 0
-        var height: CGFloat = 0
+    struct Result: Equatable, Sendable {
+        let totalSize: CGSize
+        let rowCount: Int
+        let placedItems: [PlacedItem]
+        let maskSpans: [Int: [CGRect]]
     }
 
-    func sizeThatFits(
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) -> CGSize {
-        let maxWidth = resolvedMaxWidth(proposal.width)
-        let rows = computeRows(subviews: subviews, maxWidth: maxWidth)
+    static let wrapTolerance: CGFloat = 0.01
+
+    static func layout(
+        items: [ItemInput],
+        maxWidth: CGFloat,
+        horizontalSpacing: CGFloat,
+        lineSpacing: CGFloat,
+        alignment: HorizontalAlignment,
+        expandsToFullWidth: Bool,
+        boundsOrigin: CGPoint = .zero,
+        proposedWidth: CGFloat? = nil
+    ) -> Result {
+        struct RowEntry {
+            let index: Int
+            let maskIndex: Int?
+            let size: CGSize
+        }
+        struct Row {
+            var entries: [RowEntry] = []
+            var width: CGFloat = 0
+            var height: CGFloat = 0
+        }
+
+        var rows: [Row] = []
+        var current = Row()
+
+        for (index, item) in items.enumerated() {
+            let clampedWidth = maxWidth.isFinite ? min(item.size.width, maxWidth) : item.size.width
+            let size = CGSize(width: max(0, clampedWidth), height: max(0, item.size.height))
+            let neededWidth = current.entries.isEmpty
+                ? size.width
+                : current.width + horizontalSpacing + size.width
+
+            if !current.entries.isEmpty, maxWidth.isFinite, neededWidth > maxWidth + wrapTolerance {
+                rows.append(current)
+                current = Row(
+                    entries: [RowEntry(index: index, maskIndex: item.maskIndex, size: size)],
+                    width: size.width,
+                    height: size.height
+                )
+            } else {
+                current.entries.append(RowEntry(index: index, maskIndex: item.maskIndex, size: size))
+                current.width = neededWidth
+                current.height = max(current.height, size.height)
+            }
+        }
+
+        if !current.entries.isEmpty {
+            rows.append(current)
+        }
+
         let totalHeight = rows.enumerated().reduce(CGFloat(0)) { sum, pair in
             sum + pair.element.height + (pair.offset > 0 ? lineSpacing : 0)
         }
         let maxRowWidth = rows.map(\.width).max() ?? 0
-        let finalWidth: CGFloat = if expandsToFullWidth {
-            proposal.width.map { max(0, $0) } ?? maxRowWidth
+        let containerWidth: CGFloat = if expandsToFullWidth {
+            if let proposedWidth, proposedWidth.isFinite {
+                max(0, proposedWidth)
+            } else if maxWidth.isFinite {
+                max(0, maxWidth)
+            } else {
+                maxRowWidth
+            }
         } else {
             maxWidth.isFinite ? min(maxRowWidth, maxWidth) : maxRowWidth
         }
-        return CGSize(width: finalWidth, height: totalHeight)
-    }
 
-    func placeSubviews(
-        in bounds: CGRect,
-        proposal: ProposedViewSize,
-        subviews: Subviews,
-        cache: inout ()
-    ) {
-        let maxWidth = bounds.width > 0 ? bounds.width : resolvedMaxWidth(proposal.width)
-        let rows = computeRows(subviews: subviews, maxWidth: maxWidth)
-        var y = bounds.minY
-        var spansByMask: [Int: [CGRect]] = [:]
+        let placementWidth = maxWidth.isFinite ? maxWidth : containerWidth
+        var placedItems: [PlacedItem] = []
+        placedItems.reserveCapacity(items.count)
+        var maskSpans: [Int: [CGRect]] = [:]
+        var y = boundsOrigin.y
 
         for (rowIndex, row) in rows.enumerated() {
             if rowIndex > 0 {
@@ -5672,11 +6199,11 @@ private struct BBCodeInlineFlowLayout: Layout {
             let startX: CGFloat
             switch alignment {
             case .center:
-                startX = bounds.minX + max(0, (bounds.width - row.width) / 2)
+                startX = boundsOrigin.x + max(0, (placementWidth - row.width) / 2)
             case .trailing:
-                startX = bounds.minX + max(0, bounds.width - row.width)
+                startX = boundsOrigin.x + max(0, placementWidth - row.width)
             default:
-                startX = bounds.minX
+                startX = boundsOrigin.x
             }
 
             var x = startX
@@ -5694,18 +6221,21 @@ private struct BBCodeInlineFlowLayout: Layout {
                       rect.height > 0 else {
                     return
                 }
-                spansByMask[maskIndex, default: []].append(rect)
+                maskSpans[maskIndex, default: []].append(rect)
             }
 
-            for item in row.items {
-                let itemY = y + (row.height - item.size.height)
-                let itemRect = CGRect(x: x, y: itemY, width: item.size.width, height: item.size.height)
-                subviews[item.index].place(
-                    at: itemRect.origin,
-                    anchor: .topLeading,
-                    proposal: ProposedViewSize(item.size)
+            for entry in row.entries {
+                let itemY = y + (row.height - entry.size.height)
+                let itemRect = CGRect(
+                    x: x,
+                    y: itemY,
+                    width: entry.size.width,
+                    height: entry.size.height
                 )
-                if let itemMask = item.maskIndex {
+                placedItems.append(
+                    PlacedItem(index: entry.index, maskIndex: entry.maskIndex, frame: itemRect)
+                )
+                if let itemMask = entry.maskIndex {
                     if activeMaskIndex != itemMask {
                         flushActiveMaskSpan()
                         activeMaskIndex = itemMask
@@ -5716,10 +6246,72 @@ private struct BBCodeInlineFlowLayout: Layout {
                 } else {
                     flushActiveMaskSpan()
                 }
-                x += item.size.width + horizontalSpacing
+                x += entry.size.width + horizontalSpacing
             }
             flushActiveMaskSpan()
             y += row.height
+        }
+
+        return Result(
+            totalSize: CGSize(width: containerWidth, height: totalHeight),
+            rowCount: rows.count,
+            placedItems: placedItems,
+            maskSpans: maskSpans
+        )
+    }
+}
+
+private struct BBCodeInlineFlowLayout: Layout {
+    let horizontalSpacing: CGFloat
+    let lineSpacing: CGFloat
+    let alignment: HorizontalAlignment
+    let expandsToFullWidth: Bool
+
+    func sizeThatFits(
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) -> CGSize {
+        let maxWidth = resolvedMaxWidth(proposal.width)
+        let (inputs, _) = measureContentItems(subviews: subviews, maxWidth: maxWidth)
+        let plan = BBCodeInlineFlowPlanner.layout(
+            items: inputs,
+            maxWidth: maxWidth,
+            horizontalSpacing: horizontalSpacing,
+            lineSpacing: lineSpacing,
+            alignment: alignment,
+            expandsToFullWidth: expandsToFullWidth,
+            proposedWidth: proposal.width
+        )
+        return plan.totalSize
+    }
+
+    func placeSubviews(
+        in bounds: CGRect,
+        proposal: ProposedViewSize,
+        subviews: Subviews,
+        cache: inout ()
+    ) {
+        let maxWidth = bounds.width > 0 ? bounds.width : resolvedMaxWidth(proposal.width)
+        let (inputs, contentSubviewIndices) = measureContentItems(subviews: subviews, maxWidth: maxWidth)
+        let plan = BBCodeInlineFlowPlanner.layout(
+            items: inputs,
+            maxWidth: maxWidth,
+            horizontalSpacing: horizontalSpacing,
+            lineSpacing: lineSpacing,
+            alignment: alignment,
+            expandsToFullWidth: expandsToFullWidth,
+            boundsOrigin: bounds.origin,
+            proposedWidth: bounds.width > 0 ? bounds.width : proposal.width
+        )
+
+        for placed in plan.placedItems {
+            let subviewIndex = contentSubviewIndices[placed.index]
+            subviews[subviewIndex].place(
+                at: placed.frame.origin,
+                anchor: .topLeading,
+                proposal: ProposedViewSize(placed.frame.size)
+            )
         }
 
         var nextCursorByMask: [Int: Int] = [:]
@@ -5728,7 +6320,7 @@ private struct BBCodeInlineFlowLayout: Layout {
                 continue
             }
             let cursor = nextCursorByMask[maskIndex, default: 0]
-            if let rects = spansByMask[maskIndex], cursor < rects.count {
+            if let rects = plan.maskSpans[maskIndex], cursor < rects.count {
                 let spanRect = rects[cursor]
                 nextCursorByMask[maskIndex] = cursor + 1
                 subview.place(
@@ -5753,9 +6345,12 @@ private struct BBCodeInlineFlowLayout: Layout {
         return proposedWidth
     }
 
-    private func computeRows(subviews: Subviews, maxWidth: CGFloat) -> [Row] {
-        var rows: [Row] = []
-        var current = Row()
+    private func measureContentItems(
+        subviews: Subviews,
+        maxWidth: CGFloat
+    ) -> (inputs: [BBCodeInlineFlowPlanner.ItemInput], subviewIndices: [Int]) {
+        var inputs: [BBCodeInlineFlowPlanner.ItemInput] = []
+        var subviewIndices: [Int] = []
         let itemProposal = ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil)
 
         for (index, subview) in subviews.enumerated() {
@@ -5763,27 +6358,9 @@ private struct BBCodeInlineFlowLayout: Layout {
                 continue
             }
             let measured = subview.sizeThatFits(itemProposal)
-            let clampedWidth = maxWidth.isFinite ? min(measured.width, maxWidth) : measured.width
-            let size = CGSize(width: clampedWidth, height: measured.height)
-            let neededWidth = current.items.isEmpty ? size.width : current.width + horizontalSpacing + size.width
-
-            if allowsWrapping, !current.items.isEmpty, maxWidth.isFinite, neededWidth > maxWidth {
-                rows.append(current)
-                current = Row(
-                    items: [RowItem(index: index, maskIndex: maskIndex, size: size)],
-                    width: size.width,
-                    height: size.height
-                )
-            } else {
-                current.items.append(RowItem(index: index, maskIndex: maskIndex, size: size))
-                current.width = neededWidth
-                current.height = max(current.height, size.height)
-            }
+            inputs.append(BBCodeInlineFlowPlanner.ItemInput(size: measured, maskIndex: maskIndex))
+            subviewIndices.append(index)
         }
-
-        if !current.items.isEmpty {
-            rows.append(current)
-        }
-        return rows
+        return (inputs, subviewIndices)
     }
 }

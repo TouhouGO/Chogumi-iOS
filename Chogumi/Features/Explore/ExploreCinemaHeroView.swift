@@ -23,6 +23,7 @@ struct ExploreCinemaHeroView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragOffsetX: CGFloat = 0
+    @State private var isHorizontalDragging = false
 
     private var coverQuality: CoverQuality {
         container.preferences?.coverQuality ?? .default
@@ -69,7 +70,7 @@ struct ExploreCinemaHeroView: View {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, subject in
                 let rawDelta = cyclicDelta(from: activeIndex, to: index, count: count)
                 let effectiveDelta = CGFloat(rawDelta) + dragDelta
-                if abs(effectiveDelta) <= 1.85 {
+                if abs(effectiveDelta) <= ChogumiHorizontalCarouselSwipeMath.visibilityDeltaLimit {
                     let geo = ExplorePresentation.cinemaSlideGeometry(
                         delta: effectiveDelta,
                         stepOffset: ExploreMetrics.heroSlideStepOffset
@@ -80,10 +81,15 @@ struct ExploreCinemaHeroView: View {
                         isActive: isActive,
                         dimOpacity: geo.dimOpacity,
                         onTap: {
+                            guard !isHorizontalDragging else { return }
                             if isActive {
                                 openSubject(subject)
                             } else {
-                                let anim = ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)
+                                let anim = ChogumiMotion.resolved(
+                                    ChogumiMotion.tapPlace,
+                                    reducedMotion: reduceMotion,
+                                    allowCrossFade: false
+                                )
                                 withAnimation(anim) {
                                     onSelectIndex(index)
                                 }
@@ -106,37 +112,102 @@ struct ExploreCinemaHeroView: View {
         .frame(height: ExploreMetrics.heroStageHeight)
         .contentShape(.rect)
         .chogumiWheelSwipeExcluded()
-        .gesture(
-            DragGesture(minimumDistance: 10)
-                .onChanged { value in
-                    guard count > 1 else { return }
-                    guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                    dragOffsetX = value.translation.width
-                }
-                .onEnded { value in
-                    guard count > 1 else {
-                        dragOffsetX = 0
-                        return
-                    }
-                    let tx = value.translation.width
-                    let vx = value.predictedEndTranslation.width - tx
-                    var step = 0
-                    if tx <= -ExploreMetrics.heroDragCommitDistance || vx <= -ExploreMetrics.heroDragCommitVelocity {
-                        step = 1
-                    } else if tx >= ExploreMetrics.heroDragCommitDistance || vx >= ExploreMetrics.heroDragCommitVelocity {
-                        step = -1
-                    }
-                    let nextIndex = (activeIndex + step + count) % count
-                    let anim = ChogumiMotion.resolved(ChogumiMotion.releaseSpring, reducedMotion: reduceMotion)
-                    withAnimation(anim) {
-                        dragOffsetX = 0
-                        if step != 0 {
-                            onSelectIndex(nextIndex)
-                        }
-                    }
-                }
+        .chogumiHorizontalPanGesture(
+            isEnabled: count > 1,
+            onBegan: {
+                handleHeroPanBegan(count: count)
+            },
+            onChanged: { translationX in
+                handleHeroPanChanged(translationX, count: count)
+            },
+            onEnded: { translationX, velocityX, isCancelled in
+                handleHeroPanEnded(
+                    translationX: translationX,
+                    velocityX: velocityX,
+                    isCancelled: isCancelled,
+                    activeIndex: activeIndex,
+                    count: count
+                )
+            }
         )
+        .onChange(of: reduceMotion) { _, isReduced in
+            if isReduced, dragOffsetX != 0 || isHorizontalDragging {
+                resetHeroDragImmediately()
+            }
+        }
+        .onChange(of: count) { _, nextCount in
+            if nextCount <= 1, dragOffsetX != 0 || isHorizontalDragging {
+                resetHeroDragImmediately()
+            }
+        }
+        .onDisappear {
+            if dragOffsetX != 0 || isHorizontalDragging {
+                resetHeroDragImmediately()
+            }
+        }
         .sensoryFeedback(.selection, trigger: activeIndex)
+    }
+
+    private func handleHeroPanBegan(count: Int) {
+        guard count > 1 else { return }
+        isHorizontalDragging = true
+    }
+
+    private func handleHeroPanChanged(_ translationX: CGFloat, count: Int) {
+        let clamped = ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(
+            translationX,
+            stepOffset: ExploreMetrics.heroSlideStepOffset,
+            itemCount: count,
+            reduceMotion: reduceMotion
+        )
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            dragOffsetX = clamped
+        }
+    }
+
+    private func handleHeroPanEnded(
+        translationX: CGFloat,
+        velocityX: CGFloat,
+        isCancelled: Bool,
+        activeIndex: Int,
+        count: Int
+    ) {
+        isHorizontalDragging = false
+        let step = ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(
+            translationX: translationX,
+            velocityX: velocityX,
+            commitDistance: ExploreMetrics.heroDragCommitDistance,
+            commitVelocity: ExploreMetrics.heroDragCommitVelocity,
+            itemCount: count,
+            isCancelled: isCancelled
+        )
+        let anim = ChogumiMotion.resolved(
+            ChogumiMotion.releaseSpring,
+            reducedMotion: reduceMotion,
+            allowCrossFade: false
+        )
+        withAnimation(anim) {
+            dragOffsetX = 0
+            if step != 0 {
+                let nextIndex = ChogumiHorizontalCarouselSwipeMath.steppedIndex(
+                    from: activeIndex,
+                    by: step,
+                    count: count
+                )
+                onSelectIndex(nextIndex)
+            }
+        }
+    }
+
+    private func resetHeroDragImmediately() {
+        isHorizontalDragging = false
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            dragOffsetX = 0
+        }
     }
 
     private func heroSlideCard(

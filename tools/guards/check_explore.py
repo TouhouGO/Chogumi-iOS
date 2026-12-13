@@ -36,6 +36,9 @@ HERO_CAPTION_BLOCK_RE = re.compile(
 METRIC_ASSIGNMENT_RE = re.compile(
     r"\bstatic\s+let\s+(heroPosterWidth|heroPosterHeight|heroStageHeight|heroSlideStepOffset)\s*:\s*CGFloat\s*=\s*([0-9]+(?:\.[0-9]+)?)"
 )
+HERO_DRAG_GESTURE_RE = re.compile(
+    r"\.(?:gesture|simultaneousGesture|highPriorityGesture)\s*\(\s*DragGesture\b"
+)
 
 FILE_CONTRACTS: dict[str, dict[str, list[tuple[str, str]]]] = {
     "Chogumi/Features/Explore/ExploreScreen.swift": {
@@ -81,14 +84,26 @@ FILE_CONTRACTS: dict[str, dict[str, list[tuple[str, str]]]] = {
             ("ExplorePresentation.cinemaSlideGeometry", "Cinema hero must compute slide transforms via `ExplorePresentation.cinemaSlideGeometry`"),
             ("ExploreHeroCaptionView", "Cinema hero caption and skeleton must use constant-height `ExploreHeroCaptionView` so swiping never shifts vertically"),
             (".chogumiWheelSwipeExcluded()", "Cinema hero horizontal gallery must isolate gestures from outer domain wheel swipe"),
+            (".chogumiHorizontalPanGesture(", "Cinema hero horizontal gallery must use shared axis-locked `.chogumiHorizontalPanGesture(...)` from `WheelPagerStage.swift`"),
+            ("ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(", "Cinema hero must clamp drag offset via `ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX` so posters never vanish mid-drag and Reduce Motion stays stationary"),
+            ("ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(", "Cinema hero must resolve pan release and cancellation reset via `ChogumiHorizontalCarouselSwipeMath.resolveStepDelta`"),
             ("ChogumiCoverBadgeOverlay", "Cinema hero active poster must use unified `ChogumiCoverBadgeOverlay`"),
             ("subjectCollectionContextMenu", "Cinema hero posters must attach unified `.subjectCollectionContextMenu`"),
         ],
         "forbid": [
+            ("DragGesture(", "Cinema hero must not use SwiftUI `DragGesture(` over child poster buttons; use shared axis-locked `.chogumiHorizontalPanGesture(...)`"),
             ("heroMetaParts", "Cinema hero must not compute or render a metadata row beneath the title"),
             ("metaParts", "Cinema hero caption must not pass or render metadata parts beneath the title"),
             ("if !metaParts.isEmpty", "Cinema hero must never conditionally omit a metadata row"),
         ],
+    },
+    "Packages/ChogumiKit/Sources/ChogumiUI/WheelPagerStage.swift": {
+        "require": [
+            ("func chogumiHorizontalPanGesture(", "WheelPagerStage must expose shared axis-locked `.chogumiHorizontalPanGesture(...)` bridge for nested horizontal carousels"),
+            ("public enum ChogumiHorizontalPanPolicy", "WheelPagerStage must expose pure testable `ChogumiHorizontalPanPolicy`"),
+            ("public enum ChogumiHorizontalCarouselSwipeMath", "WheelPagerStage must expose pure testable `ChogumiHorizontalCarouselSwipeMath`"),
+        ],
+        "forbid": [],
     },
     "Chogumi/Features/Explore/ExploreWorksShelfViews.swift": {
         "require": [
@@ -256,6 +271,12 @@ def check_file_contract(rel: str, text: str) -> list[str]:
         if step_offset is None or step_offset < 164:
             violations.append(
                 f"{rel}: `heroSlideStepOffset` must be >= 164pt proportionally widened for enlarged hero poster (got {step_offset})"
+            )
+
+    if rel == "Chogumi/Features/Explore/ExploreCinemaHeroView.swift":
+        if HERO_DRAG_GESTURE_RE.search(code_only):
+            violations.append(
+                f"{rel}: forbidden plain `.gesture(DragGesture` on cinema hero; use shared axis-locked `.chogumiHorizontalPanGesture(...)`"
             )
 
     if rel.startswith("Chogumi/Features/Explore/") and "UIGestureRecognizerRepresentable" in code_only:

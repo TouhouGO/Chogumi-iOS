@@ -271,6 +271,34 @@ class ComposerAndTypographyGuardTests(unittest.TestCase):
         )
         self.assertTrue(any("teardownInputSession(" in h for h in hits), hits)
 
+    def test_guards_bbcode_tracking_pure_text_coalescing_and_overflow_wrapping(self) -> None:
+        bad_bbcode = """
+        struct BBCodeParagraphView {
+            func render(_ lineMaxWidth: CGFloat) {
+                let allowsLineWrapping = !lineMaxWidth.isFinite
+                let _ = BBCodeInlineFlowLayout(horizontalSpacing: 0, lineSpacing: 6, alignment: .leading, expandsToFullWidth: true, allowsWrapping: false)
+                let _ = allowsLineWrapping
+            }
+        }
+        enum BBCodeInlineLineBreaker {
+            static func attrs() -> [NSAttributedString.Key: Any] {
+                [NSAttributedString.Key(kCTKernAttributeName as String): 0.2]
+            }
+        }
+        """
+        hits = check_file_content(
+            "Packages/ChogumiKit/Sources/ChogumiUI/BBCodeView.swift",
+            bad_bbcode,
+        )
+        joined = "\n".join(hits)
+        self.assertIn("kCTKernAttributeName", joined)
+        self.assertIn("allowsLineWrapping", joined)
+        self.assertIn("allowsWrapping", joined)
+        self.assertIn("kCTTrackingAttributeName", joined)
+        self.assertIn("static func layoutBlocks(", joined)
+        self.assertIn("BBCodeInlineLineBreaker.layoutBlocks(", joined)
+        self.assertIn("internal enum BBCodeInlineFlowPlanner", joined)
+
 
 if __name__ == "__main__":
     unittest.main()
