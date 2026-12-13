@@ -319,14 +319,14 @@ final class TimelineViewModel {
 
     func selectFeedScope(_ nextScope: TimelineFeedScope) {
         guard userScopeUsername == nil else { return }
-        if nextScope == .friends, !container.isAuthenticated {
+        switch nextScope {
+        case .friends:
             container.makeLoginGate().run { [weak self] in
-                guard let self else { return }
-                self.applyFeedScope(.friends)
+                self?.applyFeedScope(.friends)
             }
-            return
+        case .all:
+            applyFeedScope(.all)
         }
-        applyFeedScope(nextScope)
     }
 
     private func applyFeedScope(_ nextScope: TimelineFeedScope) {
@@ -714,19 +714,19 @@ final class TimelineViewModel {
 
     func selectDetailReplyTarget(_ target: ReaderReplyTarget?) {
         guard !detailReplyComposer.isSending, let timelineId = detailState.id else { return }
-        if let target, !container.isAuthenticated {
-            let sessionGen = detailSessionGeneration
-            container.makeLoginGate().run { [weak self] in
-                guard let self,
-                      self.detailSessionGeneration == sessionGen,
-                      self.detailState.id == timelineId else {
-                    return
-                }
-                self.applyDetailReplyTarget(target, timelineId: timelineId)
-            }
+        guard let target else {
+            applyDetailReplyTarget(nil, timelineId: timelineId)
             return
         }
-        applyDetailReplyTarget(target, timelineId: timelineId)
+        let sessionGen = detailSessionGeneration
+        container.makeLoginGate().run { [weak self] in
+            guard let self,
+                  self.detailSessionGeneration == sessionGen,
+                  self.detailState.id == timelineId else {
+                return
+            }
+            self.applyDetailReplyTarget(target, timelineId: timelineId)
+        }
     }
 
     private func applyDetailReplyTarget(_ target: ReaderReplyTarget?, timelineId: Int64) {

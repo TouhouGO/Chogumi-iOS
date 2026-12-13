@@ -841,10 +841,27 @@ private struct ExploreRankingCardShelfView: View {
         let metaParts = ExplorePresentation.heroMetaParts(subject, maxTags: 1)
         let posterRadius = ChogumiRadius.sm
 
-        return Button {
-            openSubject(subject)
-        } label: {
-            HStack(spacing: ChogumiSpacing.sm) {
+        var accessibilityParts: [String] = []
+        if showPublicRatings {
+            accessibilityParts.append("第 \(String(item.rank)) 名")
+        }
+        accessibilityParts.append(subject.displayName)
+        if !metaParts.isEmpty {
+            accessibilityParts.append(metaParts.joined(separator: "，"))
+        }
+        if showPublicRatings && subject.ratingScore > 0 {
+            accessibilityParts.append("评分 \(String(format: "%.1f", subject.ratingScore))")
+        }
+        if let collectionType, collectionType != .unknown {
+            let statusLabel = collectionType.displayLabel(for: subject.type)
+            accessibilityParts.append(pendingMark != nil ? "\(statusLabel)，待提交" : statusLabel)
+        }
+        let rowAccessibilityLabel = accessibilityParts.joined(separator: "，")
+
+        return HStack(spacing: 0) {
+            Button {
+                openSubject(subject)
+            } label: {
                 SubjectPoster(
                     rawURL: subject.coverURL,
                     quality: coverQuality,
@@ -895,7 +912,26 @@ private struct ExploreRankingCardShelfView: View {
                 }
                 .frame(width: ExploreMetrics.rankingThumbWidth, height: ExploreMetrics.rankingThumbHeight)
                 .chogumiCardZoomPosterAnchor(cornerRadius: posterRadius)
+                .contentShape(ChogumiCornerShape(radius: posterRadius))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: rowAccessibilityLabel))
+            .subjectCollectionContextMenu(
+                subjectId: subject.id,
+                subjectType: subject.type,
+                currentCollectionType: collectionType,
+                hasPendingMark: pendingMark != nil,
+                origin: markOrigin,
+                cornerRadius: posterRadius,
+                showsOpenDetail: true,
+                container: container,
+                onOpenDetail: { openSubject(subject) },
+                onEditCollection: { onEditCollection(subject) }
+            )
 
+            Button {
+                openSubject(subject)
+            } label: {
                 VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
                     Text(verbatim: subject.displayName)
                         .font(ChogumiTypography.cardTitle)
@@ -926,26 +962,16 @@ private struct ExploreRankingCardShelfView: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, ChogumiSpacing.sm)
+                .frame(maxWidth: .infinity, minHeight: ExploreMetrics.rankingThumbHeight, alignment: .leading)
+                .contentShape(.rect)
             }
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
         .chogumiCardZoomTouchScope(
             target: .subject(id: subject.id),
             surface: "explore.rankingRow"
-        )
-        .subjectCollectionContextMenu(
-            subjectId: subject.id,
-            subjectType: subject.type,
-            currentCollectionType: collectionType,
-            hasPendingMark: pendingMark != nil,
-            origin: markOrigin,
-            cornerRadius: posterRadius,
-            showsOpenDetail: true,
-            container: container,
-            onOpenDetail: { openSubject(subject) },
-            onEditCollection: { onEditCollection(subject) }
         )
     }
 
@@ -1383,10 +1409,32 @@ private struct ExploreCuratedHeroShelfView: View {
         let radius = ChogumiRadius.sm
         let yearText = subject.date.flatMap(parseSubjectYearMonth).map { String($0.year) }
 
-        return Button {
-            openSubject(subject)
-        } label: {
-            VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
+        var accessibilityParts = [subject.displayName]
+        if let yearText {
+            accessibilityParts.append(yearText)
+        }
+        if let collectionType, collectionType != .unknown {
+            let statusLabel = collectionType.displayLabel(for: subject.type)
+            accessibilityParts.append(pendingMark != nil ? "\(statusLabel)，待提交" : statusLabel)
+        }
+        if let resolvedScore = ChogumiCoverScoreBadge.resolvedBadge(
+            score: subject.ratingScore,
+            rank: subject.ratingRank,
+            features: features
+        ) {
+            switch resolvedScore {
+            case .score(let value):
+                accessibilityParts.append("评分 \(value)")
+            case .rank(let value):
+                accessibilityParts.append("排名 \(value)")
+            }
+        }
+        let drawerAccessibilityLabel = accessibilityParts.joined(separator: "，")
+
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                openSubject(subject)
+            } label: {
                 SubjectPoster(
                     rawURL: subject.coverURL,
                     quality: coverQuality,
@@ -1419,41 +1467,53 @@ private struct ExploreCuratedHeroShelfView: View {
                     height: ExploreMetrics.curatedDrawerPosterHeight
                 )
                 .chogumiCardZoomPosterAnchor(cornerRadius: radius)
-
-                Text(verbatim: subject.displayName)
-                    .font(ChogumiTypography.badge)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(ChogumiColors.inkPrimary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-
-                if let yearText {
-                    Text(verbatim: yearText)
-                        .font(ChogumiTypography.badge)
-                        .monospacedDigit()
-                        .foregroundStyle(ChogumiColors.inkSecondary)
-                        .lineLimit(1)
-                }
+                .contentShape(ChogumiCornerShape(radius: radius))
             }
-            .frame(width: ExploreMetrics.curatedDrawerPosterWidth, alignment: .leading)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: drawerAccessibilityLabel))
+            .subjectCollectionContextMenu(
+                subjectId: subject.id,
+                subjectType: subject.type,
+                currentCollectionType: collectionType,
+                hasPendingMark: pendingMark != nil,
+                origin: markOrigin,
+                cornerRadius: radius,
+                showsOpenDetail: true,
+                container: container,
+                onOpenDetail: { openSubject(subject) },
+                onEditCollection: { onEditCollection(subject) }
+            )
+
+            Button {
+                openSubject(subject)
+            } label: {
+                VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
+                    Text(verbatim: subject.displayName)
+                        .font(ChogumiTypography.badge)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(ChogumiColors.inkPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+
+                    if let yearText {
+                        Text(verbatim: yearText)
+                            .font(ChogumiTypography.badge)
+                            .monospacedDigit()
+                            .foregroundStyle(ChogumiColors.inkSecondary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.top, ChogumiSpacing.xxs)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
+        .frame(width: ExploreMetrics.curatedDrawerPosterWidth, alignment: .leading)
         .chogumiCardZoomTouchScope(
             target: .subject(id: subject.id),
             surface: "explore.curatedDrawer"
-        )
-        .subjectCollectionContextMenu(
-            subjectId: subject.id,
-            subjectType: subject.type,
-            currentCollectionType: collectionType,
-            hasPendingMark: pendingMark != nil,
-            origin: markOrigin,
-            cornerRadius: radius,
-            showsOpenDetail: true,
-            container: container,
-            onOpenDetail: { openSubject(subject) },
-            onEditCollection: { onEditCollection(subject) }
         )
     }
 

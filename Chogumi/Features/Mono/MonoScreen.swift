@@ -178,6 +178,7 @@ struct MonoScreen: View {
                     bottomCollectThumbBar(hero: hero)
                 }
             }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .chogumiNoticeBottomInset(
                 model.heroPresentation != nil
                     ? MonoLayoutMetrics.bottomThumbBarNoticeInset

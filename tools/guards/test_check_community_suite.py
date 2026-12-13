@@ -146,6 +146,11 @@ class CheckCommunitySuiteTests(unittest.TestCase):
                 TimelinePaginationFooter()
                 ScrollView {}.scrollEdgeEffectStyle(.soft, for: .top)
                     .sheet(isPresented: $x, onDismiss: { model.handleStatusComposerDismissed() }) {}
+                    .onChange(of: container.isLoginPresentationRequested) { _, isRequested in
+                        guard isRequested else { return }
+                        model.closeDetail()
+                        model.dismissStatusComposer()
+                    }
             }
         }
         """
@@ -369,10 +374,235 @@ class CheckCommunitySuiteTests(unittest.TestCase):
 
         user_timeline_hits = check_file_content(
             "Chogumi/Features/Profile/UserTimelineScreen.swift",
-            "struct UserTimelineScreen { var body: some View { TimelinePaginationFooter() } }",
+            """
+            struct UserTimelineScreen {
+                var body: some View {
+                    TimelinePaginationFooter()
+                        .onChange(of: container.isLoginPresentationRequested) { _, isRequested in
+                            guard isRequested else { return }
+                            model.closeDetail()
+                            model.dismissStatusComposer()
+                        }
+                }
+            }
+            """,
         )
         self.assertEqual(len(user_timeline_hits), 1, user_timeline_hits)
         self.assertIn("handleStatusComposerDismissed()", user_timeline_hits[0])
+
+    def test_timeline_hosts_require_closing_sheets_when_login_presentation_is_requested(self) -> None:
+        hosts = [
+            (
+                "Chogumi/Features/Community/TimelineFeedView.swift",
+                """
+                struct TimelineFeedView {
+                    var body: some View {
+                        ChogumiFeatheredDivider()
+                        TimelinePaginationFooter()
+                        ScrollView {}.scrollEdgeEffectStyle(.soft, for: .top)
+                            .sheet(item: Binding(get: { model.activeDetailItem }, set: { if $0 == nil { model.closeDetail() } })) { _ in }
+                            .sheet(isPresented: $x, onDismiss: { model.handleStatusComposerDismissed() }) {}
+                            __LOGIN_OBSERVER__
+                    }
+                }
+                """,
+            ),
+            (
+                "Chogumi/Features/Profile/UserTimelineScreen.swift",
+                """
+                struct UserTimelineScreen {
+                    var body: some View {
+                        TimelinePaginationFooter()
+                            .sheet(item: Binding(get: { model.activeDetailItem }, set: { if $0 == nil { model.closeDetail() } })) { _ in }
+                            .sheet(isPresented: $x, onDismiss: { model.handleStatusComposerDismissed() }) {}
+                            __LOGIN_OBSERVER__
+                    }
+                }
+                """,
+            ),
+        ]
+
+        valid_observer = """
+        .onChange(of: container.isLoginPresentationRequested) { _, isRequested in
+            guard isRequested else { return }
+            if model.isDetailPresented {
+                model.closeDetail()
+            }
+            if model.isStatusComposerPresented {
+                model.dismissStatusComposer()
+            }
+        }
+        """
+
+        for rel, template in hosts:
+            self.assertEqual(
+                check_file_content(rel, template.replace("__LOGIN_OBSERVER__", valid_observer)),
+                [],
+            )
+
+            missing_hits = check_file_content(rel, template.replace("__LOGIN_OBSERVER__", ""))
+            self.assertEqual(len(missing_hits), 1, missing_hits)
+            self.assertIn("isLoginPresentationRequested", missing_hits[0])
+
+            empty_handler = ".onChange(of: container.isLoginPresentationRequested) { _, _ in }"
+            empty_hits = check_file_content(rel, template.replace("__LOGIN_OBSERVER__", empty_handler))
+            self.assertEqual(len(empty_hits), 3, empty_hits)
+            self.assertTrue(any("closeDetail()" in h for h in empty_hits), empty_hits)
+            self.assertTrue(any("dismissStatusComposer()" in h for h in empty_hits), empty_hits)
+
+            missing_close_detail = """
+            .onChange(of: container.isLoginPresentationRequested) { _, isRequested in
+                if isRequested {
+                    model.dismissStatusComposer()
+                }
+            }
+            """
+            no_detail_hits = check_file_content(rel, template.replace("__LOGIN_OBSERVER__", missing_close_detail))
+            self.assertEqual(len(no_detail_hits), 1, no_detail_hits)
+            self.assertIn("closeDetail()", no_detail_hits[0])
+
+            missing_status_dismiss = """
+            .onChange(of: container.isLoginPresentationRequested) { _, isRequested in
+                if isRequested {
+                    model.closeDetail()
+                }
+            }
+            """
+            no_status_hits = check_file_content(rel, template.replace("__LOGIN_OBSERVER__", missing_status_dismiss))
+            self.assertEqual(len(no_status_hits), 1, no_status_hits)
+            self.assertIn("dismissStatusComposer()", no_status_hits[0])
+
+            unconditional = """
+            .onChange(of: container.isLoginPresentationRequested) { _, _ in
+                model.closeDetail()
+                model.dismissStatusComposer()
+            }
+            """
+            uncond_hits = check_file_content(rel, template.replace("__LOGIN_OBSERVER__", unconditional))
+            self.assertEqual(len(uncond_hits), 1, uncond_hits)
+            self.assertIn("requested flag", uncond_hits[0])
+
+    def test_timeline_view_model_forbids_make_login_gate_inside_unauthenticated_branch(self) -> None:
+        base_vm = """
+        final class TimelineViewModel {
+            func stub() {
+                _ = TimelineFeedScope.resolvedScope(selected: .friends, isAuthenticated: container.isAuthenticated)
+                _ = TimelineFeedScope.showsFriendBadge(for: 1, effectiveScope: .all, isAuthenticated: true, friendIds: [])
+                _ = container.friendsRepository.changes()
+                _ = TimelineScanBudget.shouldInvokeLoadMore(hasNextOffset: true, hasLoadMoreError: false, retryFailedPage: true)
+                _ = detailSessionGeneration
+                replyDraftGate.reset()
+                restoreReplyDraft()
+                _ = DraftRepository.timelineReplyDraftKey(timelineId: 1, postId: 0)
+                _ = owner.session.sessionState == self.container.sessionState
+            }
+            func dismissStatusComposer() {}
+            func handleStatusComposerDismissed() {}
+            __EXTRA__
+        }
+        """
+
+        good_extra = """
+        func selectFeedScope(_ nextScope: TimelineFeedScope) {
+            switch nextScope {
+            case .friends:
+                container.makeLoginGate().run { [weak self] in
+                    self?.applyFeedScope(.friends)
+                }
+            case .all:
+                applyFeedScope(.all)
+            }
+        }
+        func handleSession() {
+            if !container.isAuthenticated {
+                closeDetail()
+                return
+            }
+            container.makeLoginGate().run { [weak self] in
+                self?.openStatusComposer()
+            }
+        }
+        """
+        self.assertEqual(
+            check_file_content(
+                "Chogumi/Features/Community/TimelineViewModel.swift",
+                base_vm.replace("__EXTRA__", good_extra),
+            ),
+            [],
+        )
+
+        bad_cases = [
+            (
+                "compound_friends_not_auth",
+                """
+                func selectFeedScope(_ nextScope: TimelineFeedScope) {
+                    if nextScope == .friends, !container.isAuthenticated {
+                        container.makeLoginGate().run { [weak self] in
+                            self?.applyFeedScope(.friends)
+                        }
+                        return
+                    }
+                }
+                """,
+            ),
+            (
+                "compound_optional_not_auth",
+                """
+                func selectDetailReplyTarget(_ target: ReaderReplyTarget?) {
+                    if let target, !container.isAuthenticated {
+                        let sessionGen = detailSessionGeneration
+                        container.makeLoginGate().run { [weak self] in
+                            guard let self, self.detailSessionGeneration == sessionGen else { return }
+                            self.applyDetailReplyTarget(target)
+                        }
+                        return
+                    }
+                }
+                """,
+            ),
+            (
+                "explicit_false_comparison",
+                """
+                func f() {
+                    if container.isAuthenticated == false {
+                        container.makeLoginGate().run {}
+                    }
+                }
+                """,
+            ),
+            (
+                "if_authenticated_else_branch",
+                """
+                func f() {
+                    if container.isAuthenticated {
+                        applyFeedScope(.friends)
+                    } else {
+                        container.makeLoginGate().run {}
+                    }
+                }
+                """,
+            ),
+            (
+                "guard_authenticated_else_branch",
+                """
+                func f() {
+                    guard container.isAuthenticated else {
+                        container.makeLoginGate().run {}
+                        return
+                    }
+                }
+                """,
+            ),
+        ]
+
+        for label, snippet in bad_cases:
+            with self.subTest(case=label):
+                hits = check_file_content(
+                    "Chogumi/Features/Community/TimelineViewModel.swift",
+                    base_vm.replace("__EXTRA__", snippet),
+                )
+                self.assertEqual(len(hits), 1, hits)
+                self.assertIn("makeLoginGate().run", hits[0])
 
     def test_group_topic_composer_forbids_inline_menu_and_requires_nested_picker_sheet(self) -> None:
         bad = """

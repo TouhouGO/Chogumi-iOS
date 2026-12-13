@@ -78,7 +78,8 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("SubjectPoster(", "UserCollectionsScreen must reuse SubjectPoster"),
         ("ChogumiCoverBadgeOverlay(", "UserCollectionsScreen must reuse ChogumiCoverBadgeOverlay"),
         ("ChogumiCoverScoreBadge(", "UserCollectionsScreen public cover scores must be compile-time gated by ChogumiCoverScoreBadge"),
-        (".chogumiCardZoomSource(", "UserCollectionsScreen posters must attach discrete card-zoom source before subjectCollectionContextMenu"),
+        (".chogumiCardZoomPosterAnchor(", "UserCollectionsScreen posters must anchor matchedTransitionSource on the opaque SubjectPoster"),
+        (".chogumiCardZoomTouchScope(", "UserCollectionsScreen cards must attach chogumiCardZoomTouchScope outside the poster and title buttons"),
         (".subjectCollectionContextMenu(", "UserCollectionsScreen posters must attach shared subjectCollectionContextMenu"),
         ("ProfileMonoCollectionsGrid(", "Collection mono tabs must mount the shared character and person grid"),
         ("PageStateScrollStage(", "UserCollectionsScreen empty and failed states must render inside shared PageStateScrollStage"),
@@ -157,6 +158,16 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
     ],
     "Chogumi/Features/Profile/UserProfileViewModel.swift": [
         (re.compile(r"\bfunc\s+shortcutCount\b"), "UserProfileViewModel must not expose profile shortcut tile counts (shortcut tiles are icon + text only)"),
+    ],
+    "Chogumi/Features/Profile/UserCollectionsScreen.swift": [
+        (
+            re.compile(r"\.chogumiCardZoomSource\s*\("),
+            "UserCollectionsScreen transparent-title poster cells must split into inner .chogumiCardZoomPosterAnchor and outer .chogumiCardZoomTouchScope instead of .chogumiCardZoomSource",
+        ),
+        (
+            re.compile(r"\bChogumiTactileKeyButtonStyle\b"),
+            "UserCollectionsScreen poster cells must use .buttonStyle(.plain) instead of ChogumiTactileKeyButtonStyle so press scaling never interferes with card zoom or context menu lifting",
+        ),
     ],
     "Chogumi/Features/Profile/UserArchivesScreens.swift": [
         (re.compile(r"\bUserMonoCollectionsViewModel\b"), "Use the shared UserCollectionsViewModel for standalone archives"),

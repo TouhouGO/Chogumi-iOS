@@ -321,66 +321,71 @@ struct MonoCommentsSectionView: View {
         let remaining = max(0, floors.count - displayed.count)
         let keyPrefix = "mono:\(model.monoType.rawValue):\(String(model.id)):post"
 
+        let firstFloorAnchorId = displayed.first?.thread.anchor.id
+
         return VStack(spacing: ChogumiSpacing.sm) {
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(displayed.enumerated()), id: \.element.thread.anchor.id) { index, floor in
-                    if index > 0 {
-                        ChogumiCommentFloorDivider()
-                    }
+                ForEach(displayed, id: \.thread.anchor.id) { floor in
+                    VStack(alignment: .leading, spacing: 0) {
+                        if floor.thread.anchor.id != firstFloorAnchorId {
+                            ChogumiCommentFloorDivider()
+                        }
 
-                    ChogumiCommentFloorView(
-                        thread: floor.thread,
-                        contentKeyPrefix: keyPrefix,
-                        floorNumber: floor.number,
-                        allowedReactions: [],
-                        expansionStore: floorExpansionStore,
-                        container: model.container,
-                        onOpenUser: { userKey in
-                            navigation.onOpenUser(userKey)
-                        },
-                        onRoute: dispatchRoute,
-                        onOpenExternalURL: { url in
-                            openURL(url)
-                        },
-                        onReply: { item in
-                            let author = userDisplayNameOf(
-                                username: item.creatorUsername,
-                                nickname: item.creatorNickname,
-                                uid: item.creatorId
-                            )
-                            let label: String
-                            if item.id != floor.thread.anchor.id,
-                               let replyIndex = floor.thread.replies.firstIndex(where: { $0.id == item.id }) {
-                                label = "#\(String(floor.number))-\(String(replyIndex + 1))"
-                            } else {
-                                label = "#\(String(floor.number))"
-                            }
-                            let snippet = CommentFloorQuotePresentation.sanitizedExcerpt(
-                                from: item.content,
-                                maxLength: 64
-                            )
-                            onSelectReplySource?(nil)
-                            model.activeReplyTarget = .floor(
-                                postId: item.id,
-                                replyToId: floor.thread.anchor.id,
-                                floorLabel: label,
-                                authorName: author,
-                                rawQuoteContent: item.content,
-                                excerpt: snippet
-                            )
-                        },
-                        onToggleReaction: nil,
-                        onShowReactionUsers: onShowReactionUsers,
-                        webURL: { item in
-                            BgmWeb.floorURL(
-                                surface: .mono(type: model.monoType, id: model.id),
-                                postId: item.id,
-                                isPost: false
-                            ).flatMap(URL.init(string:))
-                        },
-                        surface: .mono(type: model.monoType, id: model.id),
-                        onModerate: onModerate
-                    )
+                        ChogumiCommentFloorView(
+                            thread: floor.thread,
+                            contentKeyPrefix: keyPrefix,
+                            floorNumber: floor.number,
+                            allowedReactions: [],
+                            expansionStore: floorExpansionStore,
+                            container: model.container,
+                            onOpenUser: { userKey in
+                                navigation.onOpenUser(userKey)
+                            },
+                            onRoute: dispatchRoute,
+                            onOpenExternalURL: { url in
+                                openURL(url)
+                            },
+                            onReply: { item in
+                                let author = userDisplayNameOf(
+                                    username: item.creatorUsername,
+                                    nickname: item.creatorNickname,
+                                    uid: item.creatorId
+                                )
+                                let label: String
+                                if item.id != floor.thread.anchor.id,
+                                   let replyIndex = floor.thread.replies.firstIndex(where: { $0.id == item.id }) {
+                                    label = "#\(String(floor.number))-\(String(replyIndex + 1))"
+                                } else {
+                                    label = "#\(String(floor.number))"
+                                }
+                                let snippet = CommentFloorQuotePresentation.sanitizedExcerpt(
+                                    from: item.content,
+                                    maxLength: 64
+                                )
+                                onSelectReplySource?(nil)
+                                model.activeReplyTarget = .floor(
+                                    postId: item.id,
+                                    replyToId: floor.thread.anchor.id,
+                                    floorLabel: label,
+                                    authorName: author,
+                                    rawQuoteContent: item.content,
+                                    excerpt: snippet
+                                )
+                            },
+                            onToggleReaction: nil,
+                            onShowReactionUsers: onShowReactionUsers,
+                            webURL: { item in
+                                BgmWeb.floorURL(
+                                    surface: .mono(type: model.monoType, id: model.id),
+                                    postId: item.id,
+                                    isPost: false
+                                ).flatMap(URL.init(string:))
+                            },
+                            surface: .mono(type: model.monoType, id: model.id),
+                            onModerate: onModerate
+                        )
+                    }
+                    .id(floor.thread.anchor.id)
                 }
             }
 

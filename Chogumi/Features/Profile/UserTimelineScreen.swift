@@ -156,6 +156,15 @@ struct UserTimelineScreen: View {
         .task(id: userKey) {
             model.startIfNeeded()
         }
+        .onChange(of: container.isLoginPresentationRequested) { _, isRequested in
+            guard isRequested else { return }
+            if model.isDetailPresented {
+                model.closeDetail()
+            }
+            if model.isStatusComposerPresented {
+                model.dismissStatusComposer()
+            }
+        }
         .onChange(of: container.sessionState) { _, _ in
             detailSheetSourceID = nil
             statusComposerSourceID = nil

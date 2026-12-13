@@ -12,7 +12,9 @@ Rules:
   `accessibilityReduceMotion` conditional branch or inline ternary (not merely declared in the file).
 - T5: Forbid calling `.matchedTransitionSource(` / `.chogumiZoomSource(` /
   `.chogumiSheetZoomSource(` / `.chogumiCardZoomSource(` AFTER `.subjectPosterContextMenu(` /
-  `.subjectCollectionContextMenu(` on the same view chain.
+  `.subjectCollectionContextMenu(` on the same view chain, and forbid attaching
+  `.subjectCollectionContextMenu(` / `.subjectPosterContextMenu(` to a transparent-title
+  `.chogumiCardZoomTouchScope(` container or a layout stack enclosing `.chogumiCardZoomPosterAnchor(`.
 - T6: Verify `ChogumiImageViewerViewController` keeps `.overFullScreen` (never `.fullScreen`
   and never UIKit `preferredTransition = .zoom`).
 - T7: Verify every production `ImageViewerRequest.subjectCover(` / `.portrait(` call passes
@@ -116,10 +118,17 @@ ELSE_ONLY_RE = re.compile(r"^\s*else\s*$")
 LAZY_CONTAINER_RE = re.compile(r"\b(LazyVStack|LazyVGrid)\b")
 CONTENT_CLOSURE_LABEL_RE = re.compile(r"\bcontent\s*:\s*\{")
 
-# T5: zoom source modifier chained AFTER poster/collection or native context menu
+# T5: zoom source modifier chained AFTER poster/collection or native context menu,
+# and poster context menu platter isolation on transparent-title poster cards
 POSTER_CONTEXT_MENU_RE = re.compile(
     r"\.(?:subjectPosterContextMenu|subjectCollectionContextMenu|contextMenu)\s*(?:\(|\{)"
 )
+SUBJECT_POSTER_CONTEXT_MENU_RE = re.compile(
+    r"\.(?:subjectPosterContextMenu|subjectCollectionContextMenu)\s*\("
+)
+CARD_ZOOM_TOUCH_SCOPE_CALL_RE = re.compile(r"\.chogumiCardZoomTouchScope\s*\(")
+CARD_ZOOM_POSTER_ANCHOR_CALL_RE = re.compile(r"\.chogumiCardZoomPosterAnchor\s*\(")
+LAYOUT_STACK_HEAD_RE = re.compile(r"\b(VStack|HStack|ZStack)\s*(?:\([^)]*\))?\s*$")
 CHAIN_MEMBER_RE = re.compile(r"\.\s*([A-Za-z_][A-Za-z0-9_]*)")
 LABELED_CLOSURE_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*:\s*\{")
 ZOOM_SOURCE_MODIFIERS = frozenset(
@@ -167,7 +176,20 @@ ROUTE_ZOOM_POLLUTION_RE = re.compile(
     r"\b(?:zoomSource|sourceID|ChogumiTransitionSourceID)\b"
 )
 CARD_ZOOM_SOURCE_CALL_RE = re.compile(r"\.(?:chogumiCardZoomSource|chogumiCardZoomPosterAnchor)\s*\(")
+CARD_ZOOM_SOURCE_ONLY_RE = re.compile(r"\.chogumiCardZoomSource\s*\(")
 CARD_ZOOM_TOUCH_PROBE_CALL_RE = re.compile(r"\.(?:chogumiCardZoomSource|chogumiCardZoomTouchScope)\s*\(")
+TACTILE_KEY_BUTTON_STYLE_RE = re.compile(r"\bChogumiTactileKeyButtonStyle\b")
+TRANSPARENT_TITLE_POSTER_CARD_FILES = frozenset(
+    {
+        "Chogumi/Features/Profile/UserCollectionsScreen.swift",
+        "Chogumi/Features/Progress/ProgressPosterGridView.swift",
+        "Chogumi/Features/Search/SearchGlobalResultsStageView.swift",
+        "Chogumi/Features/Shared/SSOTFeatureHelpers.swift",
+        "Chogumi/Features/Today/TodayToWatchSectionView.swift",
+        "Chogumi/Features/Today/TodayScheduleTimelineView.swift",
+        "Chogumi/Features/Today/TodayShelvesView.swift",
+    }
+)
 BUTTON_CALL_RE = re.compile(r"\bButton\b")
 CARD_ZOOM_SOURCE_DEFAULT_BG_RE = re.compile(
     r"\bfunc\s+chogumiCardZoomSource\s*\([^)]*\bbackground\s*:\s*Color\??\s*=\s*([^,)\n]+)"
@@ -223,6 +245,7 @@ EXPECTED_CARD_ZOOM_FILES: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "Chogumi/Features/Explore/ExploreWorksShelfViews.swift": (
         (r"\.chogumiCardZoomSource\s*\(", "`.chogumiCardZoomSource(...)` on Explore work cards"),
+        (r"\.chogumiCardZoomPosterAnchor\s*\(", "`.chogumiCardZoomPosterAnchor(...)` on Explore transparent-footer posters"),
         (r"\.chogumiCardZoomTouchScope\s*\(", "`.chogumiCardZoomTouchScope(...)` on Explore transparent-footer poster cards"),
     ),
     "Chogumi/Features/Search/SearchGlobalResultsStageView.swift": (
@@ -230,7 +253,8 @@ EXPECTED_CARD_ZOOM_FILES: dict[str, tuple[tuple[str, str], ...]] = {
         (r"\.chogumiCardZoomTouchScope\s*\(", "`.chogumiCardZoomTouchScope(...)` on `SearchSubjectGridCell`"),
     ),
     "Chogumi/Features/Profile/UserCollectionsScreen.swift": (
-        (r"\.chogumiCardZoomSource\s*\(", "`.chogumiCardZoomSource(...)` on `UserCollectionsScreen` cards"),
+        (r"\.chogumiCardZoomPosterAnchor\s*\(", "`.chogumiCardZoomPosterAnchor(...)` on `UserCollectionsScreen` poster"),
+        (r"\.chogumiCardZoomTouchScope\s*\(", "`.chogumiCardZoomTouchScope(...)` on `UserCollectionsScreen` card"),
     ),
     "Chogumi/Features/SubjectDetail/SubjectOverviewRailsView.swift": (
         (r"\.chogumiCardZoomSource\s*\(", "`.chogumiCardZoomSource(...)` on `SubjectOverviewRailsView` cards"),
@@ -810,12 +834,13 @@ def _unwrap_parens(expr: str) -> str:
     return s
 
 
-def _extract_receiver_chain(
+def _extract_receiver_chain_with_span(
     masked: str, dot_pos: int
-) -> tuple[str | None, str, list[tuple[str, str]]]:
+) -> tuple[str | None, str, list[tuple[str, str]], int | None]:
     cursor = dot_pos
     head_ident: str | None = None
     head_args = ""
+    head_start: int | None = None
     modifiers: list[tuple[str, str]] = []
 
     while True:
@@ -823,7 +848,7 @@ def _extract_receiver_chain(
         while cursor > 0 and masked[cursor - 1] == "}":
             open_brace = _find_matching_back(masked, cursor - 1, "{", "}")
             if open_brace is None:
-                return head_ident, head_args, modifiers
+                return head_ident, head_args, modifiers, head_start
             cursor = _skip_ws_back(masked, open_brace)
             if cursor > 0 and masked[cursor - 1] == ":":
                 lbl = _read_ident_back(masked, _skip_ws_back(masked, cursor - 1))
@@ -856,9 +881,72 @@ def _extract_receiver_chain(
             continue
         head_ident = ident_name
         head_args = call_args
+        head_start = ident_start
         break
 
+    return head_ident, head_args, modifiers, head_start
+
+
+def _extract_receiver_chain(
+    masked: str, dot_pos: int
+) -> tuple[str | None, str, list[tuple[str, str]]]:
+    head_ident, head_args, modifiers, _ = _extract_receiver_chain_with_span(masked, dot_pos)
     return head_ident, head_args, modifiers
+
+
+def check_t5_transparent_title_context_menu_isolation(rel: str, text: str) -> list[str]:
+    violations: list[str] = []
+    prod_masked = mask_swift(strip_debug_blocks(text))
+
+    for cm_match in SUBJECT_POSTER_CONTEXT_MENU_RE.finditer(prod_masked):
+        cm_pos = cm_match.start()
+        cm_line = _line_no(prod_masked, cm_pos)
+        _, _, modifiers, head_start = _extract_receiver_chain_with_span(prod_masked, cm_pos)
+        modifier_names = {name for name, _ in modifiers}
+
+        if "chogumiCardZoomTouchScope" in modifier_names:
+            violations.append(
+                f"{rel}:{cm_line}: [T5] forbidden `.subjectCollectionContextMenu(` / `.subjectPosterContextMenu(` "
+                "chained on the same view as `.chogumiCardZoomTouchScope(`; attach the context menu strictly "
+                "to the inner opaque `SubjectPoster` button so transparent title regions never enter the lifted platter"
+            )
+            continue
+
+        if head_start is None:
+            continue
+
+        receiver_slice = prod_masked[head_start:cm_pos]
+        if CARD_ZOOM_TOUCH_SCOPE_CALL_RE.search(receiver_slice):
+            violations.append(
+                f"{rel}:{cm_line}: [T5] forbidden `.subjectCollectionContextMenu(` / `.subjectPosterContextMenu(` "
+                "wrapping a container with `.chogumiCardZoomTouchScope(`; move the context menu onto the inner "
+                "opaque `SubjectPoster` button to avoid transparent platter shadow bleed"
+            )
+            continue
+
+        anchor_matches = list(CARD_ZOOM_POSTER_ANCHOR_CALL_RE.finditer(receiver_slice))
+        if not anchor_matches:
+            continue
+
+        receiver_blocks = _collect_brace_blocks(receiver_slice)
+        for anchor_match in anchor_matches:
+            enclosing = _enclosing_blocks(receiver_blocks, anchor_match.start())
+            enclosing_stack: str | None = None
+            for open_idx, _ in enclosing:
+                _, header = _block_header(receiver_slice, open_idx)
+                stack_match = LAYOUT_STACK_HEAD_RE.search(header)
+                if stack_match is not None:
+                    enclosing_stack = stack_match.group(1)
+                    break
+            if enclosing_stack is not None:
+                violations.append(
+                    f"{rel}:{cm_line}: [T5] forbidden `.subjectCollectionContextMenu(` / `.subjectPosterContextMenu(` "
+                    f"wrapping `{enclosing_stack}` around `.chogumiCardZoomPosterAnchor(`; scope the context menu "
+                    "to the opaque `SubjectPoster` button so unbacked title siblings stay outside the lifted platter"
+                )
+                break
+
+    return violations
 
 
 def check_t8_card_zoom_contract(rel: str, text: str) -> list[str]:
@@ -1039,6 +1127,22 @@ def check_t8_card_zoom_contract(rel: str, text: str) -> list[str]:
                     f"{rel}:{td_line}: [T8] `TouchDownRecognizer` must set `{desc}` so scroll views, "
                     "wheel pagers, buttons, and context menus remain 100% unaffected"
                 )
+
+    # 6. Transparent-title poster card files must use split anchor + touch scope with `.buttonStyle(.plain)`.
+    if rel in TRANSPARENT_TITLE_POSTER_CARD_FILES:
+        for src_match in CARD_ZOOM_SOURCE_ONLY_RE.finditer(prod_masked):
+            line = _line_no(prod_masked, src_match.start())
+            violations.append(
+                f"{rel}:{line}: [T8] forbidden `.chogumiCardZoomSource(` in transparent-title poster file `{rel}`; "
+                "split into inner `.chogumiCardZoomPosterAnchor(...)` on `SubjectPoster` and outer "
+                "`.chogumiCardZoomTouchScope(...)`"
+            )
+        for tactile_match in TACTILE_KEY_BUTTON_STYLE_RE.finditer(prod_masked):
+            line = _line_no(prod_masked, tactile_match.start())
+            violations.append(
+                f"{rel}:{line}: [T8] forbidden `ChogumiTactileKeyButtonStyle` in transparent-title poster file "
+                f"`{rel}`; use `.buttonStyle(.plain)` so press scaling never interferes with zoom or context menu lifting"
+            )
 
     return violations
 
@@ -1306,6 +1410,7 @@ def check_source_file(rel: str, text: str) -> list[str]:
     violations.extend(check_t3_matched_source_clip_shape(rel, masked))
     violations.extend(check_t4_matched_geometry_effect(rel, masked, blocks))
     violations.extend(check_t5_zoom_source_after_context_menu(rel, masked))
+    violations.extend(check_t5_transparent_title_context_menu_isolation(rel, text))
     violations.extend(check_t6_image_viewer_presentation(rel, text))
     violations.extend(check_t7_image_viewer_request_source_wiring(rel, text))
     violations.extend(check_t8_card_zoom_contract(rel, text))

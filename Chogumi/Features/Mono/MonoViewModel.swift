@@ -120,9 +120,16 @@ final class MonoViewModel {
 
     private(set) var relationsList = PagedList<MonoRelationBo>(isLoading: true)
     private(set) var indexesList = PagedList<IndexBo>(isLoading: true)
-    private(set) var commentsLoad: Load<[CommentThreadBo]> = .pending
+    private(set) var commentsLoad: Load<[CommentThreadBo]> = .pending {
+        didSet { refreshCommentReading() }
+    }
     private(set) var isRefreshingComments = false
-    private(set) var blockedUsers: BlockedUsers?
+    private(set) var blockedUsers: BlockedUsers? {
+        didSet { refreshCommentReading() }
+    }
+    /// 经绝交名单过滤并保留真实楼层编号的缓存楼层读模型，供全应用唯一楼层组件消费。
+    private(set) var commentReading: FloorReading = FloorReading(firstIsPost: false)
+    @ObservationIgnored private var commentReadingCache = FloorReadingCache(firstIsPost: false)
     private(set) var collectionMarks = CollectionMarks()
 
     // MARK: 二级半屏与编辑器弹窗状态
@@ -234,6 +241,7 @@ final class MonoViewModel {
         self.collectionMarks = collectionMarks
         self.isPreviewFixture = true
         self.previewFeaturesOverride = features
+        refreshCommentReading()
     }
     #endif
 
@@ -373,12 +381,17 @@ final class MonoViewModel {
         commentsLoad.shownUnder(blocked: blockedUsers)
     }
 
-    /// 经绝交名单过滤并保留真实楼层编号的楼层读模型，供全应用唯一楼层组件消费。
-    var commentReading: FloorReading {
-        MonoPresentation.commentReading(
-            threads: commentsLoad.valueOrNil ?? [],
+    private func refreshCommentReading() {
+        let threads = commentsLoad.valueOrNil ?? []
+        if commentReadingCache.update(
+            threads: threads,
+            opCreatorId: nil,
+            sort: .floor,
+            opOnly: false,
             blocked: blockedUsers
-        )
+        ) {
+            commentReading = commentReadingCache.reading
+        }
     }
 
     // MARK: 生命周期与并发拉取

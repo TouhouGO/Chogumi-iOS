@@ -14,7 +14,7 @@ private enum SubjectPosterBadgeCardMetrics {
 
 /// 跨作品详情、单行本、系列、推荐与角色/人物参与作品复用的唯一 `3:4` 竖版海报卡：
 /// - 统一经 `SubjectPoster` + `ChogumiCoverBadgeOverlay` 同心裁切左上角关系/职位徽标、右上角语义收藏圆标与右下角强门控评分角标；
-/// - 外层挂载全应用唯一 `.subjectCollectionContextMenu(...)` 快捷五态标记与撤销菜单。
+/// - 仅在包裹不透明 `SubjectPoster` 的海报按钮外侧挂载全应用唯一 `.subjectCollectionContextMenu(...)`，外层容器承载 `.chogumiCardZoomTouchScope(...)`，避免下方透明标题区卷入长按浮起底板。
 struct SubjectPosterBadgeCard: View {
     let subjectId: Int
     let subjectType: SubjectType
@@ -127,8 +127,13 @@ struct SubjectPosterBadgeCard: View {
         let effectiveFeatures = features ?? container.resolvedFeatures
         let trimmedBadge = badgeText?.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        Button(action: onTap) {
-            VStack(alignment: .leading, spacing: ChogumiSpacing.xs) {
+        let posterAccessibilityLabel = buildPosterAccessibilityLabel(
+            trimmedBadge: trimmedBadge,
+            features: effectiveFeatures
+        )
+
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onTap) {
                 SubjectPoster(
                     rawURL: rawCoverURL,
                     quality: coverQuality,
@@ -176,34 +181,68 @@ struct SubjectPosterBadgeCard: View {
                     .allowsHitTesting(false)
                 }
                 .chogumiCardZoomPosterAnchor(cornerRadius: ChogumiRadius.md)
+                .contentShape(ChogumiCornerShape(radius: ChogumiRadius.md))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: posterAccessibilityLabel))
+            .subjectCollectionContextMenu(
+                subjectId: subjectId,
+                subjectType: subjectType,
+                currentCollectionType: collectionType,
+                hasPendingMark: hasPendingMark,
+                origin: origin,
+                cornerRadius: ChogumiRadius.md,
+                showsOpenDetail: !isCurrentSubject,
+                container: container,
+                onOpenDetail: onTap,
+                onEditCollection: onEditCollection
+            )
 
+            Button(action: onTap) {
                 Text(verbatim: title)
                     .font(ChogumiTypography.badge)
                     .foregroundStyle(isCurrentSubject ? ChogumiColors.accent : ChogumiColors.inkPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, ChogumiSpacing.xs)
+                    .contentShape(.rect)
             }
-            .frame(width: cardWidth)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
+        .frame(width: cardWidth)
         .chogumiCardZoomTouchScope(
             target: (isCurrentSubject || !enablesCardZoom) ? nil : .subject(id: subjectId),
             surface: zoomSurface
         )
-        .subjectCollectionContextMenu(
-            subjectId: subjectId,
-            subjectType: subjectType,
-            currentCollectionType: collectionType,
-            hasPendingMark: hasPendingMark,
-            origin: origin,
-            cornerRadius: ChogumiRadius.md,
-            showsOpenDetail: !isCurrentSubject,
-            container: container,
-            onOpenDetail: onTap,
-            onEditCollection: onEditCollection
-        )
+    }
+
+    private func buildPosterAccessibilityLabel(
+        trimmedBadge: String?,
+        features: AppFeatures
+    ) -> String {
+        var parts = [title]
+        if let trimmedBadge, !trimmedBadge.isEmpty {
+            parts.append(trimmedBadge)
+        }
+        if let collectionType, collectionType != .unknown {
+            let statusLabel = collectionType.displayLabel(for: subjectType)
+            parts.append(hasPendingMark ? "\(statusLabel)，待提交" : statusLabel)
+        }
+        if let resolvedScore = ChogumiCoverScoreBadge.resolvedBadge(
+            score: ratingScore ?? 0,
+            rank: ratingRank ?? 0,
+            features: features
+        ) {
+            switch resolvedScore {
+            case .score(let value):
+                parts.append("评分 \(value)")
+            case .rank(let value):
+                parts.append("排名 \(value)")
+            }
+        }
+        return parts.joined(separator: "，")
     }
 }
 

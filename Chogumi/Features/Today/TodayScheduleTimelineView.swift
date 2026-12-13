@@ -202,8 +202,8 @@ private struct SchedulePosterCardView: View {
     let onEditSubject: (SubjectBo) -> Void
 
     var body: some View {
-        Button(action: openSubject) {
-            VStack(alignment: .leading, spacing: ScheduleMetrics.titleTopSpacing) {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: openSubject) {
                 SubjectPoster(
                     rawURL: item.subject.coverURL,
                     quality: coverQuality,
@@ -235,33 +235,39 @@ private struct SchedulePosterCardView: View {
                     height: ChogumiControlMetrics.schedulePosterHeight
                 )
                 .chogumiCardZoomPosterAnchor(cornerRadius: ChogumiRadius.md)
+                .contentShape(ChogumiCornerShape(radius: ChogumiRadius.md))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: accessibilitySummary))
+            .subjectCollectionContextMenu(
+                subjectId: item.subject.id,
+                subjectType: item.subject.type,
+                currentCollectionType: currentCollectionType,
+                origin: markOrigin,
+                cornerRadius: ChogumiRadius.md,
+                container: container,
+                router: router,
+                onOpenDetail: openSubject,
+                onEditCollection: editCollection
+            )
 
+            Button(action: openSubject) {
                 Text(verbatim: item.subject.displayName)
                     .font(ChogumiTypography.meta)
                     .foregroundStyle(ChogumiColors.inkPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, ScheduleMetrics.titleTopSpacing)
+                    .contentShape(.rect)
             }
-            .frame(width: ChogumiControlMetrics.schedulePosterWidth, alignment: .leading)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: accessibilitySummary))
+        .frame(width: ChogumiControlMetrics.schedulePosterWidth, alignment: .leading)
         .chogumiCardZoomTouchScope(
             target: .subject(id: item.subject.id),
             surface: "today.schedule.\(dayWord)"
-        )
-        .subjectCollectionContextMenu(
-            subjectId: item.subject.id,
-            subjectType: item.subject.type,
-            currentCollectionType: currentCollectionType,
-            origin: markOrigin,
-            cornerRadius: ChogumiRadius.md,
-            container: container,
-            router: router,
-            onOpenDetail: openSubject,
-            onEditCollection: editCollection
         )
     }
 

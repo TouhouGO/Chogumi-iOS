@@ -127,7 +127,8 @@ class CheckProfileSuiteTests(unittest.TestCase):
         self.assertTrue(any(".hiddenFailure(of:" in h for h in col_hits), col_hits)
         self.assertTrue(any("Pager<" in h for h in col_hits), col_hits)
         self.assertTrue(any("ChogumiCoverScoreBadge(" in h for h in col_hits), col_hits)
-        self.assertTrue(any(".chogumiCardZoomSource(" in h for h in col_hits), col_hits)
+        self.assertTrue(any(".chogumiCardZoomPosterAnchor(" in h for h in col_hits), col_hits)
+        self.assertTrue(any(".chogumiCardZoomTouchScope(" in h for h in col_hits), col_hits)
         self.assertTrue(any(".subjectCollectionContextMenu(" in h for h in col_hits), col_hits)
         self.assertTrue(any("ProfileMonoCollectionsGrid(" in h for h in col_hits), col_hits)
         self.assertTrue(any("PageStateScrollStage(" in h for h in col_hits), col_hits)
@@ -310,6 +311,28 @@ class CheckProfileSuiteTests(unittest.TestCase):
             with self.subTest(file=rel):
                 hits = check_file_content(f"Chogumi/Features/Profile/{rel}", "struct Empty {}")
                 self.assertTrue(any("ProfileMonoCollectionsGrid(" in h for h in hits))
+
+    def test_collections_screen_forbids_outer_zoom_source_and_tactile_button_style(self) -> None:
+        bad = """
+        struct UserCollectionsScreen: View {
+            var body: some View {
+                Button(action: openSubject) {
+                    VStack {
+                        SubjectPoster(rawURL: nil)
+                        Text(verbatim: "日常")
+                    }
+                }
+                .buttonStyle(ChogumiTactileKeyButtonStyle())
+                .chogumiCardZoomSource(target: .subject(id: 1), surface: "userCollections.own.anime", cornerRadius: ChogumiRadius.md)
+                .subjectCollectionContextMenu(subjectId: 1)
+            }
+        }
+        """
+        hits = check_file_content("Chogumi/Features/Profile/UserCollectionsScreen.swift", bad)
+        self.assertTrue(any("forbidden pattern" in h and "chogumiCardZoomSource" in h for h in hits), hits)
+        self.assertTrue(any("forbidden pattern" in h and "ChogumiTactileKeyButtonStyle" in h for h in hits), hits)
+        self.assertTrue(any(".chogumiCardZoomPosterAnchor(" in h for h in hits), hits)
+        self.assertTrue(any(".chogumiCardZoomTouchScope(" in h for h in hits), hits)
 
     def test_real_profile_suite_passes_zero_violations(self) -> None:
         self.assertEqual(run(), [])

@@ -77,8 +77,8 @@ private struct ProgressPosterGridCellView: View {
 
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
-            Button(action: onOpenSubject) {
-                VStack(alignment: .leading, spacing: ProgressLayoutMetrics.gridCellItemSpacing) {
+            VStack(alignment: .leading, spacing: 0) {
+                Button(action: onOpenSubject) {
                     SubjectPoster(
                         rawURL: item.subject?.coverURL,
                         quality: coverQuality,
@@ -86,25 +86,45 @@ private struct ProgressPosterGridCellView: View {
                         aspectRatio: ProgressLayoutMetrics.posterAspectRatio
                     )
                     .chogumiCardZoomPosterAnchor(cornerRadius: ProgressLayoutMetrics.gridPosterCornerRadius)
-
-                    if let slimBar = presentation.slimBar {
-                        ProgressGridSlimBarView(model: slimBar)
-                            .padding(.top, ChogumiSpacing.xxs)
-                    }
-
-                    Text(verbatim: presentation.title)
-                        .font(ChogumiTypography.badge)
-                        .foregroundStyle(ChogumiColors.inkPrimary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.top, ChogumiSpacing.xxs)
-
-                    ProgressGridBottomLeadingView(presentation: presentation)
+                    .contentShape(ChogumiCornerShape(radius: ProgressLayoutMetrics.gridPosterCornerRadius))
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(.rect)
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: posterAccessibilityLabel))
+                .subjectCollectionContextMenu(
+                    subjectId: presentation.subjectId,
+                    subjectType: presentation.resolvedSubjectType,
+                    currentCollectionType: currentCollectionType,
+                    origin: markOrigin,
+                    cornerRadius: ProgressLayoutMetrics.gridPosterCornerRadius,
+                    container: container,
+                    router: router,
+                    onOpenDetail: onOpenSubject,
+                    onEditCollection: onEditCollection
+                )
+
+                Button(action: onOpenSubject) {
+                    VStack(alignment: .leading, spacing: ProgressLayoutMetrics.gridCellItemSpacing) {
+                        if let slimBar = presentation.slimBar {
+                            ProgressGridSlimBarView(model: slimBar)
+                                .padding(.top, ChogumiSpacing.xxs)
+                        }
+
+                        Text(verbatim: presentation.title)
+                            .font(ChogumiTypography.badge)
+                            .foregroundStyle(ChogumiColors.inkPrimary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, ChogumiSpacing.xxs)
+
+                        ProgressGridBottomLeadingView(presentation: presentation)
+                    }
+                    .padding(.top, ProgressLayoutMetrics.gridCellItemSpacing)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
             .chogumiCardZoomTouchScope(
                 target: .subject(id: presentation.subjectId),
                 surface: "progress.grid.\(currentCollectionType.rawValue)"
@@ -129,17 +149,15 @@ private struct ProgressPosterGridCellView: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .subjectCollectionContextMenu(
-            subjectId: presentation.subjectId,
-            subjectType: presentation.resolvedSubjectType,
-            currentCollectionType: currentCollectionType,
-            origin: markOrigin,
-            cornerRadius: ProgressLayoutMetrics.gridPosterCornerRadius,
-            container: container,
-            router: router,
-            onOpenDetail: onOpenSubject,
-            onEditCollection: onEditCollection
-        )
+    }
+
+    private var posterAccessibilityLabel: String {
+        if !presentation.isCountLoading,
+           let leading = presentation.bottomLeading,
+           !leading.text.isEmpty {
+            return "\(presentation.title)，\(leading.text)"
+        }
+        return presentation.title
     }
 }
 

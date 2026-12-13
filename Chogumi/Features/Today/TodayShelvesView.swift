@@ -64,8 +64,8 @@ private struct TodayDoingMiniCardView: View {
         let typeLabel = item.subjectType.displayName
         let subjectTitle = item.subject?.displayName ?? typeLabel
 
-        Button(action: openSubject) {
-            VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: openSubject) {
                 SubjectPoster(
                     rawURL: item.subject?.coverURL,
                     quality: coverQuality,
@@ -76,32 +76,38 @@ private struct TodayDoingMiniCardView: View {
                     height: ShelvesMetrics.doingMiniPosterSize.height
                 )
                 .chogumiCardZoomPosterAnchor(cornerRadius: ChogumiRadius.sm)
+                .contentShape(ChogumiCornerShape(radius: ChogumiRadius.sm))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: "\(subjectTitle)，\(typeLabel)"))
+            .subjectCollectionContextMenu(
+                subjectId: item.subjectId,
+                subjectType: item.subjectType,
+                currentCollectionType: currentCollectionType,
+                origin: markOrigin,
+                cornerRadius: ChogumiRadius.sm,
+                container: container,
+                router: router,
+                onOpenDetail: openSubject,
+                onEditCollection: editCollection
+            )
 
+            Button(action: openSubject) {
                 Text(verbatim: typeLabel)
                     .font(ChogumiTypography.meta)
                     .foregroundStyle(ChogumiColors.inkSecondary)
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, ChogumiSpacing.xxs)
+                    .contentShape(.rect)
             }
-            .frame(width: ShelvesMetrics.doingMiniPosterSize.width, alignment: .leading)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: "\(subjectTitle)，\(typeLabel)"))
+        .frame(width: ShelvesMetrics.doingMiniPosterSize.width, alignment: .leading)
         .chogumiCardZoomTouchScope(
             target: .subject(id: item.subjectId),
             surface: "today.alsoDoing"
-        )
-        .subjectCollectionContextMenu(
-            subjectId: item.subjectId,
-            subjectType: item.subjectType,
-            currentCollectionType: currentCollectionType,
-            origin: markOrigin,
-            cornerRadius: ChogumiRadius.sm,
-            container: container,
-            router: router,
-            onOpenDetail: openSubject,
-            onEditCollection: editCollection
         )
     }
 
@@ -200,8 +206,8 @@ private struct TodayFriendSubjectCardView: View {
     var body: some View {
         let subject = presentation.group.subject
 
-        Button(action: openSubject) {
-            VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: openSubject) {
                 SubjectPoster(
                     rawURL: subject.coverURL,
                     quality: coverQuality,
@@ -233,39 +239,47 @@ private struct TodayFriendSubjectCardView: View {
                     height: ChogumiControlMetrics.friendCardPosterHeight
                 )
                 .chogumiCardZoomPosterAnchor(cornerRadius: ChogumiRadius.md)
-
-                Text(verbatim: presentation.title)
-                    .font(ChogumiTypography.cardTitle)
-                    .foregroundStyle(ChogumiColors.inkPrimary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.top, ShelvesMetrics.friendTitleTopSpacing)
-
-                Text(verbatim: presentation.subtitle)
-                    .font(ChogumiTypography.meta.monospacedDigit())
-                    .foregroundStyle(ChogumiColors.inkSecondary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(ChogumiCornerShape(radius: ChogumiRadius.md))
             }
-            .frame(width: ChogumiControlMetrics.friendCardPosterWidth, alignment: .leading)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: "\(presentation.title)，\(presentation.subtitle)"))
+            .subjectCollectionContextMenu(
+                subjectId: subject.id,
+                subjectType: subject.type,
+                currentCollectionType: currentCollectionType,
+                origin: markOrigin,
+                cornerRadius: ChogumiRadius.md,
+                container: container,
+                router: router,
+                onOpenDetail: openSubject,
+                onEditCollection: editCollection
+            )
+
+            Button(action: openSubject) {
+                VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
+                    Text(verbatim: presentation.title)
+                        .font(ChogumiTypography.cardTitle)
+                        .foregroundStyle(ChogumiColors.inkPrimary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, ShelvesMetrics.friendTitleTopSpacing)
+
+                    Text(verbatim: presentation.subtitle)
+                        .font(ChogumiTypography.meta.monospacedDigit())
+                        .foregroundStyle(ChogumiColors.inkSecondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.top, ChogumiSpacing.xxs)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: "\(presentation.title)，\(presentation.subtitle)"))
+        .frame(width: ChogumiControlMetrics.friendCardPosterWidth, alignment: .leading)
         .chogumiCardZoomTouchScope(
             target: .subject(id: subject.id),
             surface: "today.friends"
-        )
-        .subjectCollectionContextMenu(
-            subjectId: subject.id,
-            subjectType: subject.type,
-            currentCollectionType: currentCollectionType,
-            origin: markOrigin,
-            cornerRadius: ChogumiRadius.md,
-            container: container,
-            router: router,
-            onOpenDetail: openSubject,
-            onEditCollection: editCollection
         )
     }
 

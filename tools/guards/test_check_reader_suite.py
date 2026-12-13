@@ -98,7 +98,10 @@ class CheckReaderSuiteTests(unittest.TestCase):
             public init(isExpanded: Bool = true) {}
         }
         public final class ReaderReplyComposerStore {}
-        public struct ReaderFloorAnchorState {}
+        public struct ReaderFloorAnchorState {
+            public mutating func consumePendingPositiveGrowth(generation: UInt64) -> Bool { false }
+            public mutating func handleContentHeightChanged(_ newHeight: CGFloat, previousHeight: CGFloat? = nil, nowNanos: UInt64) {}
+        }
         public final class ReaderFloorAnchorController {}
         public struct ReaderDraftPersistenceGate {}
         public enum IndexEntryPictureMode {}
@@ -381,6 +384,212 @@ class CheckReaderSuiteTests(unittest.TestCase):
         self.assertIn("composer.hasUnsentDraft", joined_dock)
         self.assertIn("func chogumiReplyComposerSheet(", joined_dock)
         self.assertIn("struct ReplyDockComposerSheetContent", joined_dock)
+
+    def test_guards_previous_height_forwarding_across_all_five_reader_screens(self) -> None:
+        missing_previous = """
+        struct DummyReader {
+            func onChangeHeight(nextHeight: Int, proxy: ScrollViewProxy) {
+                floorAnchorController.handleContentHeightChanged(CGFloat(nextHeight), proxy: proxy)
+            }
+        }
+        """
+        valid_previous = """
+        struct DummyReader {
+            func onChangeHeight(oldHeight: Int, nextHeight: Int, proxy: ScrollViewProxy) {
+                floorAnchorController.handleContentHeightChanged(
+                    CGFloat(nextHeight),
+                    previousHeight: CGFloat(oldHeight),
+                    proxy: proxy
+                )
+            }
+        }
+        """
+        for rel in (
+            "Chogumi/Features/Reader/TopicScreen.swift",
+            "Chogumi/Features/Reader/BlogScreen.swift",
+            "Chogumi/Features/Reader/IndexScreen.swift",
+            "Chogumi/Features/SubjectDetail/EpisodeDiscussionSheet.swift",
+            "Chogumi/Features/Community/TimelineDetailSheetView.swift",
+        ):
+            bad_hits = check_file_content(rel, missing_previous)
+            self.assertTrue(
+                any("previousHeight:" in h for h in bad_hits),
+                (rel, bad_hits),
+            )
+            ok_hits = check_file_content(rel, valid_previous)
+            self.assertFalse(
+                any("previousHeight:" in h for h in ok_hits),
+                (rel, ok_hits),
+            )
+
+    def test_guards_reader_anchor_followup_absorption_ordering(self) -> None:
+        bad_exec = """
+        public struct ReaderReplyComposerState { public init(isExpanded: Bool = false) {} }
+        public final class ReaderReplyComposerStore {}
+        public struct ReaderFloorAnchorState {
+            public mutating func consumePendingPositiveGrowth(generation: UInt64) -> Bool { false }
+            public mutating func handleContentHeightChanged(_ newHeight: CGFloat, previousHeight: CGFloat? = nil, nowNanos: UInt64) {}
+        }
+        public final class ReaderFloorAnchorController {
+            private func execute(_ action: ReaderFloorAnchorAction) {
+                let grew = self.state.markScrollActionCompleted(generation: 1, nowNanos: 0)
+                if grew {
+                    self.performNonAnimatedScroll(proxy: proxy, id: id, anchor: anchor)
+                }
+                self.scheduleSettleExpirationCheck(generation: 1)
+            }
+        }
+        public struct ReaderDraftPersistenceGate {}
+        public enum IndexEntryPictureMode {}
+        public struct ChogumiBinarySlidingSwitch {}
+        public enum IndexDetailsPresentation {
+            public static func showsCollectControl(for details: IndexDetailsBo?) -> Bool { false }
+        }
+        """
+        hits = check_file_content("Packages/ChogumiKit/Sources/ChogumiUI/ReaderPresentation.swift", bad_exec)
+        self.assertTrue(any("consumePendingPositiveGrowth(" in h for h in hits), hits)
+        self.assertTrue(any("after `markScrollActionCompleted`" in h for h in hits), hits)
+
+    def test_guards_index_sort_filter_cancel_enumerated_foreach_and_episode_view_draft_isolation(self) -> None:
+        bad_index = """
+        struct IndexScreen {
+            var body: some View {
+                List {
+                    ForEach(Array(reading.floors.enumerated()), id: \\.element.thread.anchor.id) { _, _ in
+                        EmptyView()
+                    }
+                }
+            }
+        }
+        """
+        index_hits = check_file_content("Chogumi/Features/Reader/IndexScreen.swift", bad_index)
+        joined_index = "\n".join(index_hits)
+        self.assertIn("reading\\.floors\\.enumerated", joined_index)
+        self.assertIn("model.commentSort", joined_index)
+        self.assertIn("model.commentCreatorOnly", joined_index)
+
+        good_index_cancel = """
+        struct IndexScreen {
+            var body: some View {
+                EmptyView()
+                    .onChange(of: model.commentSort) { _, _ in
+                        floorAnchorController.cancel()
+                    }
+                    .onChange(of: model.commentCreatorOnly) { _, _ in
+                        floorAnchorController.cancel()
+                    }
+            }
+        }
+        """
+        good_index_hits = check_file_content("Chogumi/Features/Reader/IndexScreen.swift", good_index_cancel)
+        self.assertFalse(any("model.commentSort" in h for h in good_index_hits), good_index_hits)
+        self.assertFalse(any("model.commentCreatorOnly" in h for h in good_index_hits), good_index_hits)
+
+        bad_episode_view = """
+        final class EpisodeDiscussionModel {
+            var composerText: String {
+                get { composerStore.text }
+                set { composerStore.text = newValue }
+            }
+        }
+        struct EpisodeThreadContentView: View {
+            var body: some View {
+                Text(model.composerStore.text)
+            }
+        }
+        """
+        ep_bad_hits = check_file_content(
+            "Chogumi/Features/SubjectDetail/EpisodeDiscussionSheet.swift",
+            bad_episode_view,
+        )
+        self.assertTrue(any("EpisodeThreadContentView" in h and "composerStore.text" in h for h in ep_bad_hits), ep_bad_hits)
+
+        bad_episode_view_alias = """
+        struct EpisodeThreadContentView: View {
+            var body: some View {
+                Text(model.composerText)
+            }
+        }
+        """
+        ep_alias_hits = check_file_content(
+            "Chogumi/Features/SubjectDetail/EpisodeDiscussionSheet.swift",
+            bad_episode_view_alias,
+        )
+        self.assertTrue(any("EpisodeThreadContentView" in h and "composerText" in h for h in ep_alias_hits), ep_alias_hits)
+
+        good_episode_split = """
+        final class EpisodeDiscussionModel {
+            var composerText: String {
+                get { composerStore.text }
+                set { composerStore.text = newValue }
+            }
+        }
+        struct EpisodeThreadContentView: View {
+            var body: some View {
+                EmptyView()
+            }
+        }
+        """
+        ep_good_hits = check_file_content(
+            "Chogumi/Features/SubjectDetail/EpisodeDiscussionSheet.swift",
+            good_episode_split,
+        )
+        self.assertFalse(any("must never read `composerStore.text`" in h for h in ep_good_hits), ep_good_hits)
+
+    def test_guards_mono_and_subject_community_constant_rows_cache_and_keyboard_isolation(self) -> None:
+        bad_mono_vm = """
+        final class MonoViewModel {
+            var commentReading: FloorReading {
+                MonoPresentation.commentReading(threads: [], blocked: nil)
+            }
+        }
+        """
+        vm_hits = check_file_content("Chogumi/Features/Mono/MonoViewModel.swift", bad_mono_vm)
+        joined_vm = "\n".join(vm_hits)
+        self.assertIn("FloorReadingCache(", joined_vm)
+        self.assertIn("MonoPresentation\\.commentReading", joined_vm)
+
+        bad_mono_screen = """
+        struct MonoScreen {
+            var body: some View {
+                ScrollView { EmptyView() }
+                    .scrollDismissesKeyboard(.interactively)
+            }
+        }
+        """
+        ms_hits = check_file_content("Chogumi/Features/Mono/MonoScreen.swift", bad_mono_screen)
+        joined_ms = "\n".join(ms_hits)
+        self.assertIn(".ignoresSafeArea(.keyboard, edges: .bottom)", joined_ms)
+        self.assertIn("scrollDismissesKeyboard", joined_ms)
+
+        bad_mono_comments = """
+        struct MonoCommentsSectionView {
+            func list() {
+                ForEach(Array(displayed.enumerated()), id: \\.element.thread.anchor.id) { _, _ in
+                    EmptyView()
+                }
+            }
+        }
+        """
+        mc_hits = check_file_content("Chogumi/Features/Mono/MonoSecondaryViewsAndSheets.swift", bad_mono_comments)
+        joined_mc = "\n".join(mc_hits)
+        self.assertIn("ForEach(displayed,", joined_mc)
+        self.assertIn("enumerated", joined_mc)
+
+        bad_subject_comm = """
+        struct SubjectCommunitySectionView {
+            var body: some View {
+                ForEach(Array(commentsList.items.enumerated()), id: \\.element.anchor.id) { _, _ in
+                    EmptyView()
+                }
+            }
+        }
+        """
+        sc_hits = check_file_content(
+            "Chogumi/Features/SubjectDetail/SubjectCommunitySectionView.swift",
+            bad_subject_comm,
+        )
+        self.assertTrue(any("commentsList\\.items\\.enumerated" in h for h in sc_hits), sc_hits)
 
 
 if __name__ == "__main__":

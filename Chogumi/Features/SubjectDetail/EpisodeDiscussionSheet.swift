@@ -792,6 +792,7 @@ struct EpisodeThreadContentView: View {
                 if previousMetrics.contentHeightRounded != nextMetrics.contentHeightRounded {
                     floorAnchorController.handleContentHeightChanged(
                         CGFloat(nextMetrics.contentHeightRounded),
+                        previousHeight: CGFloat(previousMetrics.contentHeightRounded),
                         proxy: proxy
                     )
                 }
