@@ -63,6 +63,10 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("static func maskBackdropSlots(", "BBCodeParagraphView inline smiley rows must compute unified contiguous maskBackdropSlots per maskIndex span"),
         ("private struct BBCodeInlineFlowRoleKey: LayoutValueKey", "BBCodeInlineFlowLayout must fuse contiguous masked text and smileys via BBCodeInlineFlowRoleKey backdrop spans"),
         ("BBCodeMaskMetrics.intraMaskBlockSpacing", "BBCodeBlocksStackView must apply tight intraMaskBlockSpacing between adjacent blocks sharing the same maskIndex"),
+        ("kCTTrackingAttributeName", "BBCodeInlineLineBreaker must apply kCTTrackingAttributeName to match SwiftUI .tracking(...) without overriding font kerning tables"),
+        ("static func layoutBlocks(", "BBCodeInlineLineBreaker must coalesce contiguous pure-text runs in mixed-smiley paragraphs via layoutBlocks instead of hard-slicing pure-text lines into VStack rows"),
+        ("BBCodeInlineLineBreaker.layoutBlocks(", "BBCodeParagraphView must render mixed-smiley paragraphs through coalesced layoutBlocks"),
+        ("internal enum BBCodeInlineFlowPlanner", "BBCodeInlineFlowLayout must wrap overflowing smiley-line tokens via BBCodeInlineFlowPlanner so tokens never clip past bounds.maxX"),
     ],
     "Packages/ChogumiKit/Sources/ChogumiUI/SVGRasterizer.swift": [
         ("public struct SVGDocumentMetadata:", "SVG sniffing and intrinsic dimension parsing must live in SVGRasterizer.swift"),
@@ -212,6 +216,18 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (
             re.compile(r"\bsurfaceRaised\b"),
             "BBCodeSmileyView revealed masks must share unified row maskRevealedBackground instead of isolated surfaceRaised boxes",
+        ),
+        (
+            re.compile(r"\bkCTKernAttributeName\b"),
+            "BBCodeInlineLineBreaker must never use kCTKernAttributeName (overrides GPOS/CJK punctuation kerning); use kCTTrackingAttributeName",
+        ),
+        (
+            re.compile(r"\ballowsLineWrapping\s*=\s*!lineMaxWidth\.isFinite\b"),
+            "BBCodeParagraphView must never disable BBCodeInlineFlowLayout overflow wrapping when width is finite",
+        ),
+        (
+            re.compile(r"\ballowsWrapping\s*:\s*false\b"),
+            "BBCodeInlineFlowLayout must keep overflow wrapping enabled to prevent right-edge token clipping",
         ),
     ],
     "Chogumi/Features/Reader/TopicScreen.swift": [

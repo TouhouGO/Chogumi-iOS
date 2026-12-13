@@ -269,10 +269,11 @@ struct TimelineEntryBodyView: View {
         .accessibilityAction(named: Text(verbatim: "查看动态详情")) {
             onOpenDetail()
         }
+        // 无框动态行本身零内边距（外层由群组/个人时间线提供留白），不施加圆角裁切以免切掉左下贴贴图标或齐边封面角。
         .chogumiZoomSource(
             id: zoomSourceID,
             in: zoomNamespace,
-            cornerRadius: ChogumiRadius.md
+            cornerRadius: nil
         )
         .contextMenu {
             Button {

@@ -135,6 +135,129 @@ public enum ChogumiWheelSwipeMath {
     }
 }
 
+/// 水平轴向锁定拖拽策略（无副作用纯算法，供滚轮舞台与页内横向浮雕画廊共享并直接覆盖单测）。
+public enum ChogumiHorizontalPanPolicy {
+    /// 判定在给定触点横坐标下，页内横向手势是否应接收该触点（避让左边缘 `<= 28pt` 侧栏滑出区）。
+    public nonisolated static func shouldReceiveTouch(
+        isEnabled: Bool,
+        locationX: CGFloat,
+        edgeWidth: CGFloat = ChogumiControlMetrics.screenEdgeSwipeWidth
+    ) -> Bool {
+        ChogumiEdgeSwipePolicy.shouldReceiveContentHorizontalTouch(
+            isEnabled: isEnabled,
+            locationX: locationX,
+            edgeWidth: edgeWidth
+        )
+    }
+
+    /// 判定当前手势位移/瞬时速度是否满足横向主轴显著占优（`dx > dy * 1.25` 且 `dx > 0`），
+    /// 确保纵向滚动与 `.refreshable` 下拉刷新当帧放行。
+    public nonisolated static func shouldBegin(
+        isEnabled: Bool,
+        velocity: CGPoint,
+        translation: CGPoint,
+        dominanceRatio: CGFloat = ChogumiWheelSwipeMetrics.horizontalDominanceRatio
+    ) -> Bool {
+        guard isEnabled,
+              velocity.x.isFinite, velocity.y.isFinite,
+              translation.x.isFinite, translation.y.isFinite,
+              dominanceRatio.isFinite, dominanceRatio > 0 else {
+            return false
+        }
+        let hasVelocity = abs(velocity.x) > 1 || abs(velocity.y) > 1
+        let dx = hasVelocity ? abs(velocity.x) : abs(translation.x)
+        let dy = hasVelocity ? abs(velocity.y) : abs(translation.y)
+        return dx > 0 && dx > dy * dominanceRatio
+    }
+
+    /// 判定外部 `UIScrollView` 拖动手势是否应等待当前水平轴向手势失败后再启动：
+    /// 仅阻塞纵向滚动容器（非横向可滚动 `UIScrollView`），放行横向滚动条与非滚动手势。
+    public nonisolated static func shouldRequireFailureOfVerticalScroll(
+        isEnabled: Bool,
+        contentWidth: CGFloat,
+        boundsWidth: CGFloat
+    ) -> Bool {
+        guard isEnabled, contentWidth.isFinite, boundsWidth.isFinite else {
+            return false
+        }
+        let isHorizontallyScrollable = contentWidth > boundsWidth + 1
+        return !isHorizontallyScrollable
+    }
+}
+
+/// 页内循环横向画廊（如探索页影院浮雕画廊）的跟手位移钳制、切卡决策与循环索引纯算法。
+public enum ChogumiHorizontalCarouselSwipeMath {
+    /// 影院画廊卡片保持挂载的 `abs(effectiveDelta)` 上限。
+    public nonisolated static let visibilityDeltaLimit: CGFloat = 1.85
+    /// 单次跟手拖移允许偏离中心的最大步幅倍数（严格小于 `1.75` 渐隐阈值与 `1.85` 卸载上限，确保拖拽任意距离都不会令当前卡消失）。
+    public nonisolated static let maxDragStepMultiple: CGFloat = 1.25
+
+    /// 钳制横向跟手位移，确保 `abs(dragOffsetX / stepOffset) <= maxStepMultiple` 并在减弱动态效果下归零。
+    public nonisolated static func clampedDragOffsetX(
+        _ rawTranslationX: CGFloat,
+        stepOffset: CGFloat,
+        itemCount: Int,
+        reduceMotion: Bool,
+        maxStepMultiple: CGFloat = maxDragStepMultiple
+    ) -> CGFloat {
+        guard !reduceMotion,
+              itemCount > 1,
+              rawTranslationX.isFinite,
+              stepOffset.isFinite, stepOffset > 0,
+              maxStepMultiple.isFinite, maxStepMultiple > 0 else {
+            return 0
+        }
+        let maxOffset = stepOffset * maxStepMultiple
+        return min(max(rawTranslationX, -maxOffset), maxOffset)
+    }
+
+    /// 根据松手位移、瞬时速度与取消状态解析切卡步长（左滑 `+1`、右滑 `-1`、取消或回弹 `0`）。
+    public nonisolated static func resolveStepDelta(
+        translationX: CGFloat,
+        velocityX: CGFloat,
+        commitDistance: CGFloat,
+        commitVelocity: CGFloat,
+        itemCount: Int,
+        isCancelled: Bool,
+        reverseCancelSlack: CGFloat = ChogumiWheelSwipeMetrics.reverseCancelSlack
+    ) -> Int {
+        guard !isCancelled,
+              itemCount > 1,
+              translationX.isFinite,
+              velocityX.isFinite,
+              commitDistance.isFinite, commitDistance > 0,
+              commitVelocity.isFinite, commitVelocity > 0,
+              reverseCancelSlack.isFinite, reverseCancelSlack >= 0 else {
+            return 0
+        }
+        if velocityX <= -commitVelocity {
+            return translationX > reverseCancelSlack ? 0 : 1
+        }
+        if velocityX >= commitVelocity {
+            return translationX < -reverseCancelSlack ? 0 : -1
+        }
+        if translationX <= -commitDistance {
+            return 1
+        }
+        if translationX >= commitDistance {
+            return -1
+        }
+        return 0
+    }
+
+    /// 计算循环画廊推进 `stepDelta` 后的安全索引。
+    public nonisolated static func steppedIndex(
+        from currentIndex: Int,
+        by stepDelta: Int,
+        count: Int
+    ) -> Int {
+        guard count > 0 else { return 0 }
+        let normalizedCurrent = min(max(0, currentIndex), count - 1)
+        let remainder = (normalizedCurrent + stepDelta) % count
+        return remainder >= 0 ? remainder : remainder + count
+    }
+}
+
 /// 仅沿水平边界裁切相邻离屏页，纵向允许滚入顶栏软边缘虚化与底部悬浮底栏下方。
 private struct ChogumiHorizontalBoundsClipShape: Shape {
     nonisolated func path(in rect: CGRect) -> Path {
@@ -623,7 +746,7 @@ private struct ChogumiHorizontalWheelPanGesture: UIGestureRecognizerRepresentabl
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
             guard let view = gestureRecognizer.view else { return false }
             let location = touch.location(in: view)
-            guard ChogumiEdgeSwipePolicy.shouldReceiveContentHorizontalTouch(
+            guard ChogumiHorizontalPanPolicy.shouldReceiveTouch(
                 isEnabled: isEnabled,
                 locationX: location.x
             ) else {
@@ -657,13 +780,12 @@ private struct ChogumiHorizontalWheelPanGesture: UIGestureRecognizerRepresentabl
         }
 
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard isEnabled, let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
-            let velocity = pan.velocity(in: pan.view)
-            let translation = pan.translation(in: pan.view)
-            let hasVelocity = abs(velocity.x) > 1 || abs(velocity.y) > 1
-            let dx = hasVelocity ? abs(velocity.x) : abs(translation.x)
-            let dy = hasVelocity ? abs(velocity.y) : abs(translation.y)
-            return dx > dy * ChogumiWheelSwipeMetrics.horizontalDominanceRatio
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            return ChogumiHorizontalPanPolicy.shouldBegin(
+                isEnabled: isEnabled,
+                velocity: pan.velocity(in: pan.view),
+                translation: pan.translation(in: pan.view)
+            )
         }
 
         func gestureRecognizer(
@@ -674,8 +796,11 @@ private struct ChogumiHorizontalWheelPanGesture: UIGestureRecognizerRepresentabl
                   otherGestureRecognizer === scrollView.panGestureRecognizer else {
                 return false
             }
-            let isHorizontallyScrollable = scrollView.contentSize.width > scrollView.bounds.width + 1
-            return !isHorizontallyScrollable
+            return ChogumiHorizontalPanPolicy.shouldRequireFailureOfVerticalScroll(
+                isEnabled: isEnabled,
+                contentWidth: scrollView.contentSize.width,
+                boundsWidth: scrollView.bounds.width
+            )
         }
     }
 }
@@ -733,7 +858,129 @@ private struct ChogumiWheelSwipeExclusionHost: UIViewRepresentable {
 }
 #endif
 
+#if os(iOS)
+/// 页内水平轴向锁定拖拽的 UIKit 手势桥接（供 `.chogumiWheelSwipeExcluded()` 区域内的影院浮雕画廊等横向舞台共用）：
+/// - 经 `ChogumiHorizontalPanPolicy.shouldReceiveTouch` 保留左边缘 `<= 28pt` 给侧栏滑出，但不排斥 `ChogumiWheelSwipeExclusionMarkerView`；
+/// - 经 `ChogumiHorizontalPanPolicy.shouldBegin` 要求横向占优（`dx > dy * 1.25` 且 `dx > 0`），纵向滚动与 `.refreshable` 下拉刷新当帧放行；
+/// - 水平拖曳成立后经 `shouldBeRequiredToFailBy` 阻断纵向 `UIScrollView` 联动，并借 `cancelsTouchesInView = true` 抑制子按钮误触；
+/// - 轻点与长按不进入 `.began`，子按钮点击、`.chogumiCardZoomSource` 压栈缩放与 `.subjectCollectionContextMenu` 长按菜单零延迟响应；
+/// - `.cancelled`/`.failed` 恒回调 `isCancelled = true`，确保拖拽位移绝不滞留。
+struct ChogumiAxisLockedHorizontalPanGesture: UIGestureRecognizerRepresentable {
+    let isEnabled: Bool
+    let onBegan: (@MainActor () -> Void)?
+    let onChanged: @MainActor (CGFloat) -> Void
+    let onEnded: @MainActor (CGFloat, CGFloat, Bool) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator {
+        Coordinator(isEnabled: isEnabled)
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let recognizer = UIPanGestureRecognizer()
+        recognizer.maximumNumberOfTouches = 1
+        recognizer.delaysTouchesBegan = false
+        recognizer.cancelsTouchesInView = true
+        recognizer.delegate = context.coordinator
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        context.coordinator.isEnabled = isEnabled
+        recognizer.isEnabled = isEnabled
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
+        let coordinateView = recognizer.view?.window ?? recognizer.view
+        let translationX = recognizer.translation(in: coordinateView).x
+        let velocityX = recognizer.velocity(in: coordinateView).x
+
+        switch recognizer.state {
+        case .began:
+            onBegan?()
+            onChanged(translationX)
+
+        case .changed:
+            onChanged(translationX)
+
+        case .ended:
+            onEnded(translationX, velocityX, false)
+
+        case .cancelled, .failed:
+            onEnded(translationX, velocityX, true)
+
+        default:
+            break
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var isEnabled: Bool
+
+        init(isEnabled: Bool) {
+            self.isEnabled = isEnabled
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard let view = gestureRecognizer.view else { return false }
+            let coordinateView = view.window ?? view
+            let locationX = touch.location(in: coordinateView).x
+            return ChogumiHorizontalPanPolicy.shouldReceiveTouch(
+                isEnabled: isEnabled,
+                locationX: locationX
+            )
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return false }
+            let coordinateView = pan.view?.window ?? pan.view
+            return ChogumiHorizontalPanPolicy.shouldBegin(
+                isEnabled: isEnabled,
+                velocity: pan.velocity(in: coordinateView),
+                translation: pan.translation(in: coordinateView)
+            )
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            guard let scrollView = otherGestureRecognizer.view as? UIScrollView,
+                  otherGestureRecognizer === scrollView.panGestureRecognizer else {
+                return false
+            }
+            return ChogumiHorizontalPanPolicy.shouldRequireFailureOfVerticalScroll(
+                isEnabled: isEnabled,
+                contentWidth: scrollView.contentSize.width,
+                boundsWidth: scrollView.bounds.width
+            )
+        }
+    }
+}
+#endif
+
 public extension View {
+    /// 挂载水平轴向锁定的页内拖拽手势（基于 UIKit `UIPanGestureRecognizer` 桥接，覆盖子按钮且不排斥 `.chogumiWheelSwipeExcluded()`）。
+    func chogumiHorizontalPanGesture(
+        isEnabled: Bool = true,
+        onBegan: (@MainActor () -> Void)? = nil,
+        onChanged: @escaping @MainActor (CGFloat) -> Void,
+        onEnded: @escaping @MainActor (_ translationX: CGFloat, _ velocityX: CGFloat, _ isCancelled: Bool) -> Void
+    ) -> some View {
+        #if os(iOS)
+        gesture(
+            ChogumiAxisLockedHorizontalPanGesture(
+                isEnabled: isEnabled,
+                onBegan: onBegan,
+                onChanged: onChanged,
+                onEnded: onEnded
+            )
+        )
+        #else
+        self
+        #endif
+    }
+
     /// 声明该区域内部拥有独立水平交互（如影院浮雕画廊或年代药丸横轨），外层 `ChogumiWheelPagerStage` 触及该区域时自动退让不抢手势。
     func chogumiWheelSwipeExcluded() -> some View {
         #if canImport(UIKit)

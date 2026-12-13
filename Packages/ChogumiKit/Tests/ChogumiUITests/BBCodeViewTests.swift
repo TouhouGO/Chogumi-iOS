@@ -411,23 +411,36 @@ final class BBCodeViewTests: XCTestCase {
 
     @MainActor
     func testSmileyParagraphWrapsTextBesideSmileyAcrossVisualLines() {
-        func flattenText(from lines: [[BBCodeParagraphView.FlowToken]]) -> String {
-            lines.flatMap { $0 }.map { token -> String in
-                switch token {
-                case .smiley(let run, _):
-                    return run.fallbackText
-                case .inlineSegments(let segs):
-                    return segs.map { seg -> String in
-                        switch seg {
+        func flattenSegments(_ segments: [BBCodeInlineSegment]) -> String {
+            segments.map { seg -> String in
+                switch seg {
+                case .text(let run): return run.text
+                case .smiley(let run): return run.fallbackText
+                case .mask(let mask):
+                    return mask.items.map { item -> String in
+                        switch item {
                         case .text(let run): return run.text
                         case .smiley(let run): return run.fallbackText
-                        case .mask(let mask):
-                            return mask.items.map { item -> String in
-                                switch item {
-                                case .text(let run): return run.text
-                                case .smiley(let run): return run.fallbackText
-                                }
-                            }.joined()
+                        }
+                    }.joined()
+                }
+            }.joined()
+        }
+
+        func flattenText(from blocks: [BBCodeInlineLineBreaker.LayoutBlock]) -> String {
+            blocks.map { block -> String in
+                switch block {
+                case .blankLine:
+                    return "\n"
+                case .pureText(let segs, _):
+                    return flattenSegments(segs)
+                case .smileyLine(let tokens):
+                    return tokens.map { token -> String in
+                        switch token {
+                        case .smiley(let run, _):
+                            return run.fallbackText
+                        case .inlineSegments(let segs):
+                            return flattenSegments(segs)
                         }
                     }.joined()
                 }
@@ -436,39 +449,51 @@ final class BBCodeViewTests: XCTestCase {
 
         let fontContext = EnvironmentValues().fontResolutionContext
 
-        // 1. Smiley followed by a long sentence must fill remaining width beside the smiley and wrap onto subsequent lines.
+        // 1. Smiley followed by a long sentence must fill remaining width beside the smiley and coalesce trailing pure text.
         let leadingSource = "(bgm38) 这是一段非常非常长的中文句子用来验证表情之后紧跟长文本时能继续排满当前行再自然折到下一行。"
         let leadingSmileyDoc = BBCodeRenderDocument.build(from: leadingSource)
         guard case .paragraph(let leadingSegments) = leadingSmileyDoc.blocks.first else {
             return XCTFail("Expected paragraph block")
         }
-        let leadingLines = BBCodeInlineLineBreaker.layoutLines(
+        let leadingBlocks = BBCodeInlineLineBreaker.layoutBlocks(
             segments: leadingSegments,
             maxWidth: 180,
             textSize: .standard,
             fontContext: fontContext,
             isRenderableSmiley: { $0.normalizedCode != nil }
         )
-        XCTAssertGreaterThanOrEqual(leadingLines.count, 2, "Long sentence after smiley must break into multiple visual lines")
-        XCTAssertGreaterThanOrEqual(leadingLines.first?.count ?? 0, 2, "First line must contain both the smiley and trailing text fragment")
-        XCTAssertEqual(flattenText(from: leadingLines), leadingSource)
+        XCTAssertEqual(leadingBlocks.count, 2, "Smiley line plus coalesced pure-text tail should yield 2 layout blocks")
+        if case .smileyLine(let firstTokens) = leadingBlocks.first {
+            XCTAssertGreaterThanOrEqual(firstTokens.count, 2, "First line must contain both the smiley and trailing text fragment")
+        } else {
+            XCTFail("Expected leading .smileyLine block, got \(leadingBlocks)")
+        }
+        if case .pureText = leadingBlocks.last {
+        } else {
+            XCTFail("Expected trailing coalesced .pureText block, got \(leadingBlocks)")
+        }
+        XCTAssertEqual(flattenText(from: leadingBlocks), leadingSource)
 
-        // 2. Multiline prefix followed by a trailing smiley must break prefix across lines and keep the smiley on the last line beside the prefix tail.
+        // 2. Multiline prefix followed by a trailing smiley must coalesce prefix text and keep the smiley on the last line beside the prefix tail.
         let trailingSource = "这是一段足够折成多行的前置中文正文内容用来验证结尾表情不会单独被推到新行而是跟在末尾文字后面(bgm38)"
         let trailingSmileyDoc = BBCodeRenderDocument.build(from: trailingSource)
         guard case .paragraph(let trailingSegments) = trailingSmileyDoc.blocks.first else {
             return XCTFail("Expected paragraph block")
         }
-        let trailingLines = BBCodeInlineLineBreaker.layoutLines(
+        let trailingBlocks = BBCodeInlineLineBreaker.layoutBlocks(
             segments: trailingSegments,
             maxWidth: 180,
             textSize: .standard,
             fontContext: fontContext,
             isRenderableSmiley: { $0.normalizedCode != nil }
         )
-        XCTAssertGreaterThanOrEqual(trailingLines.count, 2, "Multiline prefix before trailing smiley must break across visual lines")
-        XCTAssertGreaterThanOrEqual(trailingLines.last?.count ?? 0, 2, "Last line must contain both prefix tail and trailing smiley")
-        XCTAssertEqual(flattenText(from: trailingLines), trailingSource)
+        XCTAssertEqual(trailingBlocks.count, 2, "Multiline pure-text prefix before trailing smiley should coalesce before smiley line")
+        if case .smileyLine(let lastTokens) = trailingBlocks.last {
+            XCTAssertGreaterThanOrEqual(lastTokens.count, 2, "Last line must contain both prefix tail and trailing smiley")
+        } else {
+            XCTFail("Expected trailing .smileyLine block, got \(trailingBlocks)")
+        }
+        XCTAssertEqual(flattenText(from: trailingBlocks), trailingSource)
 
         // 3. Emoji surrogate pairs & hidden [mask] containing a smiley wrap without dropping or corrupting characters.
         let maskedEmojiSource = "前缀😀🎉[mask]这是一段被遮罩且含表情的长剧透(bgm38)后续依然被遮罩的文字内容[/mask]尾巴🚀"
@@ -476,44 +501,56 @@ final class BBCodeViewTests: XCTestCase {
         guard case .paragraph(let maskedSegments) = maskedDoc.blocks.first else {
             return XCTFail("Expected masked paragraph block")
         }
-        let maskedLines = BBCodeInlineLineBreaker.layoutLines(
+        let maskedBlocks = BBCodeInlineLineBreaker.layoutBlocks(
             segments: maskedSegments,
             maxWidth: 160,
             textSize: .standard,
             fontContext: fontContext,
             isRenderableSmiley: { $0.normalizedCode != nil }
         )
-        XCTAssertGreaterThanOrEqual(maskedLines.count, 2)
+        XCTAssertGreaterThanOrEqual(maskedBlocks.count, 2)
         XCTAssertEqual(
-            flattenText(from: maskedLines),
+            flattenText(from: maskedBlocks),
             "前缀😀🎉这是一段被遮罩且含表情的长剧透(bgm38)后续依然被遮罩的文字内容尾巴🚀"
         )
     }
 
     @MainActor
     func testHiddenMaskPreservesExactTextAndLineWrappingGeometry() {
-        func lineStrings(_ lines: [[BBCodeParagraphView.FlowToken]]) -> [String] {
-            lines.map { line in
-                line.map { token -> String in
-                    switch token {
-                    case .smiley(let run, _):
-                        return run.fallbackText
-                    case .inlineSegments(let segs):
-                        return segs.map { seg -> String in
-                            switch seg {
-                            case .text(let run): return run.text
-                            case .smiley(let run): return run.fallbackText
-                            case .mask(let mask):
-                                return mask.items.map { item -> String in
-                                    switch item {
-                                    case .text(let run): return run.text
-                                    case .smiley(let run): return run.fallbackText
-                                    }
-                                }.joined()
-                            }
-                        }.joined()
-                    }
-                }.joined()
+        func flattenSegments(_ segments: [BBCodeInlineSegment]) -> String {
+            segments.map { seg -> String in
+                switch seg {
+                case .text(let run): return run.text
+                case .smiley(let run): return run.fallbackText
+                case .mask(let mask):
+                    return mask.items.map { item -> String in
+                        switch item {
+                        case .text(let run): return run.text
+                        case .smiley(let run): return run.fallbackText
+                        }
+                    }.joined()
+                }
+            }.joined()
+        }
+
+        func blockStrings(_ blocks: [BBCodeInlineLineBreaker.LayoutBlock]) -> [String] {
+            blocks.map { block in
+                switch block {
+                case .blankLine:
+                    return "blank"
+                case .pureText(let segs, _):
+                    return "pure:\(flattenSegments(segs))"
+                case .smileyLine(let tokens):
+                    let content = tokens.map { token -> String in
+                        switch token {
+                        case .smiley(let run, _):
+                            return run.fallbackText
+                        case .inlineSegments(let segs):
+                            return flattenSegments(segs)
+                        }
+                    }.joined()
+                    return "smiley:\(content)"
+                }
             }
         }
 
@@ -533,14 +570,14 @@ final class BBCodeViewTests: XCTestCase {
                 return XCTFail("Expected paragraph blocks")
             }
 
-            let maskedLines = BBCodeInlineLineBreaker.layoutLines(
+            let maskedBlocks = BBCodeInlineLineBreaker.layoutBlocks(
                 segments: maskedSegments,
                 maxWidth: 150,
                 textSize: .standard,
                 fontContext: fontContext,
                 isRenderableSmiley: { $0.normalizedCode != nil }
             )
-            let plainLines = BBCodeInlineLineBreaker.layoutLines(
+            let plainBlocks = BBCodeInlineLineBreaker.layoutBlocks(
                 segments: plainSegments,
                 maxWidth: 150,
                 textSize: .standard,
@@ -548,8 +585,8 @@ final class BBCodeViewTests: XCTestCase {
                 isRenderableSmiley: { $0.normalizedCode != nil }
             )
             XCTAssertEqual(
-                lineStrings(maskedLines),
-                lineStrings(plainLines),
+                blockStrings(maskedBlocks),
+                blockStrings(plainBlocks),
                 "Masked and unmasked text geometry must match identically for \(sample.0)"
             )
 
@@ -670,22 +707,22 @@ final class BBCodeViewTests: XCTestCase {
         XCTAssertGreaterThan(largeWidth, standardWidth + 4.0)
 
         let betweenWidth = (standardWidth + largeWidth) * 0.5
-        let standardLines = BBCodeInlineLineBreaker.layoutLines(
+        let standardBlocks = BBCodeInlineLineBreaker.layoutBlocks(
             segments: segments,
             maxWidth: betweenWidth,
             textSize: .standard,
             fontContext: context,
             isRenderableSmiley: { $0.normalizedCode != nil }
         )
-        let largeLines = BBCodeInlineLineBreaker.layoutLines(
+        let largeBlocks = BBCodeInlineLineBreaker.layoutBlocks(
             segments: segments,
             maxWidth: betweenWidth,
             textSize: .large,
             fontContext: context,
             isRenderableSmiley: { $0.normalizedCode != nil }
         )
-        XCTAssertEqual(standardLines.count, 1)
-        XCTAssertGreaterThanOrEqual(largeLines.count, 2)
+        XCTAssertEqual(standardBlocks.count, 1)
+        XCTAssertGreaterThanOrEqual(largeBlocks.count, 2)
     }
 
     @MainActor
@@ -697,7 +734,7 @@ final class BBCodeViewTests: XCTestCase {
         guard case .paragraph(let maskedSegments) = maskedDoc.blocks.first else {
             return XCTFail("Expected paragraph block")
         }
-        let maskedLines = BBCodeInlineLineBreaker.layoutLines(
+        let maskedBlocks = BBCodeInlineLineBreaker.layoutBlocks(
             segments: maskedSegments,
             maxWidth: 240,
             textSize: .standard,
@@ -705,18 +742,18 @@ final class BBCodeViewTests: XCTestCase {
             isRenderableSmiley: { $0.normalizedCode != nil }
         )
         XCTAssertEqual(
-            maskedLines.count,
+            maskedBlocks.count,
             3,
             "Explicit blank line inside [mask]A\\n\\nB[/mask](bgm38) must be preserved"
         )
-        XCTAssertTrue(maskedLines.indices.contains(1) && maskedLines[1].isEmpty)
+        XCTAssertTrue(maskedBlocks.indices.contains(1) && maskedBlocks[1] == .blankLine)
 
         // 2. 跨样式 run 的连续换行（[b]A\n[/b]\nB(bgm38)）及无界宽度路径同样保留空行。
         let crossRunDoc = BBCodeRenderDocument.build(from: "[b]A\n[/b]\nB(bgm38)")
         guard case .paragraph(let crossRunSegments) = crossRunDoc.blocks.first else {
             return XCTFail("Expected paragraph block")
         }
-        let crossRunBounded = BBCodeInlineLineBreaker.layoutLines(
+        let crossRunBounded = BBCodeInlineLineBreaker.layoutBlocks(
             segments: crossRunSegments,
             maxWidth: 240,
             textSize: .standard,
@@ -724,9 +761,9 @@ final class BBCodeViewTests: XCTestCase {
             isRenderableSmiley: { $0.normalizedCode != nil }
         )
         XCTAssertEqual(crossRunBounded.count, 3)
-        XCTAssertTrue(crossRunBounded.indices.contains(1) && crossRunBounded[1].isEmpty)
+        XCTAssertTrue(crossRunBounded.indices.contains(1) && crossRunBounded[1] == .blankLine)
 
-        let crossRunUnbounded = BBCodeInlineLineBreaker.layoutLines(
+        let crossRunUnbounded = BBCodeInlineLineBreaker.layoutBlocks(
             segments: crossRunSegments,
             maxWidth: .infinity,
             textSize: .standard,
@@ -734,7 +771,7 @@ final class BBCodeViewTests: XCTestCase {
             isRenderableSmiley: { $0.normalizedCode != nil }
         )
         XCTAssertEqual(crossRunUnbounded.count, 3)
-        XCTAssertTrue(crossRunUnbounded.indices.contains(1) && crossRunUnbounded[1].isEmpty)
+        XCTAssertTrue(crossRunUnbounded.indices.contains(1) && crossRunUnbounded[1] == .blankLine)
     }
 
     // MARK: - Whole-Line & Single-Intact-Image Collapse Projection
@@ -843,17 +880,45 @@ final class BBCodeViewTests: XCTestCase {
         guard case .paragraph(let smileySegments) = smileyDoc.blocks.first else {
             return XCTFail("Expected smiley paragraph")
         }
-        let allSmileyLines = BBCodeInlineLineBreaker.layoutLines(
+        let commentTracking = ChogumiReadingMetrics.bodyTracking(for: .comment)
+        let allSmileyBlocks = BBCodeInlineLineBreaker.layoutBlocks(
             segments: smileySegments,
             maxWidth: 320,
             textSize: .standard,
-            tracking: ChogumiReadingMetrics.bodyTracking(for: .comment),
+            tracking: commentTracking,
             fontContext: context,
             isRenderableSmiley: { $0.normalizedCode != nil }
         )
-        XCTAssertGreaterThan(allSmileyLines.count, 6)
-        let cappedSmileyLines = BBCodeInlineLineBreaker.truncatedLines(allSmileyLines, maxLines: 6)
-        XCTAssertEqual(cappedSmileyLines.count, 6)
+        XCTAssertGreaterThan(allSmileyBlocks.count, 6)
+        let cappedSmileyBlocks = BBCodeInlineLineBreaker.layoutBlocks(
+            segments: smileySegments,
+            maxWidth: 320,
+            textSize: .standard,
+            tracking: commentTracking,
+            maxLines: 6,
+            fontContext: context,
+            isRenderableSmiley: { $0.normalizedCode != nil }
+        )
+        let cappedLineBudget = cappedSmileyBlocks.reduce(0) { sum, block in
+            switch block {
+            case .blankLine, .smileyLine:
+                return sum + 1
+            case .pureText(let segs, let lineCap):
+                let measured = max(
+                    1,
+                    BBCodeInlineLineBreaker.visualLineCount(
+                        segments: segs,
+                        maxWidth: 320,
+                        textSize: .standard,
+                        tracking: commentTracking,
+                        fontContext: context,
+                        isRenderableSmiley: { _ in false }
+                    )
+                )
+                return sum + min(measured, lineCap ?? measured)
+            }
+        }
+        XCTAssertEqual(cappedLineBudget, 6)
 
         let smileyProjection = BBCodeCollapseProjector.project(
             document: smileyDoc,
@@ -2378,6 +2443,423 @@ final class BBCodeViewTests: XCTestCase {
         let bubbleRevealed = try renderBubble()
         XCTAssertEqual(bubbleHidden.width, bubbleRevealed.width)
         XCTAssertEqual(bubbleHidden.height, bubbleRevealed.height)
+    }
+
+    // MARK: - 混排表情纯文本尾段合并、CoreText Tracking 度量与防右缘溢出折行
+
+    @MainActor
+    func testMixedSmileyParagraphCoalescesPureTextTailUsesTrackingAndRespectsHardNewlines() throws {
+        func flattenSegments(_ segments: [BBCodeInlineSegment]) -> String {
+            segments.map { segment -> String in
+                switch segment {
+                case .text(let run):
+                    return run.text
+                case .smiley(let run):
+                    return run.fallbackText
+                case .mask(let mask):
+                    return mask.items.map { item -> String in
+                        switch item {
+                        case .text(let run): return run.text
+                        case .smiley(let run): return run.fallbackText
+                        }
+                    }.joined()
+                }
+            }.joined()
+        }
+
+        func flattenBlocks(_ blocks: [BBCodeInlineLineBreaker.LayoutBlock]) -> String {
+            blocks.map { block -> String in
+                switch block {
+                case .blankLine:
+                    return "\n"
+                case .pureText(let segs, _):
+                    return flattenSegments(segs)
+                case .smileyLine(let tokens):
+                    return tokens.map { token -> String in
+                        switch token {
+                        case .smiley(let run, _):
+                            return run.fallbackText
+                        case .inlineSegments(let segs):
+                            return flattenSegments(segs)
+                        }
+                    }.joined()
+                }
+            }.joined()
+        }
+
+        let context = EnvironmentValues().fontResolutionContext
+        let tracking = ChogumiReadingMetrics.bodyTracking(for: .comment)
+
+        // 1. CoreText 测量必须使用 kCTTrackingAttributeName（而非覆写字偶距表的 kCTKernAttributeName）。
+        let ctFont = BBCodeTypography.measurementCTFont(
+            for: BBCodeInlineStyle(),
+            textSize: .large,
+            in: context
+        )
+        let trackedAttrs = BBCodeInlineLineBreaker.measuredTextAttributes(font: ctFont, tracking: tracking)
+        let trackingValue = try XCTUnwrap(
+            trackedAttrs[NSAttributedString.Key(kCTTrackingAttributeName as String)] as? NSNumber
+        )
+        XCTAssertEqual(trackingValue.doubleValue, Double(tracking), accuracy: 1e-6)
+        XCTAssertNil(trackedAttrs[NSAttributedString.Key(kCTKernAttributeName as String)])
+
+        let zeroTrackedAttrs = BBCodeInlineLineBreaker.measuredTextAttributes(font: ctFont, tracking: 0)
+        XCTAssertNil(zeroTrackedAttrs[NSAttributedString.Key(kCTTrackingAttributeName as String)])
+        XCTAssertNil(zeroTrackedAttrs[NSAttributedString.Key(kCTKernAttributeName as String)])
+
+        // 2. 真实中英 + 大/小表情长段：表情所在行之后的长纯文本必须合并为单个 .pureText 块交由 TextKit 2 原生折行。
+        let floorText = "效率好高(musume_06)目前修改的地方用的挺顺手的，但是好像又有新bug了(bgm38)不知道为什么有时候回复话题页面打开后点击叉号退出后会不停留在点击回复的楼层，而是会跳到其他楼层。而且在这个帖子里面打字的时候会卡卡的顿顿的，不知道是不是字数太多的原因，弄了半天在别的帖子里面也没法复现。最后就是从通知里跳转的楼层不是回复的楼层而是不相关的楼层"
+        let floorDoc = BBCodeRenderDocument.build(from: floorText)
+        guard case .paragraph(let floorSegments) = floorDoc.blocks.first else {
+            return XCTFail("Expected single paragraph block for mixed smiley floor")
+        }
+
+        for textSize in [ReadingTextSize.small, .standard, .large] {
+            let blocks = BBCodeInlineLineBreaker.layoutBlocks(
+                segments: floorSegments,
+                maxWidth: 324,
+                textSize: textSize,
+                tracking: tracking,
+                fontContext: context,
+                isRenderableSmiley: { $0.normalizedCode != nil }
+            )
+
+            let smileyLineIndices = blocks.indices.filter { index in
+                if case .smileyLine(let tokens) = blocks[index] {
+                    XCTAssertTrue(
+                        tokens.contains {
+                            if case .smiley = $0 { return true }
+                            return false
+                        },
+                        "Every .smileyLine must contain at least one renderable smiley"
+                    )
+                    return true
+                }
+                return false
+            }
+            XCTAssertFalse(smileyLineIndices.isEmpty)
+            let lastSmileyIndex = try XCTUnwrap(smileyLineIndices.last)
+            let trailingBlocks = Array(blocks[(lastSmileyIndex + 1)...])
+            XCTAssertEqual(
+                trailingBlocks.count,
+                1,
+                "[\(textSize)] 表情行后的多行纯文本必须合并为单个原生 Text 块，禁止逐行硬切"
+            )
+            if case .pureText(let tailSegments, let tailMaxLines) = trailingBlocks.first {
+                XCTAssertNil(tailMaxLines)
+                let tailText = flattenSegments(tailSegments)
+                XCTAssertTrue(
+                    tailText.contains("不停留在点击回复的楼层，而是会跳到其他楼层。而且在这个帖子里面打字的时候会卡卡的顿顿的")
+                )
+                XCTAssertTrue(tailText.hasSuffix("而是不相关的楼层"))
+                XCTAssertFalse(tailText.contains("\n"))
+            } else {
+                XCTFail("[\(textSize)] Expected trailing .pureText block, got \(trailingBlocks)")
+            }
+            XCTAssertEqual(flattenBlocks(blocks), floorText)
+
+            // 折叠至 6 行时，表情行后同样保持单个携带剩余 lineLimit 的 .pureText 块。
+            let collapsedBlocks = BBCodeInlineLineBreaker.layoutBlocks(
+                segments: floorSegments,
+                maxWidth: 324,
+                textSize: textSize,
+                tracking: tracking,
+                maxLines: 6,
+                fontContext: context,
+                isRenderableSmiley: { $0.normalizedCode != nil }
+            )
+            let collapsedSmileyCount = collapsedBlocks.filter {
+                if case .smileyLine = $0 { return true }
+                return false
+            }.count
+            XCTAssertGreaterThanOrEqual(collapsedSmileyCount, 1)
+            XCTAssertLessThan(collapsedSmileyCount, 6)
+            if case .pureText(_, let tailCap) = collapsedBlocks.last {
+                XCTAssertEqual(tailCap, 6 - collapsedSmileyCount)
+            } else {
+                XCTFail("[\(textSize)] Expected collapsed trailing .pureText with remaining line cap")
+            }
+        }
+
+        // 3. 显式硬换行与空行在纯文本合并时必须完整保留。
+        let singleNewlineSource = "首行纯文本\n(bgm38) 后文很长很长很长很长很长很长用来验证尾段纯文本合并\n下一硬换行\n末行"
+        let singleNewlineDoc = BBCodeRenderDocument.build(from: singleNewlineSource)
+        guard case .paragraph(let singleNewlineSegments) = singleNewlineDoc.blocks.first else {
+            return XCTFail("Expected paragraph block")
+        }
+        let singleNewlineBlocks = BBCodeInlineLineBreaker.layoutBlocks(
+            segments: singleNewlineSegments,
+            maxWidth: 180,
+            textSize: .standard,
+            tracking: tracking,
+            fontContext: context,
+            isRenderableSmiley: { $0.normalizedCode != nil }
+        )
+        XCTAssertEqual(singleNewlineBlocks.count, 3)
+        if case .pureText(let leadSegs, _) = singleNewlineBlocks[0],
+           case .smileyLine = singleNewlineBlocks[1],
+           case .pureText(let tailSegs, _) = singleNewlineBlocks[2] {
+            XCTAssertEqual(flattenSegments(leadSegs), "首行纯文本")
+            XCTAssertTrue(flattenSegments(tailSegs).hasSuffix("\n下一硬换行\n末行"))
+        } else {
+            XCTFail("Expected [.pureText, .smileyLine, .pureText], got \(singleNewlineBlocks)")
+        }
+
+        let explicitBlankSegments: [BBCodeInlineSegment] = [
+            .text(BBCodeTextRun(text: "首行纯文本\n\n", style: BBCodeInlineStyle())),
+            .smiley(BBCodeSmileyRun(rawCode: "bgm38")),
+            .text(BBCodeTextRun(text: " 后文很长很长很长很长很长很长用来验证尾段纯文本合并\n下一硬换行\n\n末行", style: BBCodeInlineStyle())),
+        ]
+        let explicitBlankBlocks = BBCodeInlineLineBreaker.layoutBlocks(
+            segments: explicitBlankSegments,
+            maxWidth: 180,
+            textSize: .standard,
+            tracking: tracking,
+            fontContext: context,
+            isRenderableSmiley: { $0.normalizedCode != nil }
+        )
+        XCTAssertEqual(explicitBlankBlocks.count, 4)
+        if case .pureText(let leadSegs, _) = explicitBlankBlocks[0],
+           case .blankLine = explicitBlankBlocks[1],
+           case .smileyLine = explicitBlankBlocks[2],
+           case .pureText(let tailSegs, _) = explicitBlankBlocks[3] {
+            XCTAssertEqual(flattenSegments(leadSegs), "首行纯文本")
+            XCTAssertTrue(flattenSegments(tailSegs).hasSuffix("\n下一硬换行\n\n末行"))
+        } else {
+            XCTFail("Expected [.pureText, .blankLine, .smileyLine, .pureText], got \(explicitBlankBlocks)")
+        }
+
+        // 4. 表情前的多行纯文本前缀同样合并为单个 .pureText 块且字符零丢失。
+        let prefixSource = "这是一段足够折成多行的前置中文正文内容用来验证表情之前的多行纯文本也会合并为一个连续原生文本块再衔接结尾表情(bgm38)"
+        let prefixDoc = BBCodeRenderDocument.build(from: prefixSource)
+        guard case .paragraph(let prefixSegments) = prefixDoc.blocks.first else {
+            return XCTFail("Expected paragraph block")
+        }
+        let prefixBlocks = BBCodeInlineLineBreaker.layoutBlocks(
+            segments: prefixSegments,
+            maxWidth: 150,
+            textSize: .standard,
+            tracking: tracking,
+            fontContext: context,
+            isRenderableSmiley: { $0.normalizedCode != nil }
+        )
+        XCTAssertEqual(prefixBlocks.count, 2)
+        if case .pureText = prefixBlocks[0], case .smileyLine = prefixBlocks[1] {
+            XCTAssertEqual(flattenBlocks(prefixBlocks), prefixSource)
+        } else {
+            XCTFail("Expected coalesced [.pureText, .smileyLine], got \(prefixBlocks)")
+        }
+
+        // 5. 行内 [mask] 包裹混排表情与纯文本尾段时，分块结构与未遮罩正文完全一致。
+        let plainMaskSample = "效率好高(musume_06)目前修改的地方用的挺顺手的，但是好像又有新bug了(bgm38)不知道为什么有时候回复话题页面打开后点击叉号退出后会不停留在点击回复的楼层"
+        let maskedSample = "[mask]\(plainMaskSample)[/mask]"
+        let plainMaskDoc = BBCodeRenderDocument.build(from: plainMaskSample)
+        let maskedSampleDoc = BBCodeRenderDocument.build(from: maskedSample)
+        guard case .paragraph(let plainMaskSegs) = plainMaskDoc.blocks.first,
+              case .paragraph(let maskedSampleSegs) = maskedSampleDoc.blocks.first else {
+            return XCTFail("Expected paragraph blocks")
+        }
+        let plainBlocks = BBCodeInlineLineBreaker.layoutBlocks(
+            segments: plainMaskSegs,
+            maxWidth: 324,
+            textSize: .large,
+            tracking: tracking,
+            fontContext: context,
+            isRenderableSmiley: { $0.normalizedCode != nil }
+        )
+        let maskedBlocks = BBCodeInlineLineBreaker.layoutBlocks(
+            segments: maskedSampleSegs,
+            maxWidth: 324,
+            textSize: .large,
+            tracking: tracking,
+            fontContext: context,
+            isRenderableSmiley: { $0.normalizedCode != nil }
+        )
+        XCTAssertEqual(maskedBlocks.count, plainBlocks.count)
+        XCTAssertEqual(flattenBlocks(maskedBlocks), flattenBlocks(plainBlocks))
+    }
+
+    @MainActor
+    func testInlineFlowOverflowWrappingPreventsRightEdgeClippingAndAlignsMaskBackdropSlots() throws {
+        // 1. 确定性几何校验：超出剩余行宽的尾随文本 token 必须折至次子行，零右缘溢出，且每个遮罩子行都获得独立且精确对齐的遮罩带。
+        let maxWidth: CGFloat = 320
+        let overflowInputs: [BBCodeInlineFlowPlanner.ItemInput] = [
+            BBCodeInlineFlowPlanner.ItemInput(size: CGSize(width: 266, height: 24), maskIndex: 0),
+            BBCodeInlineFlowPlanner.ItemInput(size: CGSize(width: 30, height: 28), maskIndex: 0),
+            BBCodeInlineFlowPlanner.ItemInput(size: CGSize(width: 42, height: 24), maskIndex: 0),
+        ]
+        for alignment in [HorizontalAlignment.leading, .center, .trailing] {
+            let plan = BBCodeInlineFlowPlanner.layout(
+                items: overflowInputs,
+                maxWidth: maxWidth,
+                horizontalSpacing: 0,
+                lineSpacing: 6,
+                alignment: alignment,
+                expandsToFullWidth: true
+            )
+            XCTAssertEqual(plan.rowCount, 2, "Overflowing trailing token must wrap onto a second sub-row")
+            XCTAssertEqual(plan.placedItems.count, 3)
+            for placed in plan.placedItems {
+                XCTAssertGreaterThanOrEqual(placed.frame.minX, 0)
+                XCTAssertLessThanOrEqual(
+                    placed.frame.maxX,
+                    maxWidth + BBCodeInlineFlowPlanner.wrapTolerance,
+                    "No wrapped token may overflow past maxWidth"
+                )
+            }
+            let spans = try XCTUnwrap(plan.maskSpans[0])
+            XCTAssertEqual(spans.count, 2, "Wrapped masked line must emit one unified backdrop rect per sub-row")
+            XCTAssertEqual(spans[0], plan.placedItems[0].frame.union(plan.placedItems[1].frame))
+            XCTAssertEqual(spans[1], plan.placedItems[2].frame)
+            if alignment == .leading {
+                XCTAssertEqual(plan.placedItems[2].frame.minX, 0, accuracy: 0.01)
+                XCTAssertEqual(plan.placedItems[2].frame.minY, 34, accuracy: 0.01)
+            }
+        }
+
+        let maskedTokens: [BBCodeParagraphView.FlowToken] = [
+            .inlineSegments([.mask(BBCodeMaskRun(maskIndex: 0, items: [.text(BBCodeTextRun(text: "顺手的，但是好像又有新bug了", style: BBCodeInlineStyle()))]))]),
+            .smiley(BBCodeSmileyRun(rawCode: "bgm38"), maskIndex: 0),
+            .inlineSegments([.mask(BBCodeMaskRun(maskIndex: 0, items: [.text(BBCodeTextRun(text: "不知", style: BBCodeInlineStyle()))]))]),
+        ]
+        let backdropSlots = BBCodeParagraphView.maskBackdropSlots(for: maskedTokens)
+        XCTAssertEqual(
+            backdropSlots.filter { $0.maskIndex == 0 }.count,
+            3,
+            "maskBackdropSlots must reserve wrap-aware slots so every wrapped masked sub-row renders its backdrop"
+        )
+
+        // 2. 端到端像素校验：真实中英 + 大小表情长楼层与遮罩长段在未裁切宽画布内渲染，列宽右缘外必须 0px 零溢出，且剧透揭开前后 0px 零跳动。
+        let resolver = StubSmileyMediaResolver()
+        let greenPNG = try makeSolidColorPNGData(width: 48, height: 48, red: 0, green: 210, blue: 40)
+        let bluePNG = try makeSolidColorPNGData(width: 96, height: 96, red: 0, green: 80, blue: 255)
+        let decodedGreen = try XCTUnwrap(DecodedImage.decode(data: greenPNG, maxPixelSize: nil))
+        let decodedBlue = try XCTUnwrap(DecodedImage.decode(data: bluePNG, maxPixelSize: nil))
+        let largeBaseFont = BBCodeTypography.resolvedBasePointSize(
+            for: .large,
+            in: EnvironmentValues().fontResolutionContext
+        )
+
+        var cachedEntries: [(URL, Int?)] = []
+        for (code, decoded, rawData) in [
+            ("bgm38", decodedGreen, greenPNG),
+            ("musume_06", decodedBlue, bluePNG),
+        ] {
+            let run = BBCodeSmileyRun(rawCode: code)
+            let url = try XCTUnwrap(run.normalizedCode.flatMap { resolver.smileyURL(code: $0) })
+            let box = BBCodeSmileyMetrics.size(for: run.scale, widthRatio: run.widthRatio, baseFontSize: largeBaseFont)
+            let maxPx = Int(ceil(max(box.width, box.height) * 3))
+            let fp = SourceDataFingerprint.compute(rawData)
+            DecodedImageMemoryCache.shared.store(decoded, sourceFingerprint: fp, for: url, maxPixelSize: nil)
+            DecodedImageMemoryCache.shared.store(decoded, sourceFingerprint: fp, for: url, maxPixelSize: maxPx)
+            cachedEntries.append((url, nil))
+            cachedEntries.append((url, maxPx))
+        }
+        defer {
+            for (url, maxPx) in cachedEntries {
+                DecodedImageMemoryCache.shared.remove(for: url, maxPixelSize: maxPx)
+            }
+        }
+
+        func rgbaPixels(of image: CGImage) throws -> [UInt8] {
+            var buffer = [UInt8](repeating: 255, count: image.width * image.height * 4)
+            guard let ctx = CGContext(
+                data: &buffer,
+                width: image.width,
+                height: image.height,
+                bitsPerComponent: 8,
+                bytesPerRow: image.width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                throw NSError(domain: "BBCodeViewTests", code: 31)
+            }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return buffer
+        }
+
+        func countOverflowPixels(in image: CGImage, columnWidth: CGFloat, scale: CGFloat) throws -> Int {
+            let buffer = try rgbaPixels(of: image)
+            let gutterStartX = Int(ceil(columnWidth * scale)) + 2
+            guard gutterStartX < image.width else { return 0 }
+            var overflow = 0
+            for y in 0..<image.height {
+                for x in gutterStartX..<image.width {
+                    let off = (y * image.width + x) * 4
+                    let r = Int(buffer[off])
+                    let g = Int(buffer[off + 1])
+                    let b = Int(buffer[off + 2])
+                    if r < 245 || g < 245 || b < 245 {
+                        overflow += 1
+                    }
+                }
+            }
+            return overflow
+        }
+
+        let columnWidth: CGFloat = 326
+        let canvasWidth: CGFloat = columnWidth + 60
+        let scale: CGFloat = 2
+        let floorSource = "效率好高(musume_06)目前修改的地方用的挺顺手的，但是好像又有新bug了(bgm38)不知道为什么有时候回复话题页面打开后点击叉号退出后会不停留在点击回复的楼层，而是会跳到其他楼层。而且在这个帖子里面打字的时候会卡卡的顿顿的，不知道是不是字数太多的原因，弄了半天在别的帖子里面也没法复现。最后就是从通知里跳转的楼层不是回复的楼层而是不相关的楼层"
+
+        func renderUnclipped(source: String, key: String, maskStore: BBCodeMaskRevealStore) throws -> CGImage {
+            let host = HStack(alignment: .top, spacing: 0) {
+                BBCodeView(
+                    source: source,
+                    contentKey: key,
+                    textSize: .large,
+                    readingRole: .comment,
+                    foregroundColor: .black,
+                    measuredWidth: columnWidth,
+                    maskStore: maskStore
+                )
+                .environment(\.chogumiMediaURLResolver, resolver)
+                .environment(\.colorScheme, .light)
+                .frame(width: columnWidth, alignment: .leading)
+                Spacer(minLength: 0)
+            }
+            .frame(width: canvasWidth, alignment: .leading)
+            .background(Color.white)
+            let renderer = ImageRenderer(content: host)
+            renderer.scale = scale
+            return try XCTUnwrap(renderer.cgImage)
+        }
+
+        let floorImg = try renderUnclipped(source: floorSource, key: "mixed-wrap-floor", maskStore: BBCodeMaskRevealStore())
+        XCTAssertEqual(
+            try countOverflowPixels(in: floorImg, columnWidth: columnWidth, scale: scale),
+            0,
+            "混排大小表情与中英正文不得有任何像素溢出列宽右缘"
+        )
+
+        let maskedSource = "[mask]顺手的，但是好像又有新bug了(bgm38)不知道为什么有时候回复话题页面打开后点击叉号退出后会不停留在点击回复的楼层，而是会跳到其他楼层。[/mask]"
+        let maskStore = BBCodeMaskRevealStore()
+        let hiddenImg = try renderUnclipped(source: maskedSource, key: "mixed-wrap-mask", maskStore: maskStore)
+        XCTAssertEqual(
+            try countOverflowPixels(in: hiddenImg, columnWidth: columnWidth, scale: scale),
+            0,
+            "隐藏剧透态混排段落不得有任何像素溢出列宽右缘"
+        )
+        let hiddenBuf = try rgbaPixels(of: hiddenImg)
+        let hiddenGreenCount = stride(from: 0, to: hiddenBuf.count, by: 4).reduce(0) { count, off in
+            count + ((Int(hiddenBuf[off + 1]) > 170 && Int(hiddenBuf[off]) < 60 && Int(hiddenBuf[off + 2]) < 90) ? 1 : 0)
+        }
+        XCTAssertEqual(hiddenGreenCount, 0, "隐藏剧透态不得泄露表情像素")
+
+        maskStore.toggle(contentKey: "mixed-wrap-mask", maskIndex: 0)
+        let revealedImg = try renderUnclipped(source: maskedSource, key: "mixed-wrap-mask", maskStore: maskStore)
+        XCTAssertEqual(
+            try countOverflowPixels(in: revealedImg, columnWidth: columnWidth, scale: scale),
+            0,
+            "揭开剧透态混排段落不得有任何像素溢出列宽右缘"
+        )
+        let revealedBuf = try rgbaPixels(of: revealedImg)
+        let revealedGreenCount = stride(from: 0, to: revealedBuf.count, by: 4).reduce(0) { count, off in
+            count + ((Int(revealedBuf[off + 1]) > 170 && Int(revealedBuf[off]) < 60 && Int(revealedBuf[off + 2]) < 90) ? 1 : 0)
+        }
+        XCTAssertGreaterThan(revealedGreenCount, 80, "揭开剧透后应正常绘出表情像素")
+        XCTAssertEqual(hiddenImg.width, revealedImg.width, "揭开前后混排剧透宽度必须 0px 恒等")
+        XCTAssertEqual(hiddenImg.height, revealedImg.height, "揭开前后混排剧透高度必须 0px 恒等")
     }
 
     private func makeSolidColorPNGData(

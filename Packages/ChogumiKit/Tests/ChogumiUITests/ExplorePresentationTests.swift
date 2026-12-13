@@ -2,6 +2,9 @@ import ChogumiModel
 @testable import ChogumiUI
 import CoreGraphics
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 import XCTest
 
 final class ExplorePresentationTests: XCTestCase {
@@ -545,4 +548,437 @@ final class ExplorePresentationTests: XCTestCase {
             .globalOverlay(initialCriteria: nil)
         )
     }
+
+    func testHorizontalCarouselSwipeMathClampsDragWithinVisibilityBoundsAndHonorsReduceMotion() {
+        let stepOffset: CGFloat = 168
+        let expectedMaxOffset = stepOffset * ChogumiHorizontalCarouselSwipeMath.maxDragStepMultiple
+
+        // 最大允许拖拽步幅严格小于渐隐归零阈值（1.75）与卸载阈值（1.85），保证当前卡绝不会在拖拽途中消失
+        XCTAssertLessThan(
+            ChogumiHorizontalCarouselSwipeMath.maxDragStepMultiple,
+            ChogumiHorizontalCarouselSwipeMath.visibilityDeltaLimit
+        )
+        XCTAssertLessThan(ChogumiHorizontalCarouselSwipeMath.maxDragStepMultiple, 1.75)
+
+        // 阈值内保持严格 1:1 跟手
+        for raw in [-168 as CGFloat, -80, 0, 45, 168] {
+            XCTAssertEqual(
+                ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(
+                    raw,
+                    stepOffset: stepOffset,
+                    itemCount: 8,
+                    reduceMotion: false
+                ),
+                raw,
+                accuracy: 0.001
+            )
+        }
+
+        // 超大拖拽距离被严格钳制，active 卡片始终留在可见区间内且不透明度为正
+        for extreme in [-10_000 as CGFloat, -500, -250, 250, 500, 10_000] {
+            let clamped = ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(
+                extreme,
+                stepOffset: stepOffset,
+                itemCount: 2,
+                reduceMotion: false
+            )
+            XCTAssertEqual(abs(clamped), expectedMaxOffset, accuracy: 0.001)
+            XCTAssertEqual(clamped < 0, extreme < 0)
+            let effectiveDelta = clamped / stepOffset
+            XCTAssertLessThanOrEqual(
+                abs(effectiveDelta),
+                ChogumiHorizontalCarouselSwipeMath.visibilityDeltaLimit
+            )
+            let geometry = ExplorePresentation.cinemaSlideGeometry(
+                delta: effectiveDelta,
+                stepOffset: stepOffset
+            )
+            XCTAssertGreaterThan(geometry.opacity, 0.0)
+        }
+
+        // 开启「减弱动态效果」、单项/空列表或非有限数值时恒归零
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(
+                -120,
+                stepOffset: stepOffset,
+                itemCount: 8,
+                reduceMotion: true
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(
+                -120,
+                stepOffset: stepOffset,
+                itemCount: 1,
+                reduceMotion: false
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(
+                .nan,
+                stepOffset: stepOffset,
+                itemCount: 8,
+                reduceMotion: false
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(
+                .infinity,
+                stepOffset: stepOffset,
+                itemCount: 8,
+                reduceMotion: false
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(
+                -120,
+                stepOffset: 0,
+                itemCount: 8,
+                reduceMotion: false
+            ),
+            0
+        )
+    }
+
+    func testHorizontalCarouselSwipeMathResolvesStepDeltaCancellationAndCyclicWrap() {
+        let commitDistance: CGFloat = 48
+        let commitVelocity: CGFloat = 300
+
+        // 1. 位移阈值切卡（左滑前进 +1，右滑后退 -1，未达阈值回弹 0）
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(
+                translationX: -48,
+                velocityX: 0,
+                commitDistance: commitDistance,
+                commitVelocity: commitVelocity,
+                itemCount: 8,
+                isCancelled: false
+            ),
+            1
+        )
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(
+                translationX: 48,
+                velocityX: 0,
+                commitDistance: commitDistance,
+                commitVelocity: commitVelocity,
+                itemCount: 8,
+                isCancelled: false
+            ),
+            -1
+        )
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(
+                translationX: -47,
+                velocityX: -299,
+                commitDistance: commitDistance,
+                commitVelocity: commitVelocity,
+                itemCount: 8,
+                isCancelled: false
+            ),
+            0
+        )
+
+        // 2. 瞬时速度轻拂切卡与反向甩回取消保护
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(
+                translationX: -10,
+                velocityX: -320,
+                commitDistance: commitDistance,
+                commitVelocity: commitVelocity,
+                itemCount: 8,
+                isCancelled: false
+            ),
+            1
+        )
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(
+                translationX: 10,
+                velocityX: 320,
+                commitDistance: commitDistance,
+                commitVelocity: commitVelocity,
+                itemCount: 8,
+                isCancelled: false
+            ),
+            -1
+        )
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(
+                translationX: 30,
+                velocityX: -450,
+                commitDistance: commitDistance,
+                commitVelocity: commitVelocity,
+                itemCount: 8,
+                isCancelled: false
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(
+                translationX: -30,
+                velocityX: 450,
+                commitDistance: commitDistance,
+                commitVelocity: commitVelocity,
+                itemCount: 8,
+                isCancelled: false
+            ),
+            0
+        )
+
+        // 3. 手势取消（.cancelled / .failed）恒返回 0，不误切卡并配合调用方将 dragOffsetX 回弹归零
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(
+                translationX: -160,
+                velocityX: -800,
+                commitDistance: commitDistance,
+                commitVelocity: commitVelocity,
+                itemCount: 8,
+                isCancelled: true
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(
+                translationX: 160,
+                velocityX: 800,
+                commitDistance: commitDistance,
+                commitVelocity: commitVelocity,
+                itemCount: 8,
+                isCancelled: true
+            ),
+            0
+        )
+
+        // 4. 单项、空列表或非有限输入恒返回 0
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(
+                translationX: -100,
+                velocityX: -500,
+                commitDistance: commitDistance,
+                commitVelocity: commitVelocity,
+                itemCount: 1,
+                isCancelled: false
+            ),
+            0
+        )
+        XCTAssertEqual(
+            ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(
+                translationX: .nan,
+                velocityX: -500,
+                commitDistance: commitDistance,
+                commitVelocity: commitVelocity,
+                itemCount: 8,
+                isCancelled: false
+            ),
+            0
+        )
+
+        // 5. 循环索引回绕
+        XCTAssertEqual(ChogumiHorizontalCarouselSwipeMath.steppedIndex(from: 0, by: -1, count: 8), 7)
+        XCTAssertEqual(ChogumiHorizontalCarouselSwipeMath.steppedIndex(from: 7, by: 1, count: 8), 0)
+        XCTAssertEqual(ChogumiHorizontalCarouselSwipeMath.steppedIndex(from: 3, by: 0, count: 8), 3)
+        XCTAssertEqual(ChogumiHorizontalCarouselSwipeMath.steppedIndex(from: 0, by: 1, count: 2), 1)
+        XCTAssertEqual(ChogumiHorizontalCarouselSwipeMath.steppedIndex(from: 1, by: 1, count: 2), 0)
+        XCTAssertEqual(ChogumiHorizontalCarouselSwipeMath.steppedIndex(from: 0, by: -1, count: 1), 0)
+        XCTAssertEqual(ChogumiHorizontalCarouselSwipeMath.steppedIndex(from: 0, by: 1, count: 0), 0)
+    }
+
+    func testHorizontalPanPolicyEnforcesEdgeExclusionAxisLockDominanceAndVerticalScrollFailure() {
+        // 1. 左边缘 <= 28pt 保留给个人侧栏滑出，内容区 > 28pt 正常接收
+        for edgeX in [0 as CGFloat, 12, ChogumiControlMetrics.screenEdgeSwipeWidth] {
+            XCTAssertFalse(
+                ChogumiHorizontalPanPolicy.shouldReceiveTouch(isEnabled: true, locationX: edgeX),
+                "Left-edge x=\(edgeX) must yield to sidebar swipe"
+            )
+        }
+        for contentX in [ChogumiControlMetrics.screenEdgeSwipeWidth + 0.5, 64, 196, 390] {
+            XCTAssertTrue(
+                ChogumiHorizontalPanPolicy.shouldReceiveTouch(isEnabled: true, locationX: contentX),
+                "Content x=\(contentX) must be received"
+            )
+        }
+        XCTAssertFalse(ChogumiHorizontalPanPolicy.shouldReceiveTouch(isEnabled: false, locationX: 200))
+        XCTAssertFalse(ChogumiHorizontalPanPolicy.shouldReceiveTouch(isEnabled: true, locationX: .nan))
+
+        // 2. 横向主轴占优（dx > dy * 1.25 且 dx > 0）；纵向拖动与下拉刷新当帧放行
+        XCTAssertTrue(
+            ChogumiHorizontalPanPolicy.shouldBegin(
+                isEnabled: true,
+                velocity: CGPoint(x: -240, y: 0),
+                translation: CGPoint(x: -12, y: 0)
+            )
+        )
+        XCTAssertTrue(
+            ChogumiHorizontalPanPolicy.shouldBegin(
+                isEnabled: true,
+                velocity: CGPoint(x: 126, y: 100),
+                translation: CGPoint(x: 10, y: 8)
+            )
+        )
+        // 恰好 1.25 边界严格不启认
+        XCTAssertFalse(
+            ChogumiHorizontalPanPolicy.shouldBegin(
+                isEnabled: true,
+                velocity: CGPoint(x: 125, y: 100),
+                translation: CGPoint(x: 10, y: 8)
+            )
+        )
+        // 纵向滚动 / 下拉刷新（.refreshable）立即放行
+        XCTAssertFalse(
+            ChogumiHorizontalPanPolicy.shouldBegin(
+                isEnabled: true,
+                velocity: CGPoint(x: 0, y: 260),
+                translation: CGPoint(x: 2, y: 18)
+            )
+        )
+        XCTAssertFalse(
+            ChogumiHorizontalPanPolicy.shouldBegin(
+                isEnabled: true,
+                velocity: CGPoint(x: 100, y: 90),
+                translation: CGPoint(x: 10, y: 9)
+            )
+        )
+        // 零位移 / 零速度（dx == 0）严禁启认
+        XCTAssertFalse(
+            ChogumiHorizontalPanPolicy.shouldBegin(
+                isEnabled: true,
+                velocity: .zero,
+                translation: .zero
+            )
+        )
+        // 低速拖移回退到 translation 分量判定
+        XCTAssertTrue(
+            ChogumiHorizontalPanPolicy.shouldBegin(
+                isEnabled: true,
+                velocity: CGPoint(x: 0.5, y: 0.2),
+                translation: CGPoint(x: -14, y: 4)
+            )
+        )
+        XCTAssertFalse(
+            ChogumiHorizontalPanPolicy.shouldBegin(
+                isEnabled: true,
+                velocity: CGPoint(x: 0.5, y: 0.2),
+                translation: CGPoint(x: 4, y: 14)
+            )
+        )
+        XCTAssertFalse(
+            ChogumiHorizontalPanPolicy.shouldBegin(
+                isEnabled: false,
+                velocity: CGPoint(x: 300, y: 0),
+                translation: CGPoint(x: 20, y: 0)
+            )
+        )
+        XCTAssertFalse(
+            ChogumiHorizontalPanPolicy.shouldBegin(
+                isEnabled: true,
+                velocity: CGPoint(x: CGFloat.nan, y: 0),
+                translation: CGPoint(x: 20, y: 0)
+            )
+        )
+
+        // 3. 纵向 ScrollView 需等待本水平手势失败；横向滚动容器与禁用态不等待
+        XCTAssertTrue(
+            ChogumiHorizontalPanPolicy.shouldRequireFailureOfVerticalScroll(
+                isEnabled: true,
+                contentWidth: 393,
+                boundsWidth: 393
+            )
+        )
+        XCTAssertFalse(
+            ChogumiHorizontalPanPolicy.shouldRequireFailureOfVerticalScroll(
+                isEnabled: true,
+                contentWidth: 960,
+                boundsWidth: 393
+            )
+        )
+        XCTAssertFalse(
+            ChogumiHorizontalPanPolicy.shouldRequireFailureOfVerticalScroll(
+                isEnabled: false,
+                contentWidth: 393,
+                boundsWidth: 393
+            )
+        )
+        XCTAssertFalse(
+            ChogumiHorizontalPanPolicy.shouldRequireFailureOfVerticalScroll(
+                isEnabled: true,
+                contentWidth: .nan,
+                boundsWidth: 393
+            )
+        )
+    }
+
+    #if os(iOS)
+    @MainActor
+    func testAxisLockedHorizontalPanCoordinatorIntegratesWithUIKitRecognizers() {
+        let coordinator = ChogumiAxisLockedHorizontalPanGesture.Coordinator(isEnabled: true)
+        let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 393, height: 292))
+        let pan = StubHorizontalPanGestureRecognizer(target: nil, action: nil)
+        hostView.addGestureRecognizer(pan)
+
+        pan.stubVelocity = CGPoint(x: -220, y: 20)
+        pan.stubTranslation = CGPoint(x: -16, y: 2)
+        XCTAssertTrue(coordinator.gestureRecognizerShouldBegin(pan))
+
+        pan.stubVelocity = CGPoint(x: 10, y: 240)
+        pan.stubTranslation = CGPoint(x: 2, y: 18)
+        XCTAssertFalse(coordinator.gestureRecognizerShouldBegin(pan))
+
+        pan.stubVelocity = .zero
+        pan.stubTranslation = .zero
+        XCTAssertFalse(coordinator.gestureRecognizerShouldBegin(pan))
+
+        let verticalScroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 800))
+        verticalScroll.contentSize = CGSize(width: 393, height: 2400)
+        XCTAssertTrue(
+            coordinator.gestureRecognizer(
+                pan,
+                shouldBeRequiredToFailBy: verticalScroll.panGestureRecognizer
+            )
+        )
+
+        let horizontalScroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 200))
+        horizontalScroll.contentSize = CGSize(width: 1200, height: 200)
+        XCTAssertFalse(
+            coordinator.gestureRecognizer(
+                pan,
+                shouldBeRequiredToFailBy: horizontalScroll.panGestureRecognizer
+            )
+        )
+
+        let nonScrollPan = UIPanGestureRecognizer(target: nil, action: nil)
+        let tap = UITapGestureRecognizer(target: nil, action: nil)
+        XCTAssertFalse(coordinator.gestureRecognizer(pan, shouldBeRequiredToFailBy: nonScrollPan))
+        XCTAssertFalse(coordinator.gestureRecognizer(pan, shouldBeRequiredToFailBy: tap))
+
+        coordinator.isEnabled = false
+        pan.stubVelocity = CGPoint(x: -300, y: 0)
+        XCTAssertFalse(coordinator.gestureRecognizerShouldBegin(pan))
+        XCTAssertFalse(
+            coordinator.gestureRecognizer(
+                pan,
+                shouldBeRequiredToFailBy: verticalScroll.panGestureRecognizer
+            )
+        )
+    }
+    #endif
 }
+
+#if os(iOS)
+@MainActor
+private final class StubHorizontalPanGestureRecognizer: UIPanGestureRecognizer {
+    var stubVelocity: CGPoint = .zero
+    var stubTranslation: CGPoint = .zero
+
+    override func velocity(in view: UIView?) -> CGPoint {
+        stubVelocity
+    }
+
+    override func translation(in view: UIView?) -> CGPoint {
+        stubTranslation
+    }
+}
+#endif

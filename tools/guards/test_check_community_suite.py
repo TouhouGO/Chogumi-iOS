@@ -67,7 +67,14 @@ class CheckCommunitySuiteTests(unittest.TestCase):
                 _ = ChogumiTextFormatting.formatTabularPastDate(millis: 1, nowMillis: 2, timeZone: .current)
             }
         }
-        public enum TurnstileChallengeMessage {}
+        public enum TurnstileChallengeMessage {
+            static let widgetFrameWidth: CGFloat = 304
+            static let widgetFrameHeight: CGFloat = 73
+            static let html = \"\"\"
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+            <style>#widget, #widget > div { line-height: 0; font-size: 0; } #widget iframe { display: block; }</style>
+            \"\"\"
+        }
         """
         hits = check_file_content("Packages/ChogumiKit/Sources/ChogumiUI/CommunityPresentation.swift", bad)
         self.assertEqual(len(hits), 2, hits)
@@ -89,7 +96,14 @@ class CheckCommunitySuiteTests(unittest.TestCase):
                 _ = ChogumiTextFormatting.relativeTimeText(millis: 1, nowMillis: 2, timeZone: .current)
             }
         }
-        public enum TurnstileChallengeMessage {}
+        public enum TurnstileChallengeMessage {
+            static let widgetFrameWidth: CGFloat = 304
+            static let widgetFrameHeight: CGFloat = 73
+            static let html = \"\"\"
+            <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+            <style>#widget, #widget > div { line-height: 0; font-size: 0; } #widget iframe { display: block; }</style>
+            \"\"\"
+        }
         """
         hits = check_file_content(
             "Packages/ChogumiKit/Sources/ChogumiUI/CommunityPresentation.swift",
@@ -154,6 +168,7 @@ class CheckCommunitySuiteTests(unittest.TestCase):
                 SubjectPoster()
                 subjectPosterJumpButton()
                 ScrollView {}.scrollClipDisabled()
+                    .chogumiZoomSource(id: zoomSourceID, in: zoomNamespace, cornerRadius: nil)
             }
         }
         """
@@ -161,6 +176,57 @@ class CheckCommunitySuiteTests(unittest.TestCase):
         self.assertEqual(len(hits), 2, hits)
         self.assertTrue(any("groupCardRadius" in h for h in hits), hits)
         self.assertTrue(any("quoteWellRadius" in h for h in hits), hits)
+
+    def test_timeline_row_zoom_source_requires_nil_corner_radius_and_forbids_non_nil(self) -> None:
+        base = """
+        struct TimelineEntryBodyView {
+            var body: some View {
+                let _ = TimelineLayoutMetrics.quoteBarWidth
+                ChogumiFeatheredDivider()
+                StackedAvatarCluster(items: [], avatarSize: 26, maxVisible: 4, ringColor: ChogumiColors.canvas)
+                ChogumiGroupIconView()
+                CommentSmileyGraphicView()
+                SubjectPoster()
+                subjectPosterJumpButton()
+                ScrollView {}.scrollClipDisabled()
+                __ZOOM_SOURCE__
+            }
+        }
+        """
+        good = base.replace(
+            "__ZOOM_SOURCE__",
+            "EmptyView().chogumiZoomSource(id: zoomSourceID, in: zoomNamespace, cornerRadius: nil)",
+        )
+        self.assertEqual(check_file_content("Chogumi/Features/Community/TimelineRowView.swift", good), [])
+
+        bad_md = base.replace(
+            "__ZOOM_SOURCE__",
+            "EmptyView().chogumiZoomSource(id: zoomSourceID, in: zoomNamespace, cornerRadius: ChogumiRadius.md)",
+        )
+        hits_md = check_file_content("Chogumi/Features/Community/TimelineRowView.swift", bad_md)
+        self.assertEqual(len(hits_md), 1, hits_md)
+        self.assertIn("ChogumiRadius.md", hits_md[0])
+
+        bad_literal = base.replace(
+            "__ZOOM_SOURCE__",
+            "EmptyView().chogumiZoomSource(id: zoomSourceID, in: zoomNamespace, cornerRadius: 12)",
+        )
+        hits_literal = check_file_content("Chogumi/Features/Community/TimelineRowView.swift", bad_literal)
+        self.assertEqual(len(hits_literal), 1, hits_literal)
+        self.assertIn("cornerRadius: 12", hits_literal[0])
+
+        bad_omitted = base.replace(
+            "__ZOOM_SOURCE__",
+            "EmptyView().chogumiZoomSource(id: zoomSourceID, in: zoomNamespace)",
+        )
+        hits_omitted = check_file_content("Chogumi/Features/Community/TimelineRowView.swift", bad_omitted)
+        self.assertEqual(len(hits_omitted), 1, hits_omitted)
+        self.assertIn("cornerRadius: nil", hits_omitted[0])
+
+        bad_missing = base.replace("__ZOOM_SOURCE__", "")
+        hits_missing = check_file_content("Chogumi/Features/Community/TimelineRowView.swift", bad_missing)
+        self.assertEqual(len(hits_missing), 1, hits_missing)
+        self.assertIn("missing `.chogumiZoomSource", hits_missing[0])
 
     def test_topic_row_requires_feathered_divider_opposing_meta_and_reply_count(self) -> None:
         empty = "struct CommunityTopicRowView {}"
@@ -188,10 +254,86 @@ class CheckCommunitySuiteTests(unittest.TestCase):
         self.assertTrue(any("CircleShellPlaceholderRoot" in h for h in hits), hits)
         self.assertTrue(any("FriendsFeedScreen" in h for h in hits), hits)
 
-    def test_turnstile_sheet_requires_web_session_bridge_and_origin_parser(self) -> None:
+    def test_turnstile_sheet_requires_web_session_bridge_origin_parser_inset_and_padded_frame(self) -> None:
         empty = "struct TurnstileChallengeSheet {}"
         hits = check_file_content("Chogumi/Features/Shared/TurnstileChallengeSheet.swift", empty)
-        self.assertEqual(len(hits), 3, hits)
+        self.assertEqual(len(hits), 6, hits)
+        self.assertTrue(any("contentInsetAdjustmentBehavior = .never" in h for h in hits), hits)
+        self.assertTrue(any("widgetFrameWidth" in h for h in hits), hits)
+        self.assertTrue(any("widgetFrameHeight" in h for h in hits), hits)
+
+        unpadded = """
+        struct TurnstileChallengeSheet {
+            var body: some View {
+                let _ = container.webSessionBridge.makeDataStore()
+                webView.customUserAgent = NetworkConstants.webUserAgent
+                webView.scrollView.contentInsetAdjustmentBehavior = .never
+                let _ = TurnstileChallengeMessage.parse(data: nil, isMainFrame: true)
+                EmptyView()
+                    .frame(
+                        width: TurnstileChallengeMessage.widgetWidth,
+                        height: TurnstileChallengeMessage.widgetHeight
+                    )
+            }
+        }
+        """
+        unpadded_hits = check_file_content("Chogumi/Features/Shared/TurnstileChallengeSheet.swift", unpadded)
+        self.assertEqual(len(unpadded_hits), 4, unpadded_hits)
+        self.assertTrue(any("widgetWidth" in h for h in unpadded_hits), unpadded_hits)
+        self.assertTrue(any("widgetHeight" in h for h in unpadded_hits), unpadded_hits)
+        self.assertTrue(any("widgetFrameWidth" in h for h in unpadded_hits), unpadded_hits)
+        self.assertTrue(any("widgetFrameHeight" in h for h in unpadded_hits), unpadded_hits)
+
+        good_sheet = """
+        struct TurnstileChallengeSheet {
+            var body: some View {
+                let _ = container.webSessionBridge.makeDataStore()
+                webView.customUserAgent = NetworkConstants.webUserAgent
+                webView.scrollView.contentInsetAdjustmentBehavior = .never
+                let _ = TurnstileChallengeMessage.parse(data: nil, isMainFrame: true)
+                EmptyView()
+                    .frame(
+                        width: TurnstileChallengeMessage.widgetFrameWidth,
+                        height: TurnstileChallengeMessage.widgetFrameHeight
+                    )
+            }
+        }
+        """
+        self.assertEqual(check_file_content("Chogumi/Features/Shared/TurnstileChallengeSheet.swift", good_sheet), [])
+
+    def test_community_presentation_requires_turnstile_block_iframe_zero_line_height_and_device_viewport(self) -> None:
+        bad_turnstile = """
+        public struct ChogumiGroupIconView {
+            let pin = Image(systemName: "pin.fill")
+            func extract() { _ = CoverAmbientPalette.extractAsync(from: img); _ = CoverAmbientPaletteCache.shared }
+        }
+        public struct ChogumiUnderlineTabStrip {
+            var body: some View { EmptyView().scrollEdgeEffectHidden(true, for: .all) }
+        }
+        public struct ChogumiFeatheredDivider {}
+        public struct ChogumiOpposingMetaRow {}
+        public struct ChogumiPostReplyCountLabel {}
+        public enum CommunityPresentation {
+            static func demo() {
+                _ = ChogumiTextFormatting.relativeTimeText(millis: 1, nowMillis: 2, timeZone: .current)
+            }
+        }
+        public enum TurnstileChallengeMessage {
+            static let html = \"\"\"
+            <meta name="viewport" content="width=\\(Int(widgetWidth)), initial-scale=1.0, user-scalable=no">
+            <style>html, body { display: flex; align-items: center; overflow: hidden; }</style>
+            \"\"\"
+        }
+        """
+        hits = check_file_content("Packages/ChogumiKit/Sources/ChogumiUI/CommunityPresentation.swift", bad_turnstile)
+        self.assertEqual(len(hits), 7, hits)
+        self.assertTrue(any("widgetFrameWidth" in h for h in hits), hits)
+        self.assertTrue(any("widgetFrameHeight" in h for h in hits), hits)
+        self.assertTrue(any("width=device-width" in h for h in hits), hits)
+        self.assertTrue(any("line-height: 0" in h for h in hits), hits)
+        self.assertTrue(any("font-size: 0" in h for h in hits), hits)
+        self.assertTrue(any("#widget iframe { display: block; }" in h for h in hits), hits)
+        self.assertTrue(any("forbidden pattern" in h and "viewport" in h for h in hits), hits)
 
     def test_timeline_view_model_requires_scope_policy_friend_badges_retry_gate_generation_and_draft_restore(self) -> None:
         empty = "final class TimelineViewModel {}"

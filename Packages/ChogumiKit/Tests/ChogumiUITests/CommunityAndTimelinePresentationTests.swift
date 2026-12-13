@@ -439,6 +439,33 @@ final class CommunityAndTimelinePresentationTests: XCTestCase {
         XCTAssertTrue(TurnstileChallengeMessage.htmlDocument(isDark: false).contains("theme: 'light'"))
     }
 
+    func testTurnstileChallengeMessageHTMLAndPaddedFramePreventBorderClipping() {
+        XCTAssertGreaterThan(TurnstileChallengeMessage.widgetFrameWidth, TurnstileChallengeMessage.widgetWidth)
+        XCTAssertGreaterThan(TurnstileChallengeMessage.widgetFrameHeight, TurnstileChallengeMessage.widgetHeight)
+        XCTAssertEqual(TurnstileChallengeMessage.widgetFrameWidth, 304)
+        XCTAssertEqual(TurnstileChallengeMessage.widgetFrameHeight, 73)
+
+        for isDark in [false, true] {
+            let html = TurnstileChallengeMessage.htmlDocument(isDark: isDark)
+            XCTAssertTrue(
+                html.contains("content=\"width=device-width, initial-scale=1.0, user-scalable=no\""),
+                "Turnstile HTML viewport must use device-width for 1:1 padded WebView layout"
+            )
+            XCTAssertFalse(
+                html.contains("content=\"width=300"),
+                "Turnstile HTML viewport must not lock width to exact 300px"
+            )
+            XCTAssertTrue(
+                html.contains("#widget, #widget > div { display: flex; align-items: center; justify-content: center; line-height: 0; font-size: 0; }"),
+                "Turnstile HTML must zero line-height and font-size on #widget wrapper to prevent inline baseline shift"
+            )
+            XCTAssertTrue(
+                html.contains("#widget iframe { display: block; }"),
+                "Turnstile HTML must render #widget iframe as block to eliminate HTML5 baseline descender space"
+            )
+        }
+    }
+
     // MARK: - Group Topic Target Picker Policy
 
     func testGroupTopicTargetPickerPolicyGatesOpeningPreservesSameGroupAndFiltersGroups() {
