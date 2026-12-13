@@ -527,33 +527,37 @@ struct SubjectCommunitySectionView: View {
                         )
                         .padding(.horizontal, ChogumiReadingMetrics.horizontalMargin)
                     } else {
+                        let firstAnchorId = commentsList.items.first?.anchor.id
                         LazyVStack(alignment: .leading, spacing: 0) {
-                            ForEach(Array(commentsList.items.enumerated()), id: \.element.anchor.id) { index, thread in
-                                if index > 0 {
-                                    ChogumiCommentFloorDivider()
-                                }
+                            ForEach(commentsList.items, id: \.anchor.id) { thread in
+                                VStack(alignment: .leading, spacing: 0) {
+                                    if thread.anchor.id != firstAnchorId {
+                                        ChogumiCommentFloorDivider()
+                                    }
 
-                                ChogumiCommentFloorView(
-                                    thread: thread,
-                                    contentKeyPrefix: "subject-collect",
-                                    subjectType: subject.type,
-                                    publicRatingsEnabled: container.resolvedFeatures.publicRatings,
-                                    allowedReactions: subjectCollectReactions,
-                                    mutatingReactionIds: mutatingReactionCommentIds,
-                                    expansionStore: floorExpansionStore,
-                                    container: container,
-                                    onOpenUser: navigation.onOpenUser,
-                                    onRoute: { route in
-                                        navigation.dispatch(route)
-                                    },
-                                    onOpenExternalURL: navigation.onOpenExternalURL,
-                                    onToggleReaction: { itemId, value in
-                                        onToggleReaction(itemId, value)
-                                    },
-                                    onShowReactionUsers: onShowReactionUsers,
-                                    surface: .subjectComments(subjectId: subject.id),
-                                    onModerate: onModerate
-                                )
+                                    ChogumiCommentFloorView(
+                                        thread: thread,
+                                        contentKeyPrefix: "subject-collect",
+                                        subjectType: subject.type,
+                                        publicRatingsEnabled: container.resolvedFeatures.publicRatings,
+                                        allowedReactions: subjectCollectReactions,
+                                        mutatingReactionIds: mutatingReactionCommentIds,
+                                        expansionStore: floorExpansionStore,
+                                        container: container,
+                                        onOpenUser: navigation.onOpenUser,
+                                        onRoute: { route in
+                                            navigation.dispatch(route)
+                                        },
+                                        onOpenExternalURL: navigation.onOpenExternalURL,
+                                        onToggleReaction: { itemId, value in
+                                            onToggleReaction(itemId, value)
+                                        },
+                                        onShowReactionUsers: onShowReactionUsers,
+                                        surface: .subjectComments(subjectId: subject.id),
+                                        onModerate: onModerate
+                                    )
+                                }
+                                .id(thread.anchor.id)
                             }
 
                             ChogumiPaginationFooter(list: commentsList, onLoadMore: onLoadMoreComments)

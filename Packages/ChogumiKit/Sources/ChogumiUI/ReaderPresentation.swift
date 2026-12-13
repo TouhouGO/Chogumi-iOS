@@ -420,13 +420,23 @@ public struct ReaderFloorAnchorState: Equatable, Sendable {
     /// 消费当前定位动作阶段内累计的大幅正向增高（如首楼多张远端图片落地导致目标被推离视口）。
     @discardableResult
     public nonisolated mutating func consumePendingLargePositiveGrowth(generation: UInt64) -> Bool {
-        guard activeTarget?.generation == generation else { return false }
+        guard activeTarget?.generation == generation, isScrollActionPending else { return false }
         let hadLargeGrowth = pendingPositiveGrowth >= Self.largeHeightShiftThreshold
         pendingPositiveGrowth = 0
         return hadLargeGrowth
     }
 
-    /// 结束当前单步或两段定位动作：吸收自身滚动引起的 `LazyVStack` 回声高度变化，仅当期间仍出现正向增高时返回 `true` 提示补齐一次目标居中。
+    /// 消费当前定位动作阶段内累计的正向增高，同时保持 `isScrollActionPending == true`，
+    /// 以便单次补滚及其回声吸收窗口在屏蔽期内完成，防止补滚触发的 `LazyVStack` 回声再次重入定位。
+    @discardableResult
+    public nonisolated mutating func consumePendingPositiveGrowth(generation: UInt64) -> Bool {
+        guard activeTarget?.generation == generation, isScrollActionPending else { return false }
+        let grew = pendingPositiveGrowth >= Self.heightChangeThreshold
+        pendingPositiveGrowth = 0
+        return grew
+    }
+
+    /// 结束当前单步或两段定位动作：解除回声吸收屏蔽并清空残余增高计数，返回解除前是否仍有待跟进的正向增高。
     @discardableResult
     public nonisolated mutating func markScrollActionCompleted(generation: UInt64, nowNanos: UInt64) -> Bool {
         guard activeTarget?.generation == generation else { return false }
@@ -441,17 +451,19 @@ public struct ReaderFloorAnchorState: Equatable, Sendable {
 
     public nonisolated mutating func handleContentHeightChanged(
         _ newHeight: CGFloat,
+        previousHeight: CGFloat? = nil,
         nowNanos: UInt64
     ) -> ReaderFloorAnchorAction {
         guard newHeight.isFinite, newHeight > 0 else { return .none }
-        let previousHeight = lastObservedContentHeight
+        let baseline = lastObservedContentHeight
+            ?? previousHeight.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil }
         lastObservedContentHeight = newHeight
         guard let target = activeTarget else { return .none }
         if nowNanos >= startedAtNanos, (nowNanos - startedAtNanos) >= Self.maxSettleWindowNanos {
             cancelActiveAnchor()
             return .none
         }
-        let signedDelta = previousHeight.map { newHeight - $0 } ?? Self.heightChangeThreshold
+        let signedDelta = baseline.map { newHeight - $0 } ?? Self.heightChangeThreshold
         let absDelta = abs(signedDelta)
         guard absDelta >= Self.heightChangeThreshold else { return .none }
         lastHeightChangeAtNanos = nowNanos
@@ -497,15 +509,51 @@ public struct ReaderFloorAnchorState: Equatable, Sendable {
 /// 非可观测楼层锚定运行时协调器：持有 `ReaderFloorAnchorState` 与可取消协程任务，驱动 `ScrollViewProxy` 精准定位，零触发视图 `body` 重绘。
 @MainActor
 public final class ReaderFloorAnchorController {
+    public nonisolated static let scrollEchoAbsorptionDuration: Duration = .milliseconds(50)
+    public nonisolated static let settlePollInterval: Duration = .milliseconds(200)
+
+    private enum ScrollExecutor {
+        case proxy(ScrollViewProxy)
+        case handler(@MainActor (Int, UnitPoint) -> Void)
+
+        @MainActor
+        func perform(id: Int, anchor: UnitPoint) {
+            switch self {
+            case .proxy(let proxy):
+                var tx = Transaction(animation: nil)
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    proxy.scrollTo(id, anchor: anchor)
+                }
+            case .handler(let handler):
+                handler(id, anchor)
+            }
+        }
+    }
+
     private var state = ReaderFloorAnchorState()
     private var scrollTask: Task<Void, Never>?
     private var settleTask: Task<Void, Never>?
+    private let nowNanos: @MainActor () -> UInt64
+    private let sleep: @Sendable (Duration) async throws -> Void
 
-    public init() {}
+    public init(
+        nowNanos: @escaping @MainActor () -> UInt64 = { CommitClock.nowNanos() },
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { duration in
+            try await Task.sleep(for: duration)
+        }
+    ) {
+        self.nowNanos = nowNanos
+        self.sleep = sleep
+    }
 
     isolated deinit {
         scrollTask?.cancel()
         settleTask?.cancel()
+    }
+
+    internal var currentState: ReaderFloorAnchorState {
+        state
     }
 
     public func handleFocusPostIdChanged(_ newFocusPostId: Int?) {
@@ -520,7 +568,39 @@ public final class ReaderFloorAnchorController {
         expansionStore: CommentFloorExpansionStore,
         onConsumed: (@MainActor (Int) -> Void)? = nil
     ) {
-        let now = CommitClock.nowNanos()
+        consumeInitialFocusIfNeeded(
+            focusPostId: focusPostId,
+            reading: reading,
+            expansionStore: expansionStore,
+            onConsumed: onConsumed,
+            executor: .proxy(proxy)
+        )
+    }
+
+    internal func consumeInitialFocusIfNeeded(
+        focusPostId: Int?,
+        reading: FloorReading,
+        expansionStore: CommentFloorExpansionStore,
+        onConsumed: (@MainActor (Int) -> Void)? = nil,
+        scrollTo: @escaping @MainActor (Int, UnitPoint) -> Void
+    ) {
+        consumeInitialFocusIfNeeded(
+            focusPostId: focusPostId,
+            reading: reading,
+            expansionStore: expansionStore,
+            onConsumed: onConsumed,
+            executor: .handler(scrollTo)
+        )
+    }
+
+    private func consumeInitialFocusIfNeeded(
+        focusPostId: Int?,
+        reading: FloorReading,
+        expansionStore: CommentFloorExpansionStore,
+        onConsumed: (@MainActor (Int) -> Void)?,
+        executor: ScrollExecutor
+    ) {
+        let now = nowNanos()
         guard let started = state.consumeInitialFocusIfNeeded(
             focusPostId: focusPostId,
             in: reading,
@@ -530,7 +610,7 @@ public final class ReaderFloorAnchorController {
         }
         expandTargetRepliesIfNeeded(postId: started.target.postId, reading: reading, expansionStore: expansionStore)
         onConsumed?(started.target.postId)
-        execute(started.action, generation: started.target.generation, proxy: proxy)
+        execute(started.action, generation: started.target.generation, executor: executor)
     }
 
     public func jump(
@@ -539,12 +619,40 @@ public final class ReaderFloorAnchorController {
         proxy: ScrollViewProxy,
         expansionStore: CommentFloorExpansionStore
     ) {
-        let now = CommitClock.nowNanos()
+        jump(
+            to: targetPostId,
+            reading: reading,
+            expansionStore: expansionStore,
+            executor: .proxy(proxy)
+        )
+    }
+
+    internal func jump(
+        to targetPostId: Int,
+        reading: FloorReading,
+        expansionStore: CommentFloorExpansionStore,
+        scrollTo: @escaping @MainActor (Int, UnitPoint) -> Void
+    ) {
+        jump(
+            to: targetPostId,
+            reading: reading,
+            expansionStore: expansionStore,
+            executor: .handler(scrollTo)
+        )
+    }
+
+    private func jump(
+        to targetPostId: Int,
+        reading: FloorReading,
+        expansionStore: CommentFloorExpansionStore,
+        executor: ScrollExecutor
+    ) {
+        let now = nowNanos()
         guard let started = state.beginJump(to: targetPostId, in: reading, nowNanos: now) else {
             return
         }
         expandTargetRepliesIfNeeded(postId: started.target.postId, reading: reading, expansionStore: expansionStore)
-        execute(started.action, generation: started.target.generation, proxy: proxy)
+        execute(started.action, generation: started.target.generation, executor: executor)
     }
 
     public func handleScrollPhaseChanged(_ newPhase: ScrollPhase) {
@@ -553,18 +661,52 @@ public final class ReaderFloorAnchorController {
         }
     }
 
-    public func handleContentHeightChanged(_ newHeight: CGFloat, proxy: ScrollViewProxy) {
-        let now = CommitClock.nowNanos()
-        let action = state.handleContentHeightChanged(newHeight, nowNanos: now)
+    public func handleContentHeightChanged(
+        _ newHeight: CGFloat,
+        previousHeight: CGFloat? = nil,
+        proxy: ScrollViewProxy
+    ) {
+        handleContentHeightChanged(
+            newHeight,
+            previousHeight: previousHeight,
+            executor: .proxy(proxy)
+        )
+    }
+
+    internal func handleContentHeightChanged(
+        _ newHeight: CGFloat,
+        previousHeight: CGFloat? = nil,
+        scrollTo: @escaping @MainActor (Int, UnitPoint) -> Void
+    ) {
+        handleContentHeightChanged(
+            newHeight,
+            previousHeight: previousHeight,
+            executor: .handler(scrollTo)
+        )
+    }
+
+    private func handleContentHeightChanged(
+        _ newHeight: CGFloat,
+        previousHeight: CGFloat?,
+        executor: ScrollExecutor
+    ) {
+        let now = nowNanos()
+        let action = state.handleContentHeightChanged(
+            newHeight,
+            previousHeight: previousHeight,
+            nowNanos: now
+        )
         guard let generation = state.activeTarget?.generation else {
             cancelTasks()
             return
         }
         switch action {
         case .none:
-            scheduleSettleExpirationCheck(generation: generation)
+            if !state.isScrollActionPending {
+                scheduleSettleExpirationCheck(generation: generation)
+            }
         case .scroll, .twoPhaseScroll:
-            execute(action, generation: generation, proxy: proxy)
+            execute(action, generation: generation, executor: executor)
         }
     }
 
@@ -600,9 +742,13 @@ public final class ReaderFloorAnchorController {
     private func execute(
         _ action: ReaderFloorAnchorAction,
         generation: UInt64,
-        proxy: ScrollViewProxy
+        executor: ScrollExecutor
     ) {
         scrollTask?.cancel()
+        settleTask?.cancel()
+        settleTask = nil
+        let sleepClosure = sleep
+        let echoDuration = Self.scrollEchoAbsorptionDuration
         switch action {
         case .none:
             return
@@ -610,61 +756,99 @@ public final class ReaderFloorAnchorController {
             scrollTask = Task { @MainActor [weak self] in
                 await Task.yield()
                 guard !Task.isCancelled,
-                      let self,
-                      self.state.activeTarget?.generation == generation else {
+                      self?.state.activeTarget?.generation == generation else {
                     return
                 }
-                self.performNonAnimatedScroll(proxy: proxy, id: id, anchor: anchor)
-                try? await Task.sleep(for: .milliseconds(50))
+                executor.perform(id: id, anchor: anchor)
+                do {
+                    try await sleepClosure(echoDuration)
+                } catch {
+                    return
+                }
                 guard !Task.isCancelled,
-                      self.state.activeTarget?.generation == generation else {
+                      self?.state.activeTarget?.generation == generation else {
                     return
                 }
-                let grewDuringAction = self.state.markScrollActionCompleted(
-                    generation: generation,
-                    nowNanos: CommitClock.nowNanos()
-                )
-                if grewDuringAction {
-                    self.performNonAnimatedScroll(proxy: proxy, id: id, anchor: anchor)
+                if self?.state.consumePendingPositiveGrowth(generation: generation) == true {
+                    executor.perform(id: id, anchor: anchor)
+                    do {
+                        try await sleepClosure(echoDuration)
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled,
+                          self?.state.activeTarget?.generation == generation else {
+                        return
+                    }
                 }
+                guard let self, self.state.activeTarget?.generation == generation else {
+                    return
+                }
+                _ = self.state.markScrollActionCompleted(
+                    generation: generation,
+                    nowNanos: self.nowNanos()
+                )
                 self.scheduleSettleExpirationCheck(generation: generation)
             }
         case .twoPhaseScroll(let anchorId, let targetPostId):
             scrollTask = Task { @MainActor [weak self] in
                 await Task.yield()
                 guard !Task.isCancelled,
-                      let self,
-                      self.state.activeTarget?.generation == generation else {
+                      self?.state.activeTarget?.generation == generation else {
                     return
                 }
-                self.performNonAnimatedScroll(proxy: proxy, id: anchorId, anchor: .top)
-                try? await Task.sleep(for: .milliseconds(50))
+                executor.perform(id: anchorId, anchor: .top)
+                do {
+                    try await sleepClosure(echoDuration)
+                } catch {
+                    return
+                }
                 guard !Task.isCancelled,
-                      self.state.activeTarget?.generation == generation else {
+                      self?.state.activeTarget?.generation == generation else {
                     return
                 }
-                if self.state.consumePendingLargePositiveGrowth(generation: generation) {
-                    self.performNonAnimatedScroll(proxy: proxy, id: anchorId, anchor: .top)
-                    try? await Task.sleep(for: .milliseconds(50))
-                    guard !Task.isCancelled,
-                          self.state.activeTarget?.generation == generation else {
+                if self?.state.consumePendingLargePositiveGrowth(generation: generation) == true {
+                    executor.perform(id: anchorId, anchor: .top)
+                    do {
+                        try await sleepClosure(echoDuration)
+                    } catch {
                         return
                     }
-                    _ = self.state.consumePendingLargePositiveGrowth(generation: generation)
+                    guard !Task.isCancelled,
+                          self?.state.activeTarget?.generation == generation else {
+                        return
+                    }
+                    _ = self?.state.consumePendingLargePositiveGrowth(generation: generation)
                 }
-                self.performNonAnimatedScroll(proxy: proxy, id: targetPostId, anchor: .center)
-                try? await Task.sleep(for: .milliseconds(50))
-                guard !Task.isCancelled,
-                      self.state.activeTarget?.generation == generation else {
+                executor.perform(id: targetPostId, anchor: .center)
+                do {
+                    try await sleepClosure(echoDuration)
+                } catch {
                     return
                 }
-                let grewDuringStepTwo = self.state.markScrollActionCompleted(
-                    generation: generation,
-                    nowNanos: CommitClock.nowNanos()
-                )
-                if grewDuringStepTwo {
-                    self.performNonAnimatedScroll(proxy: proxy, id: targetPostId, anchor: .center)
+                guard !Task.isCancelled,
+                      self?.state.activeTarget?.generation == generation else {
+                    return
                 }
+                if self?.state.consumePendingPositiveGrowth(generation: generation) == true {
+                    executor.perform(id: targetPostId, anchor: .center)
+                    do {
+                        try await sleepClosure(echoDuration)
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled,
+                          self?.state.activeTarget?.generation == generation else {
+                        return
+                    }
+                }
+                guard let self, self.state.activeTarget?.generation == generation else {
+                    return
+                }
+                _ = self.state.markScrollActionCompleted(
+                    generation: generation,
+                    nowNanos: self.nowNanos()
+                )
                 self.scheduleSettleExpirationCheck(generation: generation)
             }
         }
@@ -672,30 +856,24 @@ public final class ReaderFloorAnchorController {
 
     private func scheduleSettleExpirationCheck(generation: UInt64) {
         settleTask?.cancel()
+        let sleepClosure = sleep
+        let pollInterval = Self.settlePollInterval
         settleTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(200))
+                do {
+                    try await sleepClosure(pollInterval)
+                } catch {
+                    return
+                }
                 guard !Task.isCancelled,
                       let self,
                       self.state.activeTarget?.generation == generation else {
                     return
                 }
-                if self.state.expireIfSettled(nowNanos: CommitClock.nowNanos()) {
+                if self.state.expireIfSettled(nowNanos: self.nowNanos()) {
                     return
                 }
             }
-        }
-    }
-
-    private func performNonAnimatedScroll(
-        proxy: ScrollViewProxy,
-        id: Int,
-        anchor: UnitPoint
-    ) {
-        var tx = Transaction(animation: nil)
-        tx.disablesAnimations = true
-        withTransaction(tx) {
-            proxy.scrollTo(id, anchor: anchor)
         }
     }
 }

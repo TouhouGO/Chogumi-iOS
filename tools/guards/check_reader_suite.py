@@ -11,6 +11,7 @@ from tools.guards.sources import (
     format_violations,
     mask_swift,
     strip_debug_blocks,
+    swift_call_arguments,
 )
 
 REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
@@ -124,6 +125,7 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
     "Chogumi/Features/SubjectDetail/EpisodeDiscussionSheet.swift": [
         ("FloorReadingCache(", "EpisodeDiscussionModel must cache FloorReading via FloorReadingCache"),
         ("ReaderReplyComposerStore()", "EpisodeDiscussionModel must isolate composer draft state via ReaderReplyComposerStore"),
+        ("struct EpisodeThreadContentView", "EpisodeDiscussionSheet.swift must define EpisodeThreadContentView"),
         ("ChogumiReplyThumbDock", "EpisodeDiscussionSheet must reuse collapsed-by-default ChogumiReplyThumbDock"),
         (".chogumiReplyComposerSheet(", "EpisodeThreadContentView must host reply composer sheet outside ScrollView.safeAreaInset via .chogumiReplyComposerSheet"),
         (".ignoresSafeArea(.keyboard, edges: .bottom)", "EpisodeThreadContentView scroll stage must isolate modal keyboard safe-area changes"),
@@ -169,8 +171,12 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
     "Chogumi/Features/SubjectDetail/SubjectStatsScreen.swift": [
         (".scrollEdgeEffectStyle(.soft, for: .top)", "SubjectStatsScreen must enable soft feathered top scroll edge blur"),
     ],
+    "Chogumi/Features/Mono/MonoViewModel.swift": [
+        ("FloorReadingCache(", "MonoViewModel must cache commentReading via FloorReadingCache instead of recomputing on every body evaluation"),
+    ],
     "Chogumi/Features/Mono/MonoScreen.swift": [
         ("ChogumiTypography.navigationTitle", "MonoScreen principal title must use canonical ChogumiTypography.navigationTitle"),
+        (".ignoresSafeArea(.keyboard, edges: .bottom)", "MonoScreen must isolate modal keyboard safe-area changes so dismissing MonoReplyComposerSheet never jumps scroll position"),
         (".commentModerationHost(", "MonoScreen must host screen-level comment moderation via .commentModerationHost"),
         (".commentReactionUsersHost(", "MonoScreen must host screen-level ReactionUsersSheet via .commentReactionUsersHost"),
         ("onShowReactionUsers:", "MonoScreen must wire onShowReactionUsers: into MonoCommentsSectionView"),
@@ -179,6 +185,7 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("surface: .mono(", "MonoCommentsSectionView floors must pass surface: .mono(...)"),
         ("onModerate:", "MonoCommentsSectionView floors must wire onModerate: to the shared CommentModerationController"),
         ("onShowReactionUsers:", "MonoCommentsSectionView floors must forward onShowReactionUsers:"),
+        ("ForEach(displayed,", "MonoCommentsSectionView LazyVStack must iterate displayed directly with constant single-view rows"),
     ],
     "Chogumi/Features/Community/TimelineDetailSheetView.swift": [
         (".chogumiReplyComposerSheet(", "TimelineDetailSheetView must host reply composer sheet outside ScrollView.safeAreaInset via .chogumiReplyComposerSheet"),
@@ -273,6 +280,8 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("public final class ReaderReplyComposerStore", "ChogumiUI must expose fine-grained @Observable ReaderReplyComposerStore to decouple draft keystrokes from reader screens"),
         ("public struct ReaderFloorAnchorState", "ChogumiUI must expose pure testable ReaderFloorAnchorState for layout-settled floor anchoring"),
         ("public final class ReaderFloorAnchorController", "ChogumiUI must expose non-@Observable ReaderFloorAnchorController"),
+        ("previousHeight: CGFloat? = nil", "ReaderFloorAnchorState/Controller.handleContentHeightChanged must accept previousHeight baseline so first height shifts compute exact deltas"),
+        ("func consumePendingPositiveGrowth(", "ReaderFloorAnchorState must consume pending positive growth while keeping isScrollActionPending active for follow-up echo absorption"),
         ("struct ReaderDraftPersistenceGate", "ChogumiUI must expose ReaderDraftPersistenceGate for target-switch draft safety"),
         ("enum IndexEntryPictureMode", "IndexDetailsPresentation must explicitly differentiate poster/avatar/none morphologies"),
         ("struct ChogumiBinarySlidingSwitch", "ChogumiUI must provide native 2-segment ChogumiBinarySlidingSwitch"),
@@ -323,6 +332,7 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (re.compile(r"\bif\s+model\.details\s*!=\s*nil\b"), "IndexScreen must never gate collect toolbar button on `model.details != nil`; use `model.canToggleCollection`"),
         (re.compile(r"\b(?:composerState|composerStore)\.text\b"), "IndexScreen.body must never read composer draft text"),
         (re.compile(r"\.scrollDismissesKeyboard\s*\("), "IndexScreen has no inline text fields; omit .scrollDismissesKeyboard"),
+        (re.compile(r"ForEach\s*\(\s*Array\s*\(\s*reading\.floors\.enumerated\s*\("), "IndexScreen comments ForEach must iterate reading.floors directly with constant single-view rows"),
     ],
     "Chogumi/Features/Reader/IndexViewModel.swift": [
         (re.compile(r"\bresolveQuoteTargets\s*\("), "IndexViewModel must delegate quote resolution to FloorReadingCache instead of recomputing in a getter"),
@@ -367,10 +377,120 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (re.compile(r"otherGestureRecognizer\s+is\s+UIPanGestureRecognizer"), "ChogumiLongPressInterceptingTouchView must not allow simultaneous recognition with UIPanGestureRecognizer"),
         (re.compile(r"ChogumiScrollSafeLongPressInspector\.shouldRecognizeSimultaneously\s*\("), "ChogumiLongPressInterceptingTouchView must not call floor-level shouldRecognizeSimultaneously( (which allows simultaneous UITapGestureRecognizer and causes reply tap-through)"),
     ],
+    "Chogumi/Features/SubjectDetail/SubjectCommunitySectionView.swift": [
+        (re.compile(r"ForEach\s*\(\s*Array\s*\(\s*commentsList\.items\.enumerated\s*\("), "SubjectCommunitySectionView LazyVStack ForEach must iterate commentsList.items directly with constant single-view rows"),
+    ],
+    "Chogumi/Features/Mono/MonoViewModel.swift": [
+        (re.compile(r"\bMonoPresentation\.commentReading\s*\("), "MonoViewModel must cache commentReading via FloorReadingCache instead of recomputing MonoPresentation.commentReading in a getter"),
+        (re.compile(r"\bresolveQuoteTargets\s*\("), "MonoViewModel must delegate quote resolution to FloorReadingCache"),
+    ],
+    "Chogumi/Features/Mono/MonoScreen.swift": [
+        (re.compile(r"\.scrollDismissesKeyboard\s*\("), "MonoScreen has no inline text fields; omit .scrollDismissesKeyboard to avoid sheet keyboard dismissal scroll jumps"),
+    ],
+    "Chogumi/Features/Mono/MonoSecondaryViewsAndSheets.swift": [
+        (re.compile(r"ForEach\s*\(\s*Array\s*\(\s*(?:displayed|floors|reading\.floors)\.enumerated\s*\("), "MonoCommentsSectionView LazyVStack ForEach must iterate displayed directly with constant single-view rows"),
+    ],
     "Chogumi/Features/Profile/UserProfileSheetsView.swift": [
         (re.compile(r"\bstruct\s+UserReportSheet\b"), "UserReportSheet must stay deleted; reuse shared ModerationReportSheet in CommentModerationHost.swift"),
     ],
 }
+
+FLOOR_ANCHOR_SCREENS: tuple[str, ...] = (
+    "Chogumi/Features/Reader/TopicScreen.swift",
+    "Chogumi/Features/Reader/BlogScreen.swift",
+    "Chogumi/Features/Reader/IndexScreen.swift",
+    "Chogumi/Features/SubjectDetail/EpisodeDiscussionSheet.swift",
+    "Chogumi/Features/Community/TimelineDetailSheetView.swift",
+)
+
+HANDLE_HEIGHT_CALL_RE = re.compile(r"\bfloorAnchorController\.handleContentHeightChanged\s*\(")
+EPISODE_THREAD_VIEW_RE = re.compile(r"\bstruct\s+EpisodeThreadContentView\b[^{]*\{")
+EPISODE_VIEW_FORBIDDEN_DRAFT_RE = re.compile(r"\b(?:composerStore\.text|composerText)\b")
+INDEX_ANCHOR_CANCEL_KEYS: tuple[str, ...] = ("model.commentSort", "model.commentCreatorOnly")
+EXECUTE_FUNC_RE = re.compile(r"\bfunc\s+execute\s*\([^{]*\{")
+
+
+def _extract_brace_block(code: str, open_brace_index: int) -> str:
+    """Return the substring from `{` through its matching `}` in masked Swift source."""
+    if open_brace_index < 0 or open_brace_index >= len(code) or code[open_brace_index] != "{":
+        return ""
+    depth = 0
+    for idx in range(open_brace_index, len(code)):
+        ch = code[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return code[open_brace_index : idx + 1]
+    return ""
+
+
+def _check_floor_anchor_previous_height(rel: str, code_only: str) -> list[str]:
+    matches = list(HANDLE_HEIGHT_CALL_RE.finditer(code_only))
+    if not matches:
+        return [
+            f"{rel}: missing `floorAnchorController.handleContentHeightChanged(..., previousHeight: ...)` call"
+        ]
+    violations: list[str] = []
+    for match in matches:
+        args = swift_call_arguments(code_only, match.end() - 1)
+        if not re.search(r"\bpreviousHeight\s*:", args):
+            violations.append(
+                f"{rel}: `floorAnchorController.handleContentHeightChanged(...)` must forward `previousHeight:` so the first height change uses the exact delta"
+            )
+    return violations
+
+
+def _check_index_sort_filter_anchor_cancel(rel: str, code_only: str) -> list[str]:
+    violations: list[str] = []
+    for key in INDEX_ANCHOR_CANCEL_KEYS:
+        pattern = re.compile(rf"\.onChange\s*\(\s*of\s*:\s*{re.escape(key)}\s*\)\s*\{{")
+        matched = False
+        for match in pattern.finditer(code_only):
+            block = _extract_brace_block(code_only, match.end() - 1)
+            if "floorAnchorController.cancel()" in block:
+                matched = True
+                break
+        if not matched:
+            violations.append(
+                f"{rel}: missing `.onChange(of: {key})` cancelling `floorAnchorController.cancel()`"
+            )
+    return violations
+
+
+def _check_episode_thread_view_draft_isolation(rel: str, code_only: str) -> list[str]:
+    match = EPISODE_THREAD_VIEW_RE.search(code_only)
+    if not match:
+        return []
+    view_body = _extract_brace_block(code_only, match.end() - 1)
+    if EPISODE_VIEW_FORBIDDEN_DRAFT_RE.search(view_body):
+        return [
+            f"{rel}: `EpisodeThreadContentView` must never read `composerStore.text` or `composerText` (causes full-thread re-evaluation on every keystroke)"
+        ]
+    return []
+
+
+def _check_reader_anchor_followup_absorption(rel: str, code_only: str) -> list[str]:
+    match = EXECUTE_FUNC_RE.search(code_only)
+    if not match:
+        return []
+    exec_body = _extract_brace_block(code_only, match.end() - 1)
+    violations: list[str] = []
+    if "consumePendingPositiveGrowth(" not in exec_body:
+        violations.append(
+            f"{rel}: `ReaderFloorAnchorController.execute` must consume pending positive growth via `consumePendingPositiveGrowth(` before calling `markScrollActionCompleted`"
+        )
+    for completion in re.finditer(r"\bmarkScrollActionCompleted\s*\(", exec_body):
+        tail = exec_body[completion.end() :]
+        next_settle = re.search(r"\bscheduleSettleExpirationCheck\s*\(", tail)
+        segment = tail[: next_settle.start()] if next_settle else tail[:300]
+        if re.search(r"\b(?:perform|performNonAnimatedScroll)\s*\(", segment):
+            violations.append(
+                f"{rel}: `ReaderFloorAnchorController.execute` must not trigger a follow-up scroll after `markScrollActionCompleted` (follow-up scroll and 50ms echo absorption must run while `isScrollActionPending == true`)"
+            )
+            break
+    return violations
 
 
 def check_file_content(rel: str, text: str) -> list[str]:
@@ -385,6 +505,18 @@ def check_file_content(rel: str, text: str) -> list[str]:
     for pattern, reason in FORBIDDEN_PATTERNS_BY_FILE.get(rel, []):
         if pattern.search(code_only):
             violations.append(f"{rel}: forbidden pattern `{pattern.pattern}` ({reason})")
+
+    if rel in FLOOR_ANCHOR_SCREENS:
+        violations.extend(_check_floor_anchor_previous_height(rel, code_only))
+
+    if rel == "Chogumi/Features/Reader/IndexScreen.swift":
+        violations.extend(_check_index_sort_filter_anchor_cancel(rel, code_only))
+
+    if rel == "Chogumi/Features/SubjectDetail/EpisodeDiscussionSheet.swift":
+        violations.extend(_check_episode_thread_view_draft_isolation(rel, code_only))
+
+    if rel == "Packages/ChogumiKit/Sources/ChogumiUI/ReaderPresentation.swift":
+        violations.extend(_check_reader_anchor_followup_absorption(rel, code_only))
 
     return violations
 

@@ -1,5 +1,5 @@
 import ChogumiModel
-import ChogumiUI
+@testable import ChogumiUI
 import SwiftUI
 import XCTest
 
@@ -496,5 +496,381 @@ final class ReaderPresentationTests: XCTestCase {
         anchor.handleFocusPostIdChanged(5000)
         let refocused = anchor.consumeInitialFocusIfNeeded(focusPostId: 5000, in: freshReading, nowNanos: t0 + 3_000_000_000)
         XCTAssertEqual(refocused?.action, .scroll(id: 5000, anchor: .top))
+    }
+
+    func testReaderFloorAnchorStateFirstEventLargePositiveGrowthUsesPreviousHeightBaseline() {
+        let reading = makeSubReplyAnchorFixtureReading()
+        let t0: UInt64 = 1_000_000_000
+
+        // 场景 A：动作进行中（lastObservedContentHeight == nil）首次收到 +800pt 增高，须用 previousHeight 精确计入大增高
+        var pendingAnchor = ReaderFloorAnchorState()
+        let startedA = pendingAnchor.consumeInitialFocusIfNeeded(focusPostId: 5005, in: reading, nowNanos: t0)
+        XCTAssertEqual(startedA?.action, .twoPhaseScroll(anchorId: 5000, targetPostId: 5005))
+        XCTAssertNil(pendingAnchor.lastObservedContentHeight)
+        XCTAssertTrue(pendingAnchor.isScrollActionPending)
+
+        XCTAssertEqual(
+            pendingAnchor.handleContentHeightChanged(6800, previousHeight: 6000, nowNanos: t0 + 20_000_000),
+            .none
+        )
+        XCTAssertEqual(pendingAnchor.lastObservedContentHeight, 6800)
+        XCTAssertEqual(pendingAnchor.pendingPositiveGrowth, 800)
+        XCTAssertTrue(pendingAnchor.consumePendingLargePositiveGrowth(generation: startedA!.target.generation))
+        XCTAssertEqual(pendingAnchor.pendingPositiveGrowth, 0)
+        XCTAssertTrue(pendingAnchor.isScrollActionPending)
+
+        // 场景 B：首轮定位落定后（lastObservedContentHeight 仍为 nil）首次收到 +800pt 增高，须直接升级为两阶段重锚
+        var settledAnchor = ReaderFloorAnchorState()
+        let startedB = settledAnchor.consumeInitialFocusIfNeeded(focusPostId: 5005, in: reading, nowNanos: t0)
+        XCTAssertFalse(settledAnchor.markScrollActionCompleted(generation: startedB!.target.generation, nowNanos: t0 + 50_000_000))
+        XCTAssertNil(settledAnchor.lastObservedContentHeight)
+        XCTAssertFalse(settledAnchor.isScrollActionPending)
+
+        XCTAssertEqual(
+            settledAnchor.handleContentHeightChanged(6800, previousHeight: 6000, nowNanos: t0 + 200_000_000),
+            .twoPhaseScroll(anchorId: 5000, targetPostId: 5005)
+        )
+        XCTAssertEqual(settledAnchor.twoPhaseEscalations, 1)
+        XCTAssertTrue(settledAnchor.isScrollActionPending)
+
+        // 场景 C：非法或零值 previousHeight（如首次布局 0 -> 6000）安全回退默认阈值，不误判为大幅增高
+        var zeroBaselineAnchor = ReaderFloorAnchorState()
+        let startedC = zeroBaselineAnchor.consumeInitialFocusIfNeeded(focusPostId: 5005, in: reading, nowNanos: t0)
+        XCTAssertEqual(
+            zeroBaselineAnchor.handleContentHeightChanged(6000, previousHeight: 0, nowNanos: t0 + 15_000_000),
+            .none
+        )
+        XCTAssertEqual(zeroBaselineAnchor.pendingPositiveGrowth, ReaderFloorAnchorState.heightChangeThreshold)
+        XCTAssertFalse(zeroBaselineAnchor.consumePendingLargePositiveGrowth(generation: startedC!.target.generation))
+    }
+
+    func testReaderFloorAnchorStateFirstEventNegativeEchoUsesPreviousHeightBaseline() {
+        let reading = makeSubReplyAnchorFixtureReading()
+        let t0: UInt64 = 1_000_000_000
+
+        var anchor = ReaderFloorAnchorState()
+        let started = anchor.consumeInitialFocusIfNeeded(focusPostId: 5005, in: reading, nowNanos: t0)
+        XCTAssertEqual(started?.action, .twoPhaseScroll(anchorId: 5000, targetPostId: 5005))
+        XCTAssertNil(anchor.lastObservedContentHeight)
+        XCTAssertTrue(anchor.isScrollActionPending)
+
+        // 首次几何变化即为 LazyVStack 负向缩高回声（9840 -> 8940，-900pt）：绝不得误判为 +4pt 正向增高
+        XCTAssertEqual(
+            anchor.handleContentHeightChanged(8940, previousHeight: 9840, nowNanos: t0 + 25_000_000),
+            .none
+        )
+        XCTAssertEqual(anchor.lastObservedContentHeight, 8940)
+        XCTAssertEqual(anchor.pendingPositiveGrowth, 0)
+        XCTAssertFalse(anchor.consumePendingPositiveGrowth(generation: started!.target.generation))
+        XCTAssertFalse(anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 50_000_000))
+        XCTAssertFalse(anchor.isScrollActionPending)
+    }
+
+    @MainActor
+    func testReaderFloorAnchorControllerAbsorbsFollowUpScrollEchoWhilePending() async {
+        let reading = makeSubReplyAnchorFixtureReading()
+        let expansionStore = CommentFloorExpansionStore()
+
+        // 1. 两阶段定位（.twoPhaseScroll）：步一首帧 +800pt 触发二次主楼对齐；步二 +120pt 触发单次补滚，
+        // 补滚期间保持 isScrollActionPending == true 并完整吸收 -900pt / +450pt 回声，不重入、不升级。
+        let twoPhaseClock = VirtualFloorAnchorClock(startNanos: 1_000_000_000)
+        let twoPhaseController = ReaderFloorAnchorController(
+            nowNanos: { twoPhaseClock.nowNanos },
+            sleep: twoPhaseClock.makeSleepClosure()
+        )
+        let twoPhaseLog = RecordedFloorScrollLog()
+        let recordTwoPhaseScroll: @MainActor (Int, UnitPoint) -> Void = { id, anchor in
+            twoPhaseLog.record(id: id, anchor: anchor)
+        }
+
+        twoPhaseController.consumeInitialFocusIfNeeded(
+            focusPostId: 5005,
+            reading: reading,
+            expansionStore: expansionStore,
+            scrollTo: recordTwoPhaseScroll
+        )
+        await twoPhaseClock.settle()
+        XCTAssertEqual(twoPhaseLog.events, [RecordedFloorScroll(id: 5000, anchor: .top)])
+        XCTAssertTrue(twoPhaseController.currentState.isScrollActionPending)
+
+        // 步一首帧即遇到 +800pt 图片增高（previousHeight == 6000）
+        twoPhaseController.handleContentHeightChanged(6800, previousHeight: 6000, scrollTo: recordTwoPhaseScroll)
+        await twoPhaseClock.advance(by: .milliseconds(50))
+        XCTAssertEqual(
+            twoPhaseLog.events,
+            [
+                RecordedFloorScroll(id: 5000, anchor: .top),
+                RecordedFloorScroll(id: 5000, anchor: .top),
+            ]
+        )
+        XCTAssertTrue(twoPhaseController.currentState.isScrollActionPending)
+
+        // 步一二次对齐落定后进入步二（目标子回复居中）
+        await twoPhaseClock.advance(by: .milliseconds(50))
+        XCTAssertEqual(
+            twoPhaseLog.events,
+            [
+                RecordedFloorScroll(id: 5000, anchor: .top),
+                RecordedFloorScroll(id: 5000, anchor: .top),
+                RecordedFloorScroll(id: 5005, anchor: .center),
+            ]
+        )
+        XCTAssertTrue(twoPhaseController.currentState.isScrollActionPending)
+
+        // 步二 50ms 窗口内发生正向增高 +120pt -> 触发单次补滚且仍保持 isScrollActionPending == true
+        twoPhaseController.handleContentHeightChanged(6920, previousHeight: 6800, scrollTo: recordTwoPhaseScroll)
+        await twoPhaseClock.advance(by: .milliseconds(50))
+        XCTAssertEqual(
+            twoPhaseLog.events,
+            [
+                RecordedFloorScroll(id: 5000, anchor: .top),
+                RecordedFloorScroll(id: 5000, anchor: .top),
+                RecordedFloorScroll(id: 5005, anchor: .center),
+                RecordedFloorScroll(id: 5005, anchor: .center),
+            ]
+        )
+        XCTAssertTrue(
+            twoPhaseController.currentState.isScrollActionPending,
+            "Follow-up scroll must execute and wait 50ms echo absorption while isScrollActionPending remains true"
+        )
+
+        // 补滚的 50ms 回声吸收期内同时出现 -900pt 回收回声与 +450pt 估算回弹：必须全部吸收，绝不二次重入或升级两阶段
+        twoPhaseController.handleContentHeightChanged(6020, previousHeight: 6920, scrollTo: recordTwoPhaseScroll)
+        twoPhaseController.handleContentHeightChanged(6470, previousHeight: 6020, scrollTo: recordTwoPhaseScroll)
+        await twoPhaseClock.settle()
+        XCTAssertEqual(twoPhaseLog.events.count, 4)
+        XCTAssertTrue(twoPhaseController.currentState.isScrollActionPending)
+        XCTAssertEqual(twoPhaseController.currentState.twoPhaseEscalations, 0)
+
+        // 补滚 50ms 吸收窗口结束：正式解除 isScrollActionPending，不再连锁触发第二轮补滚
+        await twoPhaseClock.advance(by: .milliseconds(50))
+        XCTAssertFalse(twoPhaseController.currentState.isScrollActionPending)
+        XCTAssertEqual(twoPhaseController.currentState.pendingPositiveGrowth, 0)
+        XCTAssertEqual(twoPhaseLog.events.count, 4)
+        XCTAssertEqual(twoPhaseController.currentState.twoPhaseEscalations, 0)
+
+        // 静默 1.2s 后自动释放锚定且无残留睡眠任务
+        await twoPhaseClock.advance(by: .milliseconds(1_200))
+        XCTAssertNil(twoPhaseController.currentState.activeTarget)
+        XCTAssertEqual(twoPhaseClock.activeSleeperCount, 0)
+
+        // 2. 单步定位（.scroll）：补滚同样保持 isScrollActionPending == true 吸收回声，并在用户滚动与释放时干净取消
+        let singleClock = VirtualFloorAnchorClock(startNanos: 2_000_000_000)
+        var singleController: ReaderFloorAnchorController? = ReaderFloorAnchorController(
+            nowNanos: { singleClock.nowNanos },
+            sleep: singleClock.makeSleepClosure()
+        )
+        weak let weakSingleController = singleController
+        let singleLog = RecordedFloorScrollLog()
+        let recordSingleScroll: @MainActor (Int, UnitPoint) -> Void = { id, anchor in
+            singleLog.record(id: id, anchor: anchor)
+        }
+
+        singleController?.jump(
+            to: 5000,
+            reading: reading,
+            expansionStore: expansionStore,
+            scrollTo: recordSingleScroll
+        )
+        await singleClock.settle()
+        XCTAssertEqual(singleLog.events, [RecordedFloorScroll(id: 5000, anchor: .top)])
+        XCTAssertTrue(singleController?.currentState.isScrollActionPending == true)
+
+        singleController?.handleContentHeightChanged(2150, previousHeight: 2000, scrollTo: recordSingleScroll)
+        await singleClock.advance(by: .milliseconds(50))
+        XCTAssertEqual(
+            singleLog.events,
+            [
+                RecordedFloorScroll(id: 5000, anchor: .top),
+                RecordedFloorScroll(id: 5000, anchor: .top),
+            ]
+        )
+        XCTAssertTrue(singleController?.currentState.isScrollActionPending == true)
+
+        // 单步补滚 50ms 内负向回声被吸收
+        singleController?.handleContentHeightChanged(1650, previousHeight: 2150, scrollTo: recordSingleScroll)
+        await singleClock.advance(by: .milliseconds(50))
+        XCTAssertFalse(singleController?.currentState.isScrollActionPending == true)
+        XCTAssertEqual(singleLog.events.count, 2)
+
+        // 用户拖滚在补滚吸收期内立刻中断并取消全部挂起任务
+        singleController?.jump(
+            to: 5000,
+            reading: reading,
+            expansionStore: expansionStore,
+            scrollTo: recordSingleScroll
+        )
+        await singleClock.settle()
+        singleController?.handleContentHeightChanged(1850, previousHeight: 1650, scrollTo: recordSingleScroll)
+        await singleClock.advance(by: .milliseconds(50))
+        XCTAssertTrue(singleController?.currentState.isScrollActionPending == true)
+        singleController?.handleScrollPhaseChanged(.tracking)
+        await singleClock.settle()
+        XCTAssertNil(singleController?.currentState.activeTarget)
+        XCTAssertFalse(singleController?.currentState.isScrollActionPending == true)
+        XCTAssertEqual(singleClock.activeSleeperCount, 0)
+
+        // 挂起回声窗口期间释放控制器无循环引用
+        singleController?.jump(
+            to: 5000,
+            reading: reading,
+            expansionStore: expansionStore,
+            scrollTo: recordSingleScroll
+        )
+        await singleClock.settle()
+        XCTAssertEqual(singleClock.activeSleeperCount, 1)
+        singleController = nil
+        await singleClock.settle()
+        XCTAssertNil(weakSingleController)
+        XCTAssertEqual(singleClock.activeSleeperCount, 0)
+    }
+
+    private func makeSubReplyAnchorFixtureReading() -> FloorReading {
+        let opening = CommentThreadBo(
+            anchor: CommentItemBo(
+                id: 1001, mainId: 477_931, relatedId: 0,
+                creatorId: 1, creatorNickname: "OP", creatorUsername: "op", creatorAvatar: nil,
+                content: "主楼", createdAtMillis: 1, state: .normal
+            )
+        )
+        let floor5Anchor = CommentItemBo(
+            id: 5000, mainId: 477_931, relatedId: 0,
+            creatorId: 2, creatorNickname: "U", creatorUsername: "u", creatorAvatar: nil,
+            content: "#5 主楼", createdAtMillis: 2, state: .normal
+        )
+        let floor5Sub1 = CommentItemBo(
+            id: 5001, mainId: 477_931, relatedId: 5000,
+            creatorId: 1, creatorNickname: "OP", creatorUsername: "op", creatorAvatar: nil,
+            content: "#5-1", createdAtMillis: 3, state: .normal
+        )
+        let floor5Sub5 = CommentItemBo(
+            id: 5005, mainId: 477_931, relatedId: 5000,
+            creatorId: 1, creatorNickname: "OP", creatorUsername: "op", creatorAvatar: nil,
+            content: "#5-5", createdAtMillis: 4, state: .normal
+        )
+        return FloorReading(
+            threads: [opening, CommentThreadBo(anchor: floor5Anchor, replies: [floor5Sub1, floor5Sub5])],
+            firstIsPost: true,
+            blocked: BlockedUsers.none
+        )
+    }
+}
+
+private struct RecordedFloorScroll: Equatable {
+    let id: Int
+    let anchor: UnitPoint
+}
+
+@MainActor
+private final class RecordedFloorScrollLog {
+    private(set) var events: [RecordedFloorScroll] = []
+
+    func record(id: Int, anchor: UnitPoint) {
+        events.append(RecordedFloorScroll(id: id, anchor: anchor))
+    }
+}
+
+@MainActor
+private final class VirtualFloorAnchorClock {
+    private struct Sleeper {
+        let id: UUID
+        let sequence: UInt64
+        let deadline: Duration
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+
+    private let startNanos: UInt64
+    private(set) var now: Duration = .zero
+    private var nextSequence: UInt64 = 0
+    private var sleepers: [UUID: Sleeper] = [:]
+
+    init(startNanos: UInt64 = 0) {
+        self.startNanos = startNanos
+    }
+
+    var nowNanos: UInt64 {
+        startNanos + Self.nanos(of: now)
+    }
+
+    var activeSleeperCount: Int {
+        sleepers.count
+    }
+
+    func makeSleepClosure() -> @Sendable (Duration) async throws -> Void {
+        { [weak self] duration in
+            guard let self else { return }
+            try await self.sleep(for: duration)
+        }
+    }
+
+    func sleep(for duration: Duration) async throws {
+        let id = UUID()
+        nextSequence &+= 1
+        let sequence = nextSequence
+        let deadline = now + duration
+
+        try await withTaskCancellationHandler {
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                sleepers[id] = Sleeper(
+                    id: id,
+                    sequence: sequence,
+                    deadline: deadline,
+                    continuation: continuation
+                )
+            }
+        } onCancel: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if let removed = self.sleepers.removeValue(forKey: id) {
+                    removed.continuation.resume(throwing: CancellationError())
+                }
+            }
+        }
+    }
+
+    func settle() async {
+        for _ in 0..<8 {
+            await Task.yield()
+        }
+    }
+
+    func advance(by step: Duration) async {
+        await settle()
+        let target = now + step
+
+        while let nextDeadline = sleepers.values
+            .filter({ $0.deadline <= target })
+            .map(\.deadline)
+            .min()
+        {
+            now = nextDeadline
+            let due = sleepers.values
+                .filter { $0.deadline <= nextDeadline }
+                .sorted { $0.sequence < $1.sequence }
+            for item in due {
+                sleepers.removeValue(forKey: item.id)
+            }
+            for item in due {
+                item.continuation.resume(returning: ())
+            }
+            await settle()
+        }
+
+        now = target
+        await settle()
+    }
+
+    private static func nanos(of duration: Duration) -> UInt64 {
+        let (seconds, attoseconds) = duration.components
+        let secNanos = UInt64(max(0, seconds)) * 1_000_000_000
+        let subNanos = UInt64(max(0, attoseconds) / 1_000_000_000)
+        return secNanos + subNanos
     }
 }

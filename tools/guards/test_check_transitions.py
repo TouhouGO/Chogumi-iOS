@@ -528,6 +528,97 @@ class CheckTransitionsTests(unittest.TestCase):
         )
         self.assertEqual(check_source_file("Chogumi/Features/Today/Card.swift", valid_siblings), [])
 
+    def test_t5_forbids_poster_context_menu_wrapping_transparent_title_container(self) -> None:
+        # 1. Context menu chained on same view as .chogumiCardZoomTouchScope (wraps transparent title strip)
+        bad_chained_touch_scope = (
+            "Button(action: open) {\n"
+            "    VStack {\n"
+            "        SubjectPoster(rawURL: url)\n"
+            "            .chogumiCardZoomPosterAnchor(cornerRadius: ChogumiRadius.md)\n"
+            "        Text(verbatim: title)\n"
+            "    }\n"
+            "}\n"
+            ".buttonStyle(.plain)\n"
+            ".chogumiCardZoomTouchScope(target: .subject(id: 1), surface: \"today.toWatch\")\n"
+            ".subjectCollectionContextMenu(subjectId: 1, container: container)\n"
+        )
+        hits_chained = check_source_file("Chogumi/Features/Today/TodayToWatchSectionView.swift", bad_chained_touch_scope)
+        self.assertEqual(len(hits_chained), 1, hits_chained)
+        self.assertIn("[T5]", hits_chained[0])
+        self.assertIn("chogumiCardZoomTouchScope", hits_chained[0])
+
+        # 2. Context menu on outer ZStack enclosing .chogumiCardZoomTouchScope (e.g. ProgressPosterGridView)
+        bad_outer_zstack = (
+            "ZStack(alignment: .bottomTrailing) {\n"
+            "    Button(action: open) {\n"
+            "        VStack {\n"
+            "            SubjectPoster(rawURL: url)\n"
+            "                .chogumiCardZoomPosterAnchor(cornerRadius: ChogumiRadius.md)\n"
+            "            Text(verbatim: title)\n"
+            "        }\n"
+            "    }\n"
+            "    .buttonStyle(.plain)\n"
+            "    .chogumiCardZoomTouchScope(target: .subject(id: 1), surface: \"progress.grid.doing\")\n"
+            "    ProgressActionPill()\n"
+            "}\n"
+            ".accessibilityElement(children: .contain)\n"
+            ".subjectCollectionContextMenu(subjectId: 1, container: container)\n"
+        )
+        hits_zstack = check_source_file("Chogumi/Features/Progress/ProgressPosterGridView.swift", bad_outer_zstack)
+        self.assertEqual(len(hits_zstack), 1, hits_zstack)
+        self.assertIn("[T5]", hits_zstack[0])
+        self.assertIn("chogumiCardZoomTouchScope", hits_zstack[0])
+
+        # 3. Context menu on Button wrapping VStack/HStack around .chogumiCardZoomPosterAnchor even with outer touchScope
+        bad_stack_around_anchor = (
+            "VStack {\n"
+            "    Button(action: open) {\n"
+            "        VStack {\n"
+            "            SubjectPoster(rawURL: url)\n"
+            "                .chogumiCardZoomPosterAnchor(cornerRadius: ChogumiRadius.md)\n"
+            "            Text(verbatim: title)\n"
+            "        }\n"
+            "    }\n"
+            "    .buttonStyle(.plain)\n"
+            "    .subjectCollectionContextMenu(subjectId: 1, container: container)\n"
+            "}\n"
+            ".chogumiCardZoomTouchScope(target: .subject(id: 1), surface: \"userCollections.own.anime\")\n"
+        )
+        hits_stack = check_source_file("Chogumi/Features/Profile/UserCollectionsScreen.swift", bad_stack_around_anchor)
+        self.assertEqual(len(hits_stack), 1, hits_stack)
+        self.assertIn("[T5]", hits_stack[0])
+        self.assertIn("VStack", hits_stack[0])
+
+        # 4. Valid: poster-only Button with inner SubjectPoster(overlay: ZStack) + anchor + contextMenu, sibling title Button, outer touchScope
+        valid_isolated = (
+            "VStack(alignment: .leading, spacing: 0) {\n"
+            "    Button(action: open) {\n"
+            "        SubjectPoster(rawURL: url) {\n"
+            "            ZStack {\n"
+            "                ChogumiCoverBadgeOverlay(posterCornerRadius: ChogumiRadius.md)\n"
+            "            }\n"
+            "        }\n"
+            "        .chogumiCardZoomPosterAnchor(cornerRadius: ChogumiRadius.md)\n"
+            "        .contentShape(ChogumiCornerShape(radius: ChogumiRadius.md))\n"
+            "    }\n"
+            "    .buttonStyle(.plain)\n"
+            "    .accessibilityLabel(Text(verbatim: title))\n"
+            "    .subjectCollectionContextMenu(subjectId: 1, container: container)\n"
+            "    Button(action: open) {\n"
+            "        Text(verbatim: title)\n"
+            "            .padding(.top, ChogumiSpacing.xs)\n"
+            "            .contentShape(.rect)\n"
+            "    }\n"
+            "    .buttonStyle(.plain)\n"
+            "    .accessibilityHidden(true)\n"
+            "}\n"
+            ".chogumiCardZoomTouchScope(target: .subject(id: 1), surface: \"userCollections.own.anime\")\n"
+        )
+        self.assertEqual(
+            check_source_file("Chogumi/Features/Profile/UserCollectionsScreen.swift", valid_isolated),
+            [],
+        )
+
     # MARK: - T6
 
     def test_t6_enforces_image_viewer_over_full_screen(self) -> None:
@@ -1161,6 +1252,33 @@ class CheckTransitionsTests(unittest.TestCase):
             ),
             [],
         )
+
+        # UserCollectionsScreen and all transparent-title poster files forbid .chogumiCardZoomSource and ChogumiTactileKeyButtonStyle.
+        bad_collections = (
+            "Button(action: open) {\n"
+            "    VStack {\n"
+            "        SubjectPoster(rawURL: nil)\n"
+            "        Text(verbatim: \"日常\")\n"
+            "    }\n"
+            "}\n"
+            ".buttonStyle(ChogumiTactileKeyButtonStyle())\n"
+            ".chogumiCardZoomSource(target: .subject(id: 1), surface: \"userCollections.own.anime\", cornerRadius: ChogumiRadius.md)\n"
+        )
+        hits_collections_src = check_source_file(
+            "Chogumi/Features/Profile/UserCollectionsScreen.swift",
+            bad_collections,
+        )
+        self.assertEqual(len(hits_collections_src), 2, hits_collections_src)
+        self.assertTrue(any("chogumiCardZoomSource" in h for h in hits_collections_src), hits_collections_src)
+        self.assertTrue(any("ChogumiTactileKeyButtonStyle" in h for h in hits_collections_src), hits_collections_src)
+
+        hits_collections_expected = check_t8_expected_card_zoom_files(
+            "Chogumi/Features/Profile/UserCollectionsScreen.swift",
+            bad_collections,
+        )
+        self.assertEqual(len(hits_collections_expected), 2, hits_collections_expected)
+        self.assertTrue(any("chogumiCardZoomPosterAnchor" in h for h in hits_collections_expected), hits_collections_expected)
+        self.assertTrue(any("chogumiCardZoomTouchScope" in h for h in hits_collections_expected), hits_collections_expected)
 
     # MARK: - T9
 

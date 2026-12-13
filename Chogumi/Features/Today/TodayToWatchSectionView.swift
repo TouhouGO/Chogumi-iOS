@@ -63,8 +63,8 @@ private struct TodayToWatchCardView: View {
         let subject = item.card.subject
 
         VStack(alignment: .leading, spacing: 0) {
-            Button(action: openSubject) {
-                VStack(alignment: .leading, spacing: ChogumiSpacing.xs) {
+            VStack(alignment: .leading, spacing: 0) {
+                Button(action: openSubject) {
                     SubjectPoster(
                         rawURL: subject.coverURL,
                         quality: coverQuality,
@@ -84,31 +84,37 @@ private struct TodayToWatchCardView: View {
                         height: ChogumiControlMetrics.toWatchPosterHeight
                     )
                     .chogumiCardZoomPosterAnchor(cornerRadius: ChogumiRadius.lg)
+                    .contentShape(ChogumiCornerShape(radius: ChogumiRadius.lg))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(Text(verbatim: posterAccessibilityLabel))
+                .subjectCollectionContextMenu(
+                    subjectId: subject.id,
+                    subjectType: subject.type,
+                    currentCollectionType: currentCollectionType,
+                    origin: markOrigin,
+                    cornerRadius: ChogumiRadius.lg,
+                    container: container,
+                    router: router,
+                    onOpenDetail: openSubject,
+                    onEditCollection: editCollection
+                )
 
+                Button(action: openSubject) {
                     Text(verbatim: subject.displayName)
                         .font(ChogumiTypography.cardTitle)
                         .foregroundStyle(ChogumiColors.inkPrimary)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, ChogumiSpacing.xs)
+                        .contentShape(.rect)
                 }
-                .contentShape(.rect)
+                .buttonStyle(.plain)
+                .accessibilityHidden(true)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(Text(verbatim: posterAccessibilityLabel))
             .chogumiCardZoomTouchScope(
                 target: .subject(id: subject.id),
                 surface: "today.toWatch"
-            )
-            .subjectCollectionContextMenu(
-                subjectId: subject.id,
-                subjectType: subject.type,
-                currentCollectionType: currentCollectionType,
-                origin: markOrigin,
-                cornerRadius: ChogumiRadius.lg,
-                container: container,
-                router: router,
-                onOpenDetail: openSubject,
-                onEditCollection: editCollection
             )
 
             ProgressActionPill(

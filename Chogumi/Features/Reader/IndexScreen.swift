@@ -228,6 +228,12 @@ struct IndexScreen: View {
                 }
             }
         }
+        .onChange(of: model.commentSort) { _, _ in
+            floorAnchorController.cancel()
+        }
+        .onChange(of: model.commentCreatorOnly) { _, _ in
+            floorAnchorController.cancel()
+        }
         .task(id: indexId) {
             model.startIfNeeded()
         }
@@ -415,6 +421,7 @@ struct IndexScreen: View {
                 if previousMetrics.contentHeightRounded != nextMetrics.contentHeightRounded {
                     floorAnchorController.handleContentHeightChanged(
                         CGFloat(nextMetrics.contentHeightRounded),
+                        previousHeight: CGFloat(previousMetrics.contentHeightRounded),
                         proxy: proxy
                     )
                 }

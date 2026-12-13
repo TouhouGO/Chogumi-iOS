@@ -1170,8 +1170,30 @@ struct UserCollectionsScreen: View {
             navigation.openSubject(id: item.subjectId)
         }
 
-        return Button(action: openSubject) {
-            VStack(alignment: .leading, spacing: ChogumiSpacing.xs) {
+        var accessibilityParts = [subject.displayName]
+        if let viewerType {
+            let statusLabel = viewerType.displayLabel(for: item.subjectType)
+            accessibilityParts.append(isPendingMark ? "\(statusLabel)，待提交" : statusLabel)
+        }
+        if item.rate > 0 {
+            accessibilityParts.append("★ \(String(item.rate))")
+        }
+        if let resolvedScore = ChogumiCoverScoreBadge.resolvedBadge(
+            score: subject.ratingScore,
+            rank: subject.ratingRank,
+            features: model.features
+        ) {
+            switch resolvedScore {
+            case .score(let value):
+                accessibilityParts.append("评分 \(value)")
+            case .rank(let value):
+                accessibilityParts.append("排名 \(value)")
+            }
+        }
+        let posterAccessibilityLabel = accessibilityParts.joined(separator: "，")
+
+        return VStack(alignment: .leading, spacing: 0) {
+            Button(action: openSubject) {
                 SubjectPoster(
                     rawURL: subject.coverURL,
                     cornerRadius: ChogumiRadius.md,
@@ -1206,34 +1228,43 @@ struct UserCollectionsScreen: View {
                         }
                     )
                 }
+                .chogumiCardZoomPosterAnchor(cornerRadius: ChogumiRadius.md)
+                .contentShape(ChogumiCornerShape(radius: ChogumiRadius.md))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: posterAccessibilityLabel))
+            .subjectCollectionContextMenu(
+                subjectId: item.subjectId,
+                subjectType: item.subjectType,
+                currentCollectionType: effectiveCurrent,
+                hasPendingMark: isPendingMark,
+                origin: model.markOrigin,
+                cornerRadius: ChogumiRadius.md,
+                container: container,
+                onOpenDetail: openSubject,
+                onEditCollection: {
+                    editingTarget = CollectionEditTarget(id: subject.id, fallbackSubject: subject)
+                }
+            )
 
+            Button(action: openSubject) {
                 Text(verbatim: subject.displayName)
                     .font(ChogumiTypography.meta.weight(.medium))
                     .foregroundStyle(ChogumiColors.inkPrimary)
                     .lineLimit(2, reservesSpace: true)
+                    .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, ChogumiSpacing.xs)
+                    .contentShape(.rect)
             }
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(ChogumiTactileKeyButtonStyle())
-        .chogumiCardZoomSource(
+        .chogumiCardZoomTouchScope(
             target: .subject(id: item.subjectId),
             surface: showsViewerOrb
                 ? "userCollections.other.\(subjectType.rawValue)"
-                : "userCollections.own.\(subjectType.rawValue)",
-            cornerRadius: ChogumiRadius.md
-        )
-        .subjectCollectionContextMenu(
-            subjectId: item.subjectId,
-            subjectType: item.subjectType,
-            currentCollectionType: effectiveCurrent,
-            hasPendingMark: isPendingMark,
-            origin: model.markOrigin,
-            container: container,
-            onOpenDetail: openSubject,
-            onEditCollection: {
-                editingTarget = CollectionEditTarget(id: subject.id, fallbackSubject: subject)
-            }
+                : "userCollections.own.\(subjectType.rawValue)"
         )
     }
 

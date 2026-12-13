@@ -249,8 +249,201 @@ FORBIDDEN_FILES = (
 
 
 TIMELINE_ROW_REL = "Chogumi/Features/Community/TimelineRowView.swift"
+TIMELINE_FEED_REL = "Chogumi/Features/Community/TimelineFeedView.swift"
+USER_TIMELINE_REL = "Chogumi/Features/Profile/UserTimelineScreen.swift"
+TIMELINE_VIEW_MODEL_REL = "Chogumi/Features/Community/TimelineViewModel.swift"
 ZOOM_SOURCE_CALL_RE = re.compile(r"\.chogumiZoomSource\s*\(")
 CORNER_RADIUS_ARG_RE = re.compile(r"\bcornerRadius\s*:\s*([^,)]+)")
+ON_CHANGE_CALL_RE = re.compile(r"\.onChange\s*\(")
+LOGIN_PRESENTATION_OF_RE = re.compile(r"\bof\s*:\s*[^,)]*\bisLoginPresentationRequested\b")
+CLOSE_DETAIL_CALL_RE = re.compile(r"\bcloseDetail\s*\(\s*\)")
+DISMISS_STATUS_COMPOSER_CALL_RE = re.compile(r"\bdismissStatusComposer\s*\(\s*\)")
+CONDITIONAL_KEYWORD_RE = re.compile(r"\b(?:if|guard)\b")
+IF_KEYWORD_RE = re.compile(r"(?<!#)\bif\b")
+GUARD_KEYWORD_RE = re.compile(r"\bguard\b")
+ELSE_KEYWORD_RE = re.compile(r"\belse\b")
+UNAUTHENTICATED_COND_RE = re.compile(
+    r"!\s*(?:self\.)?container\.isAuthenticated\b"
+    r"|\b(?:self\.)?container\.isAuthenticated\s*==\s*false\b"
+)
+SOLE_AUTHENTICATED_COND_RE = re.compile(r"^\s*(?:self\.)?container\.isAuthenticated\s*$")
+MAKE_LOGIN_GATE_RUN_RE = re.compile(r"\bmakeLoginGate\s*\(\s*\)\s*\.run\b")
+
+
+def _find_matching_delimiter(code: str, opening: int, open_ch: str, close_ch: str) -> int | None:
+    if opening < 0 or opening >= len(code) or code[opening] != open_ch:
+        return None
+    depth = 1
+    for i in range(opening + 1, len(code)):
+        ch = code[i]
+        if ch == open_ch:
+            depth += 1
+        elif ch == close_ch:
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
+def _has_top_level_or(condition: str) -> bool:
+    paren_depth = 0
+    bracket_depth = 0
+    i = 0
+    n = len(condition)
+    while i < n:
+        ch = condition[i]
+        if ch == "(":
+            paren_depth += 1
+        elif ch == ")":
+            paren_depth = max(0, paren_depth - 1)
+        elif ch == "[":
+            bracket_depth += 1
+        elif ch == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+        elif paren_depth == 0 and bracket_depth == 0 and condition[i : i + 2] == "||":
+            return True
+        i += 1
+    return False
+
+
+def _scan_to_top_level_brace(code: str, start: int) -> int | None:
+    paren_depth = 0
+    bracket_depth = 0
+    for i in range(start, len(code)):
+        ch = code[i]
+        if ch == "(":
+            paren_depth += 1
+        elif ch == ")":
+            paren_depth = max(0, paren_depth - 1)
+        elif ch == "[":
+            bracket_depth += 1
+        elif ch == "]":
+            bracket_depth = max(0, bracket_depth - 1)
+        elif paren_depth == 0 and bracket_depth == 0:
+            if ch == "{":
+                return i
+            if ch in (";", "}"):
+                return None
+    return None
+
+
+def _check_login_presentation_sheet_dismissal(rel: str, code_only: str) -> list[str]:
+    violations: list[str] = []
+    bodies: list[str] = []
+
+    for match in ON_CHANGE_CALL_RE.finditer(code_only):
+        open_paren = match.end() - 1
+        close_paren = _find_matching_delimiter(code_only, open_paren, "(", ")")
+        if close_paren is None:
+            continue
+        args = code_only[open_paren + 1 : close_paren]
+        if not LOGIN_PRESENTATION_OF_RE.search(args):
+            continue
+
+        pos = close_paren + 1
+        while pos < len(code_only) and code_only[pos].isspace():
+            pos += 1
+        if pos < len(code_only) and code_only[pos] == "{":
+            close_brace = _find_matching_delimiter(code_only, pos, "{", "}")
+            if close_brace is not None:
+                bodies.append(code_only[pos + 1 : close_brace])
+                continue
+
+        inline_brace = args.find("{")
+        if inline_brace != -1:
+            inline_close = _find_matching_delimiter(args, inline_brace, "{", "}")
+            if inline_close is not None:
+                bodies.append(args[inline_brace + 1 : inline_close])
+
+    if not bodies:
+        violations.append(
+            f"{rel}: missing `.onChange(of: container.isLoginPresentationRequested)` handler "
+            "to close presented timeline sheets before LoginScreen mounts"
+        )
+        return violations
+
+    combined = "\n".join(bodies)
+    if not CONDITIONAL_KEYWORD_RE.search(combined):
+        violations.append(
+            f"{rel}: `.onChange(of: container.isLoginPresentationRequested)` must gate dismissal on the requested flag"
+        )
+    if not CLOSE_DETAIL_CALL_RE.search(combined):
+        violations.append(
+            f"{rel}: `.onChange(of: container.isLoginPresentationRequested)` must call `closeDetail()` "
+            "so TimelineDetailSheetView never blocks LoginScreen"
+        )
+    if not DISMISS_STATUS_COMPOSER_CALL_RE.search(combined):
+        violations.append(
+            f"{rel}: `.onChange(of: container.isLoginPresentationRequested)` must call `dismissStatusComposer()` "
+            "so TimelineStatusComposerSheet never blocks LoginScreen"
+        )
+    return violations
+
+
+def _check_timeline_vm_unauthenticated_login_gate(rel: str, code_only: str) -> list[str]:
+    violations: list[str] = []
+
+    for match in IF_KEYWORD_RE.finditer(code_only):
+        brace_pos = _scan_to_top_level_brace(code_only, match.end())
+        if brace_pos is None:
+            continue
+        close_brace = _find_matching_delimiter(code_only, brace_pos, "{", "}")
+        if close_brace is None:
+            continue
+        condition = code_only[match.end() : brace_pos]
+        body = code_only[brace_pos + 1 : close_brace]
+
+        if UNAUTHENTICATED_COND_RE.search(condition) and not _has_top_level_or(condition):
+            if MAKE_LOGIN_GATE_RUN_RE.search(body):
+                line_no = code_only.count("\n", 0, match.start()) + 1
+                violations.append(
+                    f"{rel}:{line_no}: `makeLoginGate().run` must not be nested inside an unauthenticated "
+                    "`if !container.isAuthenticated` branch (its action closure is unreachable dead code)"
+                )
+            continue
+
+        if SOLE_AUTHENTICATED_COND_RE.fullmatch(condition):
+            pos = close_brace + 1
+            while pos < len(code_only) and code_only[pos].isspace():
+                pos += 1
+            else_match = ELSE_KEYWORD_RE.match(code_only, pos)
+            if else_match:
+                else_pos = else_match.end()
+                while else_pos < len(code_only) and code_only[else_pos].isspace():
+                    else_pos += 1
+                if else_pos < len(code_only) and code_only[else_pos] == "{":
+                    else_close = _find_matching_delimiter(code_only, else_pos, "{", "}")
+                    if else_close is not None:
+                        else_body = code_only[else_pos + 1 : else_close]
+                        if MAKE_LOGIN_GATE_RUN_RE.search(else_body):
+                            line_no = code_only.count("\n", 0, else_match.start()) + 1
+                            violations.append(
+                                f"{rel}:{line_no}: `makeLoginGate().run` must not be nested inside the unauthenticated "
+                                "`else` branch of `if container.isAuthenticated` (its action closure is unreachable dead code)"
+                            )
+
+    for match in GUARD_KEYWORD_RE.finditer(code_only):
+        brace_pos = _scan_to_top_level_brace(code_only, match.end())
+        if brace_pos is None:
+            continue
+        close_brace = _find_matching_delimiter(code_only, brace_pos, "{", "}")
+        if close_brace is None:
+            continue
+        header = code_only[match.end() : brace_pos]
+        else_matches = list(ELSE_KEYWORD_RE.finditer(header))
+        if not else_matches:
+            continue
+        condition = header[: else_matches[-1].start()]
+        if SOLE_AUTHENTICATED_COND_RE.fullmatch(condition):
+            body = code_only[brace_pos + 1 : close_brace]
+            if MAKE_LOGIN_GATE_RUN_RE.search(body):
+                line_no = code_only.count("\n", 0, match.start()) + 1
+                violations.append(
+                    f"{rel}:{line_no}: `makeLoginGate().run` must not be nested inside the unauthenticated "
+                    "`else` branch of `guard container.isAuthenticated` (its action closure is unreachable dead code)"
+                )
+
+    return violations
 
 
 def _check_timeline_row_zoom_source(rel: str, code_only: str) -> list[str]:
@@ -296,6 +489,12 @@ def check_file_content(rel: str, text: str) -> list[str]:
 
     if rel == TIMELINE_ROW_REL:
         violations.extend(_check_timeline_row_zoom_source(rel, code_only))
+
+    if rel in (TIMELINE_FEED_REL, USER_TIMELINE_REL):
+        violations.extend(_check_login_presentation_sheet_dismissal(rel, code_only))
+
+    if rel == TIMELINE_VIEW_MODEL_REL:
+        violations.extend(_check_timeline_vm_unauthenticated_login_gate(rel, code_only))
 
     return violations
 

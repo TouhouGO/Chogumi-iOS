@@ -360,8 +360,12 @@ struct TopicScreen: View {
             .onScrollGeometryChange(for: Int.self) { geometry in
                 let height = geometry.contentSize.height
                 return height.isFinite ? Int(height.rounded()) : 0
-            } action: { _, nextHeight in
-                floorAnchorController.handleContentHeightChanged(CGFloat(nextHeight), proxy: proxy)
+            } action: { oldHeight, nextHeight in
+                floorAnchorController.handleContentHeightChanged(
+                    CGFloat(nextHeight),
+                    previousHeight: CGFloat(oldHeight),
+                    proxy: proxy
+                )
             }
             .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollEdgeEffectHidden(true, for: .bottom)

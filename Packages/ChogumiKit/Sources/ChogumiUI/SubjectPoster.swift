@@ -7,8 +7,9 @@ import SwiftUI
 /// - 经 `MediaURLResolving` 解析画质与占位链，交由 `CachedAsyncImage` 无闪烁加载；
 /// - 封面图与全部角标/渐变叠层裁进同一 `.continuous` 连续圆角，杜绝圆角漏边；
 /// - 任意列表/网格/详情封面完成解码后均以规范封面键预热 `CoverAmbientPaletteCache.shared`，保障跳转详情首帧零白闪；
-/// - 自身不挂载 `.contextMenu`，调用方将 `.matchedTransitionSource` 挂在内层 `SubjectPoster` 上、
-///   再在外层容器使用 `.subjectPosterContextMenu(cornerRadius:menu:)`，彻底隔离长按预览抖动。
+/// - 自身不挂载 `.contextMenu`，调用方将 `.matchedTransitionSource`（如 `.chogumiCardZoomPosterAnchor`）挂在内层
+///   不透明 `SubjectPoster` 上、再在外层仅包裹不透明表面（海报按钮或自带实底的卡片容器）处使用
+///   `.subjectPosterContextMenu(cornerRadius:menu:)`，避免透明外置标题区卷入长按浮起阴影与落位跳变。
 public struct SubjectPoster<Overlay: View>: View {
     private struct PendingPaletteImage {
         let token: UUID
@@ -217,7 +218,8 @@ public extension SubjectPoster where Overlay == EmptyView {
 }
 
 public extension View {
-    /// 将上下文菜单挂载于外层容器，与内层 `SubjectPoster` 的 `.matchedTransitionSource` 解耦，防止长按原位预览抖动。
+    /// 将上下文菜单挂载于不透明表面（仅包裹 `SubjectPoster` 的按钮或自带实底卡片容器），与内层 `.matchedTransitionSource` 解耦，
+    /// 防止长按预览将透明外置标题区卷入阴影底板或在形变落位时发生单帧跳变。
     @ViewBuilder
     func subjectPosterContextMenu<MenuContent: View>(
         cornerRadius: CGFloat = 12,

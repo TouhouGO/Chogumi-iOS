@@ -321,29 +321,10 @@ private struct SearchSubjectSortPageView: View {
                                 hasPendingMark: hasPendingMark,
                                 coverQuality: coverQuality,
                                 features: features,
-                                onOpenSubject: {
-                                    SubjectCoverHintCache.shared.record(
-                                        subjectId: subject.id,
-                                        coverURL: subject.coverURL,
-                                        displayName: subject.displayName
-                                    )
-                                    router.openSubject(id: subject.id)
-                                }
-                            )
-                            .chogumiCardZoomTouchScope(
-                                target: .subject(id: subject.id),
-                                surface: "search.subjectGrid"
-                            )
-                            .subjectCollectionContextMenu(
-                                subjectId: subject.id,
-                                subjectType: subject.type,
-                                currentCollectionType: currentMark,
-                                hasPendingMark: hasPendingMark,
-                                origin: viewModel.markOrigin,
-                                cornerRadius: ChogumiRadius.md,
+                                markOrigin: viewModel.markOrigin,
                                 container: container,
                                 router: router,
-                                onOpenDetail: {
+                                onOpenSubject: {
                                     SubjectCoverHintCache.shared.record(
                                         subjectId: subject.id,
                                         coverURL: subject.coverURL,
@@ -387,11 +368,15 @@ private struct SearchSubjectGridCell: View {
     let hasPendingMark: Bool
     let coverQuality: CoverQuality
     let features: AppFeatures
+    let markOrigin: MarkOrigin
+    let container: AppContainer
+    let router: AppRouter
     let onOpenSubject: @MainActor () -> Void
+    let onEditCollection: @MainActor () -> Void
 
     var body: some View {
-        Button(action: onOpenSubject) {
-            VStack(alignment: .leading, spacing: ChogumiSpacing.xs) {
+        VStack(alignment: .leading, spacing: 0) {
+            Button(action: onOpenSubject) {
                 SubjectPoster(
                     rawURL: subject.coverURL,
                     quality: coverQuality,
@@ -420,17 +405,62 @@ private struct SearchSubjectGridCell: View {
                     )
                 }
                 .chogumiCardZoomPosterAnchor(cornerRadius: ChogumiRadius.md)
+                .contentShape(ChogumiCornerShape(radius: ChogumiRadius.md))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(Text(verbatim: posterAccessibilityLabel))
+            .subjectCollectionContextMenu(
+                subjectId: subject.id,
+                subjectType: subject.type,
+                currentCollectionType: collectionMark,
+                hasPendingMark: hasPendingMark,
+                origin: markOrigin,
+                cornerRadius: ChogumiRadius.md,
+                container: container,
+                router: router,
+                onOpenDetail: onOpenSubject,
+                onEditCollection: onEditCollection
+            )
 
+            Button(action: onOpenSubject) {
                 Text(verbatim: subject.displayName)
                     .font(ChogumiTypography.badge)
                     .foregroundStyle(ChogumiColors.inkPrimary)
                     .lineLimit(2)
                     .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, ChogumiSpacing.xs)
+                    .contentShape(.rect)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .chogumiCardZoomTouchScope(
+            target: .subject(id: subject.id),
+            surface: "search.subjectGrid"
+        )
+    }
+
+    private var posterAccessibilityLabel: String {
+        var parts = [subject.displayName]
+        if let collectionMark, collectionMark != .unknown {
+            let statusLabel = collectionMark.displayLabel(for: subject.type)
+            parts.append(hasPendingMark ? "\(statusLabel)，待提交" : statusLabel)
+        }
+        if let resolvedScore = ChogumiCoverScoreBadge.resolvedBadge(
+            score: subject.ratingScore,
+            rank: subject.ratingRank,
+            features: features
+        ) {
+            switch resolvedScore {
+            case .score(let value):
+                parts.append("评分 \(value)")
+            case .rank(let value):
+                parts.append("排名 \(value)")
+            }
+        }
+        return parts.joined(separator: "，")
     }
 }
 
