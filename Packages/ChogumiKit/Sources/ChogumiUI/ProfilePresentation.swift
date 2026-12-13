@@ -29,7 +29,6 @@ public enum ProfileLayoutMetrics {
     public nonisolated static let collectionListPosterCornerRadius: CGFloat = ChogumiRadius.sm
     public nonisolated static let collectionListCommentFoldLineLimit: Int = 3
     public nonisolated static let collectionListMaxTags: Int = 3
-    public nonisolated static let collectionListCommentUnitsPerLine: Double = 24.0
     public nonisolated static let navSegmentedWidth: CGFloat = 176
     public nonisolated static let avatarUploadMaxEdgePx: Int = 600
     public nonisolated static let compactViewportScrollThreshold: CGFloat = 620
@@ -184,7 +183,30 @@ public enum UserCollectionsViewMode: String, CaseIterable, Hashable, Identifiabl
     }
 }
 
-/// 收藏页列表模式单行纯值投影（`56×75pt` 海报 + 标题/原名 + 底部齐平评分/日期/最多 3 个纯文本标签 + 下方全宽无框短评与 3 行折叠判定）。
+/// 收藏列表短评实测排版几何快照（绑定文本、展开态、Dynamic Type 字阶与可用宽度，避免跨状态错配比较）。
+public struct UserCollectionCommentMeasurement: Sendable, Equatable, Hashable {
+    public let text: String
+    public let isExpanded: Bool
+    public let dynamicTypeSize: DynamicTypeSize
+    public let width: CGFloat
+    public let height: CGFloat
+
+    public nonisolated init(
+        text: String,
+        isExpanded: Bool,
+        dynamicTypeSize: DynamicTypeSize,
+        width: CGFloat,
+        height: CGFloat
+    ) {
+        self.text = text
+        self.isExpanded = isExpanded
+        self.dynamicTypeSize = dynamicTypeSize
+        self.width = width
+        self.height = height
+    }
+}
+
+/// 收藏页列表模式单行纯值投影（`56×75pt` 海报 + 标题/原名 + 底部齐平评分/日期/最多 3 个纯文本标签 + 下方全宽无框短评与实测高度折叠判定）。
 public struct UserCollectionListRowPresentation: Sendable, Equatable, Hashable {
     public let subjectId: Int
     public let title: String
@@ -194,7 +216,6 @@ public struct UserCollectionListRowPresentation: Sendable, Equatable, Hashable {
     public let tags: [String]
     public let tagsText: String?
     public let comment: String?
-    public let canFoldComment: Bool
 
     public nonisolated init(
         subjectId: Int,
@@ -204,8 +225,7 @@ public struct UserCollectionListRowPresentation: Sendable, Equatable, Hashable {
         dateText: String?,
         tags: [String],
         tagsText: String?,
-        comment: String?,
-        canFoldComment: Bool
+        comment: String?
     ) {
         self.subjectId = subjectId
         self.title = title
@@ -215,7 +235,6 @@ public struct UserCollectionListRowPresentation: Sendable, Equatable, Hashable {
         self.tags = tags
         self.tagsText = tagsText
         self.comment = comment
-        self.canFoldComment = canFoldComment
     }
 
     public nonisolated static func project(
@@ -260,7 +279,6 @@ public struct UserCollectionListRowPresentation: Sendable, Equatable, Hashable {
 
         let trimmedComment = item.comment.trimmingCharacters(in: .whitespacesAndNewlines)
         let comment: String? = trimmedComment.isEmpty ? nil : trimmedComment
-        let canFold = comment.map { needsCommentFold($0) } ?? false
 
         return UserCollectionListRowPresentation(
             subjectId: item.subjectId,
@@ -270,8 +288,7 @@ public struct UserCollectionListRowPresentation: Sendable, Equatable, Hashable {
             dateText: dateText,
             tags: cleanTags,
             tagsText: tagsText,
-            comment: comment,
-            canFoldComment: canFold
+            comment: comment
         )
     }
 
@@ -283,35 +300,36 @@ public struct UserCollectionListRowPresentation: Sendable, Equatable, Hashable {
         showListComments ? row.comment : nil
     }
 
-    /// 确定性判断短评在全宽正文字阶下是否超过 `maxLines` 行（零 `GeometryReader`、零首帧抖动）。
-    public nonisolated static func needsCommentFold(
-        _ comment: String,
-        maxLines: Int = ProfileLayoutMetrics.collectionListCommentFoldLineLimit,
-        unitsPerLine: Double = ProfileLayoutMetrics.collectionListCommentUnitsPerLine
+    /// 按实测折叠态与完整态排版高度（同文本、同 Dynamic Type 字阶、同可用宽度）决定是否展示「展开 / 收起」，
+    /// 复用全应用唯一判定 `CollapsibleTextBlock.isTruncatable`，杜绝大字号或窄屏下出现不可展开的截断。
+    public nonisolated static func showsCommentFoldToggle(
+        text: String,
+        isExpanded: Bool,
+        dynamicTypeSize: DynamicTypeSize,
+        collapsed: UserCollectionCommentMeasurement?,
+        full: UserCollectionCommentMeasurement?
     ) -> Bool {
-        let trimmed = comment.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, maxLines > 0, unitsPerLine > 0 else { return false }
-
-        let normalized = trimmed
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        let logicalLines = normalized.split(separator: "\n", omittingEmptySubsequences: false)
-        var estimatedLines = 0
-        for line in logicalLines {
-            if line.isEmpty {
-                estimatedLines += 1
-            } else {
-                var units = 0.0
-                for scalar in line.unicodeScalars {
-                    units += scalar.value <= 0x02FF ? 0.52 : 1.0
-                }
-                estimatedLines += max(1, Int(ceil(units / unitsPerLine)))
-            }
-            if estimatedLines > maxLines {
-                return true
-            }
+        if isExpanded {
+            return true
         }
-        return false
+        guard let collapsed,
+              let full,
+              collapsed.text == text,
+              full.text == text,
+              collapsed.dynamicTypeSize == dynamicTypeSize,
+              full.dynamicTypeSize == dynamicTypeSize,
+              collapsed.width.isFinite,
+              full.width.isFinite,
+              collapsed.width > 0,
+              full.width > 0,
+              abs(collapsed.width - full.width) <= 1 else {
+            return false
+        }
+        return CollapsibleTextBlock.isTruncatable(
+            isExpanded: false,
+            collapsedHeight: collapsed.height,
+            fullHeight: full.height
+        )
     }
 }
 

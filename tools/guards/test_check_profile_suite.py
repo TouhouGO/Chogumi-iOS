@@ -346,6 +346,9 @@ class CheckProfileSuiteTests(unittest.TestCase):
         col_hits = check_file_content("Chogumi/Features/Profile/UserCollectionsScreen.swift", bad_grid)
         self.assertTrue(any("UserCollectionsViewMode" in h for h in col_hits), col_hits)
         self.assertTrue(any("UserCollectionListRowPresentation" in h for h in col_hits), col_hits)
+        self.assertTrue(any("UserCollectionCommentMeasurement(" in h for h in col_hits), col_hits)
+        self.assertTrue(any("showsCommentFoldToggle(" in h for h in col_hits), col_hits)
+        self.assertTrue(any(".onGeometryChange(" in h for h in col_hits), col_hits)
         self.assertTrue(any("collectionListPosterSize" in h for h in col_hits), col_hits)
         self.assertTrue(any("ToolbarItemGroup(placement: .topBarTrailing)" in h for h in col_hits), col_hits)
         self.assertTrue(any("列表显示短评" in h for h in col_hits), col_hits)
@@ -353,6 +356,23 @@ class CheckProfileSuiteTests(unittest.TestCase):
         self.assertTrue(any("commentPreview:" in h for h in col_hits), col_hits)
         self.assertTrue(any("subjectPosterCell` grid must remain 100% pure" in h for h in col_hits), col_hits)
         self.assertTrue(any("查看短评" in h for h in col_hits), col_hits)
+
+        pres_bad = """
+        enum ProfileLayoutMetrics {
+            static let collectionListCommentUnitsPerLine: Double = 24.0
+        }
+        struct UserCollectionListRowPresentation {
+            static func needsCommentFold(_ comment: String) -> Bool { false }
+        }
+        """
+        pres_hits = check_file_content(
+            "Packages/ChogumiKit/Sources/ChogumiUI/ProfilePresentation.swift",
+            pres_bad,
+        )
+        self.assertTrue(any("needsCommentFold" in h for h in pres_hits), pres_hits)
+        self.assertTrue(any("collectionListCommentUnitsPerLine" in h for h in pres_hits), pres_hits)
+        self.assertTrue(any("CollapsibleTextBlock.isTruncatable(" in h for h in pres_hits), pres_hits)
+        self.assertTrue(any("showsCommentFoldToggle(" in h for h in pres_hits), pres_hits)
 
         poster_hits = check_file_content("Packages/ChogumiKit/Sources/ChogumiUI/SubjectPoster.swift", "struct Empty {}")
         self.assertTrue(any("SubjectCollectionCommentPreview:" in h for h in poster_hits), poster_hits)

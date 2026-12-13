@@ -109,6 +109,10 @@ final class UserCollectionsViewModel {
         }
     }
 
+    func collapseComment(subjectId: Int) {
+        expandedCommentSubjectIds.remove(subjectId)
+    }
+
     func statusCount(for status: CollectionType) -> Int {
         guard case .subject(let type) = selectedDomain else { return 0 }
         let key = OtherCollectionsPartitionKey(subjectType: type, status: status)
@@ -307,6 +311,7 @@ final class UserCollectionsViewModel {
         personsPager?.clear()
         personsPager = nil
         shownMonoDomains.removeAll()
+        expandedCommentSubjectIds.removeAll()
         otherCollections = PagedList()
         characters = PagedList()
         persons = PagedList()
@@ -1434,43 +1439,17 @@ struct UserCollectionsScreen: View {
             }
 
             if let displayedComment {
-                VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
-                    Button(action: openSubject) {
-                        Text(verbatim: displayedComment)
-                            .font(ChogumiTypography.body)
-                            .foregroundStyle(ChogumiColors.inkSecondary)
-                            .lineSpacing(ChogumiReadingMetrics.lineSpacing(for: .standard, role: .compact))
-                            .lineLimit(isExpanded ? nil : ProfileLayoutMetrics.collectionListCommentFoldLineLimit)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect)
+                UserCollectionListCommentBlock(
+                    text: displayedComment,
+                    isExpanded: isExpanded,
+                    onOpenSubject: openSubject,
+                    onToggleExpanded: {
+                        model.toggleCommentExpanded(subjectId: item.subjectId)
+                    },
+                    onResetExpanded: {
+                        model.collapseComment(subjectId: item.subjectId)
                     }
-                    .buttonStyle(.plain)
-
-                    if row.canFoldComment {
-                        Button {
-                            ChogumiPushZoomRegistry.shared.clearTouchDown()
-                            withAnimation(
-                                ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)
-                            ) {
-                                model.toggleCommentExpanded(subjectId: item.subjectId)
-                            }
-                        } label: {
-                            HStack(spacing: ChogumiSpacing.xxs) {
-                                Text(verbatim: isExpanded ? "收起" : "展开")
-                                    .font(ChogumiTypography.badge.weight(.medium))
-                                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                                    .font(.system(.caption2, design: .default, weight: .semibold))
-                                    .accessibilityHidden(true)
-                            }
-                            .foregroundStyle(ChogumiColors.accent)
-                            .padding(.vertical, ChogumiSpacing.xxs)
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.top, ChogumiSpacing.xs)
+                )
             }
         }
         .padding(.vertical, ChogumiSpacing.sm)
@@ -1688,4 +1667,117 @@ struct UserCollectionsScreen: View {
         .accessibilityHidden(true)
     }
 
+}
+
+private struct UserCollectionListCommentBlock: View {
+    let text: String
+    let isExpanded: Bool
+    let onOpenSubject: () -> Void
+    let onToggleExpanded: () -> Void
+    let onResetExpanded: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var collapsedMeasurement: UserCollectionCommentMeasurement?
+    @State private var fullMeasurement: UserCollectionCommentMeasurement?
+
+    private var showsToggleButton: Bool {
+        UserCollectionListRowPresentation.showsCommentFoldToggle(
+            text: text,
+            isExpanded: isExpanded,
+            dynamicTypeSize: dynamicTypeSize,
+            collapsed: collapsedMeasurement,
+            full: fullMeasurement
+        )
+    }
+
+    var body: some View {
+        let lineSpacing = ChogumiReadingMetrics.lineSpacing(for: .standard, role: .compact)
+        let currentText = text
+        let currentExpanded = isExpanded
+        let currentDynamicType = dynamicTypeSize
+
+        VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
+            Button(action: onOpenSubject) {
+                Text(verbatim: text)
+                    .font(ChogumiTypography.body)
+                    .foregroundStyle(ChogumiColors.inkSecondary)
+                    .lineSpacing(lineSpacing)
+                    .lineLimit(isExpanded ? nil : ProfileLayoutMetrics.collectionListCommentFoldLineLimit)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: UserCollectionCommentMeasurement.self) { proxy in
+                        UserCollectionCommentMeasurement(
+                            text: currentText,
+                            isExpanded: currentExpanded,
+                            dynamicTypeSize: currentDynamicType,
+                            width: proxy.size.width,
+                            height: proxy.size.height
+                        )
+                    } action: { _, measurement in
+                        if !measurement.isExpanded, measurement.width > 0, measurement.height > 0 {
+                            collapsedMeasurement = measurement
+                        }
+                    }
+                    .background(alignment: .topLeading) {
+                        if !isExpanded {
+                            Text(verbatim: text)
+                                .font(ChogumiTypography.body)
+                                .lineSpacing(lineSpacing)
+                                .lineLimit(nil)
+                                .multilineTextAlignment(.leading)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .hidden()
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                                .onGeometryChange(for: UserCollectionCommentMeasurement.self) { proxy in
+                                    UserCollectionCommentMeasurement(
+                                        text: currentText,
+                                        isExpanded: false,
+                                        dynamicTypeSize: currentDynamicType,
+                                        width: proxy.size.width,
+                                        height: proxy.size.height
+                                    )
+                                } action: { _, measurement in
+                                    if measurement.width > 0, measurement.height > 0 {
+                                        fullMeasurement = measurement
+                                    }
+                                }
+                        }
+                    }
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+
+            if showsToggleButton {
+                Button {
+                    ChogumiPushZoomRegistry.shared.clearTouchDown()
+                    withAnimation(
+                        ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)
+                    ) {
+                        onToggleExpanded()
+                    }
+                } label: {
+                    HStack(spacing: ChogumiSpacing.xxs) {
+                        Text(verbatim: isExpanded ? "收起" : "展开")
+                            .font(ChogumiTypography.badge.weight(.medium))
+                        Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                            .font(.system(.caption2, design: .default, weight: .semibold))
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(ChogumiColors.accent)
+                    .padding(.vertical, ChogumiSpacing.xxs)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.top, ChogumiSpacing.xs)
+        .onChange(of: text) { _, _ in
+            if isExpanded {
+                onResetExpanded()
+            }
+        }
+    }
 }

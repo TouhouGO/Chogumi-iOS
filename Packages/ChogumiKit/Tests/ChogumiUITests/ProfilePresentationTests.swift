@@ -2,6 +2,7 @@ import ChogumiModel
 import ChogumiUI
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 
 struct ProfilePresentationTests {
@@ -307,7 +308,6 @@ struct ProfilePresentationTests {
         #expect(row.tags == ["汤浅政明", "运动", "热血"])
         #expect(row.tagsText == "汤浅政明 运动 热血")
         #expect(row.comment == longComment)
-        #expect(row.canFoldComment == true)
         #expect(UserCollectionListRowPresentation.displayedComment(from: row, showListComments: true) == longComment)
         #expect(UserCollectionListRowPresentation.displayedComment(from: row, showListComments: false) == nil)
 
@@ -316,7 +316,7 @@ struct ProfilePresentationTests {
             #expect(!text.contains(where: { middleDots.contains($0) }))
         }
 
-        // 无短评、无评分且原名与展示名相同：省略原名、省略评分、短评为 nil 且不可折叠
+        // 无短评、无评分且原名与展示名相同：省略原名、省略评分、短评为 nil
         let blankItem = UserCollectionBo(
             subjectId: 876,
             subjectType: .anime,
@@ -344,12 +344,177 @@ struct ProfilePresentationTests {
         #expect(blankRow.tags.isEmpty)
         #expect(blankRow.tagsText == nil)
         #expect(blankRow.comment == nil)
-        #expect(blankRow.canFoldComment == false)
+    }
 
-        // 短评不超过 3 行时不显示展开按钮；4 个显式换行行时触发折叠
-        #expect(UserCollectionListRowPresentation.needsCommentFold("前四集把时间流逝的重量铺得极轻又极稳。") == false)
-        #expect(UserCollectionListRowPresentation.needsCommentFold("第一行\n第二行\n第三行") == false)
-        #expect(UserCollectionListRowPresentation.needsCommentFold("第一行\n第二行\n第三行\n第四行") == true)
+    @Test
+    func userCollectionListCommentFoldUsesRenderedGeometryAcrossDynamicTypeAndWidth() {
+        let sixtyCharComment = String(repeating: "评", count: 60)
+
+        // 标准字号下 60 字恰好 3 行：折叠态与完整态高度一致，不展示展开按钮
+        #expect(
+            UserCollectionListRowPresentation.showsCommentFoldToggle(
+                text: sixtyCharComment,
+                isExpanded: false,
+                dynamicTypeSize: .large,
+                collapsed: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .large,
+                    width: 361,
+                    height: 68
+                ),
+                full: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .large,
+                    width: 361,
+                    height: 68
+                )
+            ) == false
+        )
+
+        // 辅助功能大字号下同样 60 字超过 3 行：按实测完整高度触发「展开」按钮，无隐藏截断
+        #expect(
+            UserCollectionListRowPresentation.showsCommentFoldToggle(
+                text: sixtyCharComment,
+                isExpanded: false,
+                dynamicTypeSize: .accessibility3,
+                collapsed: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .accessibility3,
+                    width: 361,
+                    height: 112
+                ),
+                full: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .accessibility3,
+                    width: 361,
+                    height: 224
+                )
+            ) == true
+        )
+
+        // 窄屏宽度导致折行超出 3 行：同样触发「展开」按钮
+        #expect(
+            UserCollectionListRowPresentation.showsCommentFoldToggle(
+                text: sixtyCharComment,
+                isExpanded: false,
+                dynamicTypeSize: .large,
+                collapsed: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .large,
+                    width: 280,
+                    height: 68
+                ),
+                full: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .large,
+                    width: 280,
+                    height: 92
+                )
+            ) == true
+        )
+
+        // 已展开态即使尚未完成新测量也始终保留「收起」入口
+        #expect(
+            UserCollectionListRowPresentation.showsCommentFoldToggle(
+                text: sixtyCharComment,
+                isExpanded: true,
+                dynamicTypeSize: .accessibility3,
+                collapsed: nil,
+                full: nil
+            ) == true
+        )
+
+        // 跨字号、跨文本、跨宽度或未超容差的错配测量一律拒绝，杜绝误判
+        #expect(
+            UserCollectionListRowPresentation.showsCommentFoldToggle(
+                text: sixtyCharComment,
+                isExpanded: false,
+                dynamicTypeSize: .accessibility3,
+                collapsed: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .accessibility3,
+                    width: 361,
+                    height: 112
+                ),
+                full: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .large,
+                    width: 361,
+                    height: 224
+                )
+            ) == false
+        )
+        #expect(
+            UserCollectionListRowPresentation.showsCommentFoldToggle(
+                text: sixtyCharComment,
+                isExpanded: false,
+                dynamicTypeSize: .large,
+                collapsed: UserCollectionCommentMeasurement(
+                    text: "旧短评",
+                    isExpanded: false,
+                    dynamicTypeSize: .large,
+                    width: 361,
+                    height: 68
+                ),
+                full: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .large,
+                    width: 361,
+                    height: 120
+                )
+            ) == false
+        )
+        #expect(
+            UserCollectionListRowPresentation.showsCommentFoldToggle(
+                text: sixtyCharComment,
+                isExpanded: false,
+                dynamicTypeSize: .large,
+                collapsed: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .large,
+                    width: 361,
+                    height: 68
+                ),
+                full: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .large,
+                    width: 280,
+                    height: 120
+                )
+            ) == false
+        )
+        #expect(
+            UserCollectionListRowPresentation.showsCommentFoldToggle(
+                text: sixtyCharComment,
+                isExpanded: false,
+                dynamicTypeSize: .large,
+                collapsed: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .large,
+                    width: 361,
+                    height: 68
+                ),
+                full: UserCollectionCommentMeasurement(
+                    text: sixtyCharComment,
+                    isExpanded: false,
+                    dynamicTypeSize: .large,
+                    width: 361,
+                    height: 69.5
+                )
+            ) == false
+        )
     }
 
     @Test

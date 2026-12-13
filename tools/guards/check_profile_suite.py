@@ -41,6 +41,9 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("public enum UserCollectionsViewMode:", "UserCollections grid/list view mode SSOT must live in ProfilePresentation.swift"),
         ("public struct UserCollectionListRowPresentation:", "UserCollections Option 3 editorial list row projection must live in ProfilePresentation.swift"),
         ("collectionListPosterSize = CGSize(width: 56, height: 75)", "UserCollections Option 3 editorial list poster must be locked to 56x75pt"),
+        ("public struct UserCollectionCommentMeasurement:", "UserCollections editorial list comment truncation must carry rendered geometry measurements"),
+        ("func showsCommentFoldToggle(", "UserCollections editorial list comment fold toggle must evaluate measured geometry"),
+        ("CollapsibleTextBlock.isTruncatable(", "UserCollections editorial list comment fold toggle must delegate to CollapsibleTextBlock.isTruncatable"),
     ],
     "Chogumi/Features/Shared/CollectionEditSheet.swift": [
         ("commentPreview: SubjectCollectionCommentPreview? = nil", "subjectCollectionContextMenu must forward optional commentPreview to subjectPosterContextMenu"),
@@ -96,6 +99,9 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("commentPreview:", "UserCollectionsScreen grid and list posters must wire commentPreview into subjectCollectionContextMenu"),
         ("UserCollectionsViewMode", "UserCollectionsScreen must support native grid/list switching via UserCollectionsViewMode"),
         ("UserCollectionListRowPresentation", "UserCollectionsScreen list rows must derive content from UserCollectionListRowPresentation"),
+        ("UserCollectionCommentMeasurement(", "UserCollectionsScreen list comments must capture rendered geometry measurements via UserCollectionCommentMeasurement"),
+        ("showsCommentFoldToggle(", "UserCollectionsScreen list comments must decide expand/collapse visibility via showsCommentFoldToggle"),
+        (".onGeometryChange(", "UserCollectionsScreen list comments must measure rendered text height via .onGeometryChange instead of fixed char-count heuristics"),
         ("ProfileLayoutMetrics.collectionListPosterSize", "UserCollectionsScreen list rows must use 56x75pt ProfileLayoutMetrics.collectionListPosterSize"),
         ("ToolbarItemGroup(placement: .topBarTrailing)", "UserCollectionsScreen subject domains must expose native top-right layout toggle and options menu"),
         ('"列表显示短评"', "UserCollectionsScreen options menu must expose synced 列表显示短评 toggle"),
@@ -164,6 +170,8 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (re.compile(r"\benum\s+TasteLean\b"), "TasteLean domain derivation must live in ChogumiModel"),
         (re.compile(r"\bstruct\s+CareerPortrait\b"), "CareerPortrait domain derivation must live in ChogumiModel"),
         (re.compile(r"\bfunc\s+resolvedCount\b"), "ProfileShortcutKind must not retain unused profile-tile resolvedCount helper"),
+        (re.compile(r"\bneedsCommentFold\b"), "UserCollectionListRowPresentation must not use fixed char-count needsCommentFold heuristics (use measured geometry via CollapsibleTextBlock.isTruncatable)"),
+        (re.compile(r"\bcollectionListCommentUnitsPerLine\b"), "ProfileLayoutMetrics must not hardcode collectionListCommentUnitsPerLine char-count heuristics"),
     ],
     "Chogumi/Features/Profile/UserProfileScreen.swift": [
         (re.compile(r"\bChogumiUnderlineTabStrip\b"), "UserProfileScreen uses Scheme B non-tab hardware backplate, never inline underline tabs"),
