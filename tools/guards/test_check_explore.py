@@ -162,6 +162,7 @@ class CheckExploreTests(unittest.TestCase):
         hits = check_file_contract("Chogumi/Features/Explore/ExploreCinemaHeroView.swift", multiline_drag_hero)
         self.assertTrue(any(".gesture(DragGesture" in h for h in hits), hits)
         self.assertTrue(any("DragGesture(" in h for h in hits), hits)
+        self.assertTrue(any("ExplorePresentation.cinemaSlideDelta(" in h for h in hits), hits)
         self.assertTrue(any(".chogumiHorizontalPanGesture(" in h for h in hits), hits)
         self.assertTrue(any("ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(" in h for h in hits), hits)
         self.assertTrue(any("ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(" in h for h in hits), hits)
@@ -177,6 +178,7 @@ class CheckExploreTests(unittest.TestCase):
         valid_hero = (
             "struct ExploreCinemaHeroView {\n"
             "  var body: some View {\n"
+            "    let _ = ExplorePresentation.cinemaSlideDelta(from: 0, to: 1, count: 2, dragDelta: 1)\n"
             "    let _ = ExplorePresentation.cinemaSlideGeometry(delta: 0)\n"
             "    let _ = ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(0, stepOffset: 168, itemCount: 2, reduceMotion: false)\n"
             "    let _ = ChogumiHorizontalCarouselSwipeMath.resolveStepDelta(translationX: 0, velocityX: 0, commitDistance: 48, commitVelocity: 300, itemCount: 2, isCancelled: false)\n"

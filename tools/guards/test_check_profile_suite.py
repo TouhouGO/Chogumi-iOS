@@ -347,6 +347,8 @@ class CheckProfileSuiteTests(unittest.TestCase):
         self.assertTrue(any("UserCollectionsViewMode" in h for h in col_hits), col_hits)
         self.assertTrue(any("UserCollectionListRowPresentation" in h for h in col_hits), col_hits)
         self.assertTrue(any("UserCollectionCommentMeasurement(" in h for h in col_hits), col_hits)
+        self.assertTrue(any("commentExpansion.reconcile(with: items)" in h for h in col_hits), col_hits)
+        self.assertTrue(any("commentExpansion.reconcile(with: otherCollections.items)" in h for h in col_hits), col_hits)
         self.assertTrue(any("showsCommentFoldToggle(" in h for h in col_hits), col_hits)
         self.assertTrue(any(".onGeometryChange(" in h for h in col_hits), col_hits)
         self.assertTrue(any("collectionListPosterSize" in h for h in col_hits), col_hits)
@@ -375,6 +377,7 @@ class CheckProfileSuiteTests(unittest.TestCase):
         self.assertTrue(any("showsCommentFoldToggle(" in h for h in pres_hits), pres_hits)
 
         poster_hits = check_file_content("Packages/ChogumiKit/Sources/ChogumiUI/SubjectPoster.swift", "struct Empty {}")
+        self.assertTrue(any("UserCollectionListRowPresentation.project(" in h for h in poster_hits), poster_hits)
         self.assertTrue(any("SubjectCollectionCommentPreview:" in h for h in poster_hits), poster_hits)
         self.assertTrue(any("SubjectCollectionCommentPreviewCard: View" in h for h in poster_hits), poster_hits)
         self.assertTrue(any("ChogumiColors.elevated" in h for h in poster_hits), poster_hits)

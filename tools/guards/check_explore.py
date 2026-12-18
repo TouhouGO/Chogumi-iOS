@@ -81,6 +81,7 @@ FILE_CONTRACTS: dict[str, dict[str, list[tuple[str, str]]]] = {
     },
     "Chogumi/Features/Explore/ExploreCinemaHeroView.swift": {
         "require": [
+            ("ExplorePresentation.cinemaSlideDelta(", "画廊须按当前拖动方向解析双海报邻居位置"),
             ("ExplorePresentation.cinemaSlideGeometry", "Cinema hero must compute slide transforms via `ExplorePresentation.cinemaSlideGeometry`"),
             ("ExploreHeroCaptionView", "Cinema hero caption and skeleton must use constant-height `ExploreHeroCaptionView` so swiping never shifts vertically"),
             (".chogumiWheelSwipeExcluded()", "Cinema hero horizontal gallery must isolate gestures from outer domain wheel swipe"),

@@ -356,7 +356,12 @@ struct ChogumiCommentFloorView: View {
 
 // MARK: - 单层楼条目（主楼与楼中楼共用唯一实现）
 
+extension EnvironmentValues {
+    @Entry var readerFloorAnchorController: ReaderFloorAnchorController? = nil
+}
+
 private struct CommentFloorItemView: View {
+    @Environment(\.readerFloorAnchorController) private var floorAnchorController
     let item: CommentItemBo
     let contentKeyPrefix: String
     let subjectType: SubjectType
@@ -435,12 +440,24 @@ private struct CommentFloorItemView: View {
         .padding(.vertical, isReply ? CommentFloorMetrics.replyVerticalPadding : CommentFloorMetrics.verticalPadding)
         .background {
             if isHighlighted {
-                if isReply {
-                    ChogumiCornerShape(radius: ChogumiRadius.sm)
-                        .fill(ChogumiColors.accentSoft)
-                        .padding(.horizontal, -ChogumiSpacing.xs)
-                } else {
-                    ChogumiColors.accentSoft
+                Group {
+                    if isReply {
+                        ChogumiCornerShape(radius: ChogumiRadius.sm)
+                            .fill(ChogumiColors.accentSoft)
+                            .padding(.horizontal, -ChogumiSpacing.xs)
+                    } else {
+                        ChogumiColors.accentSoft
+                    }
+                }
+                .onGeometryChange(for: Bool.self) { proxy in
+                    ReaderFloorAnchorState.isFloorVisible(
+                        size: proxy.size, viewport: proxy.bounds(of: .scrollView(axis: .vertical))
+                    )
+                } action: { visible in
+                    floorAnchorController?.setFloorVisible(visible, postId: item.id)
+                }
+                .onDisappear {
+                    floorAnchorController?.setFloorVisible(false, postId: item.id)
                 }
             }
         }

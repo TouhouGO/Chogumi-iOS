@@ -401,6 +401,7 @@ struct IndexScreen: View {
             .animation(stageCrossfadeAnimation, value: model.activePane)
             .animation(stageCrossfadeAnimation, value: model.selectedCategory)
             .animation(stageCrossfadeAnimation, value: model.entriesList.isLoading)
+            .environment(\.readerFloorAnchorController, floorAnchorController)
             .onScrollPhaseChange { _, newPhase, _ in
                 floorAnchorController.handleScrollPhaseChanged(newPhase)
             }

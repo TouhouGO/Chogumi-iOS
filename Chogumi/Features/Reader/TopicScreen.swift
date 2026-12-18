@@ -354,6 +354,7 @@ struct TopicScreen: View {
                 }
                 .padding(.bottom, ChogumiSpacing.xxl)
             }
+            .environment(\.readerFloorAnchorController, floorAnchorController)
             .onScrollPhaseChange { _, newPhase, _ in
                 floorAnchorController.handleScrollPhaseChanged(newPhase)
             }

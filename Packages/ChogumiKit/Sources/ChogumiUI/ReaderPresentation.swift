@@ -360,6 +360,14 @@ public struct ReaderFloorAnchorState: Equatable, Sendable {
 
     public nonisolated init() {}
 
+    /// 视口用楼层自身的局部坐标表示。长楼层只需覆盖半个视口，短回复需露出自身的一半。
+    public nonisolated static func isFloorVisible(size: CGSize, viewport: CGRect?) -> Bool {
+        guard let viewport else { return false }
+        let height = min(viewport.height, size.height)
+        let frame = CGRect(origin: .zero, size: size)
+        return height > 0 && viewport.intersection(frame).height >= height / 2
+    }
+
     public nonisolated static func isUserDrivenScrollPhase(_ phase: ScrollPhase) -> Bool {
         phase == .tracking || phase == .interacting || phase == .decelerating
     }
@@ -436,17 +444,14 @@ public struct ReaderFloorAnchorState: Equatable, Sendable {
         return grew
     }
 
-    /// 结束当前单步或两段定位动作：解除回声吸收屏蔽并清空残余增高计数，返回解除前是否仍有待跟进的正向增高。
-    @discardableResult
-    public nonisolated mutating func markScrollActionCompleted(generation: UInt64, nowNanos: UInt64) -> Bool {
-        guard activeTarget?.generation == generation else { return false }
-        let needsPositiveFollowUp = pendingPositiveGrowth >= Self.heightChangeThreshold
+    /// 所有校正已在挂起期内完成。结束后不再根据前一轮的回声派发滚动。
+    public nonisolated mutating func markScrollActionCompleted(generation: UInt64, nowNanos: UInt64) {
+        guard activeTarget?.generation == generation else { return }
         isScrollActionPending = false
         pendingPositiveGrowth = 0
         if nowNanos > lastHeightChangeAtNanos {
             lastHeightChangeAtNanos = nowNanos
         }
-        return needsPositiveFollowUp
     }
 
     public nonisolated mutating func handleContentHeightChanged(
@@ -532,6 +537,17 @@ public final class ReaderFloorAnchorController {
     }
 
     private var state = ReaderFloorAnchorState()
+    private var visiblePostId: Int?
+
+    /// 仅高亮楼层上报可见性。旧楼层延迟离屏不能覆盖新目标的可见状态。
+    public func setFloorVisible(_ visible: Bool, postId: Int) {
+        if visible {
+            visiblePostId = postId
+        } else if visiblePostId == postId {
+            visiblePostId = nil
+        }
+    }
+
     private var scrollTask: Task<Void, Never>?
     private var settleTask: Task<Void, Never>?
     private let nowNanos: @MainActor () -> UInt64
@@ -749,108 +765,48 @@ public final class ReaderFloorAnchorController {
         settleTask = nil
         let sleepClosure = sleep
         let echoDuration = Self.scrollEchoAbsorptionDuration
-        switch action {
-        case .none:
-            return
-        case .scroll(let id, let anchor):
-            scrollTask = Task { @MainActor [weak self] in
-                await Task.yield()
-                guard !Task.isCancelled,
-                      self?.state.activeTarget?.generation == generation else {
-                    return
-                }
+        guard action != .none, let target = state.activeTarget, target.generation == generation else { return }
+        scrollTask = Task { @MainActor [weak self] in
+            // 每次定位都在同一代挂起期内吸收布局回声，等待期间不持有控制器。
+            @MainActor func scrollAndWait(_ id: Int, _ anchor: UnitPoint) async -> Bool {
+                guard !Task.isCancelled, self?.state.activeTarget?.generation == generation else { return false }
                 executor.perform(id: id, anchor: anchor)
                 do {
                     try await sleepClosure(echoDuration)
                 } catch {
-                    return
+                    return false
                 }
-                guard !Task.isCancelled,
-                      self?.state.activeTarget?.generation == generation else {
-                    return
-                }
-                if self?.state.consumePendingPositiveGrowth(generation: generation) == true {
-                    executor.perform(id: id, anchor: anchor)
-                    do {
-                        try await sleepClosure(echoDuration)
-                    } catch {
-                        return
-                    }
-                    guard !Task.isCancelled,
-                          self?.state.activeTarget?.generation == generation else {
-                        return
-                    }
-                }
-                guard let self, self.state.activeTarget?.generation == generation else {
-                    return
-                }
-                _ = self.state.markScrollActionCompleted(
-                    generation: generation,
-                    nowNanos: self.nowNanos()
-                )
-                self.scheduleSettleExpirationCheck(generation: generation)
+                return !Task.isCancelled && self?.state.activeTarget?.generation == generation
             }
-        case .twoPhaseScroll(let anchorId, let targetPostId):
-            scrollTask = Task { @MainActor [weak self] in
-                await Task.yield()
-                guard !Task.isCancelled,
-                      self?.state.activeTarget?.generation == generation else {
-                    return
-                }
-                executor.perform(id: anchorId, anchor: .top)
-                do {
-                    try await sleepClosure(echoDuration)
-                } catch {
-                    return
-                }
-                guard !Task.isCancelled,
-                      self?.state.activeTarget?.generation == generation else {
-                    return
-                }
+
+            await Task.yield()
+            if case .twoPhaseScroll = action {
+                guard await scrollAndWait(target.anchorId, .top) else { return }
                 if self?.state.consumePendingLargePositiveGrowth(generation: generation) == true {
-                    executor.perform(id: anchorId, anchor: .top)
-                    do {
-                        try await sleepClosure(echoDuration)
-                    } catch {
-                        return
-                    }
-                    guard !Task.isCancelled,
-                          self?.state.activeTarget?.generation == generation else {
-                        return
-                    }
-                    _ = self?.state.consumePendingLargePositiveGrowth(generation: generation)
+                    guard await scrollAndWait(target.anchorId, .top) else { return }
+                    self?.state.consumePendingLargePositiveGrowth(generation: generation)
                 }
-                executor.perform(id: targetPostId, anchor: .center)
-                do {
-                    try await sleepClosure(echoDuration)
-                } catch {
-                    return
-                }
-                guard !Task.isCancelled,
-                      self?.state.activeTarget?.generation == generation else {
-                    return
-                }
-                if self?.state.consumePendingPositiveGrowth(generation: generation) == true {
-                    executor.perform(id: targetPostId, anchor: .center)
-                    do {
-                        try await sleepClosure(echoDuration)
-                    } catch {
-                        return
-                    }
-                    guard !Task.isCancelled,
-                          self?.state.activeTarget?.generation == generation else {
-                        return
-                    }
-                }
-                guard let self, self.state.activeTarget?.generation == generation else {
-                    return
-                }
-                _ = self.state.markScrollActionCompleted(
-                    generation: generation,
-                    nowNanos: self.nowNanos()
-                )
-                self.scheduleSettleExpirationCheck(generation: generation)
             }
+            guard await scrollAndWait(target.postId, target.finalAnchor) else { return }
+            if self?.state.consumePendingPositiveGrowth(generation: generation) == true {
+                let baseline = self?.state.lastObservedContentHeight
+                let wasVisible = self?.visiblePostId == target.postId
+                guard await scrollAndWait(target.postId, target.finalAnchor) else { return }
+
+                // 高度反弹不代表目标偏移。目标从可见变为离屏时以实测为准；
+                // 若父楼尚未挂载，只在有净增高时重试一次。校正期间继续吸收回声。
+                let netGrowth = (self?.state.lastObservedContentHeight ?? 0) - (baseline ?? 0)
+                if self?.visiblePostId != target.postId,
+                   wasVisible || netGrowth >= ReaderFloorAnchorState.heightChangeThreshold {
+                    if target.isSubReply {
+                        guard await scrollAndWait(target.anchorId, .top) else { return }
+                    }
+                    guard await scrollAndWait(target.postId, target.finalAnchor) else { return }
+                }
+            }
+            guard let self else { return }
+            self.state.markScrollActionCompleted(generation: generation, nowNanos: self.nowNanos())
+            self.scheduleSettleExpirationCheck(generation: generation)
         }
     }
 

@@ -183,6 +183,34 @@ public enum UserCollectionsViewMode: String, CaseIterable, Hashable, Identifiabl
     }
 }
 
+/// 展开态属于该作品的这一条短评。变更随数据源清理，不能依赖懒加载行仍在屏幕上。
+public struct UserCollectionCommentExpansion: Equatable, Sendable {
+    private var expanded: [Int: String] = [:]
+
+    public init() {}
+
+    public func isExpanded(_ item: UserCollectionBo) -> Bool {
+        expanded[item.subjectId] == item.comment
+    }
+
+    public mutating func toggle(_ item: UserCollectionBo) {
+        if isExpanded(item) {
+            expanded.removeValue(forKey: item.subjectId)
+        } else if UserCollectionListRowPresentation.normalizedComment(item.comment) != nil {
+            expanded[item.subjectId] = item.comment
+        }
+    }
+
+    public mutating func reconcile(with items: [UserCollectionBo]) {
+        guard !expanded.isEmpty else { return }
+        for item in items {
+            if let text = expanded[item.subjectId], text != item.comment {
+                expanded.removeValue(forKey: item.subjectId)
+            }
+        }
+    }
+}
+
 /// 收藏列表短评实测排版几何快照（绑定文本、展开态、Dynamic Type 字阶与可用宽度，避免跨状态错配比较）。
 public struct UserCollectionCommentMeasurement: Sendable, Equatable, Hashable {
     public let text: String
@@ -237,6 +265,11 @@ public struct UserCollectionListRowPresentation: Sendable, Equatable, Hashable {
         self.comment = comment
     }
 
+    nonisolated static func normalizedComment(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     public nonisolated static func project(
         _ item: UserCollectionBo,
         nowMillis: Int64,
@@ -277,9 +310,6 @@ public struct UserCollectionListRowPresentation: Sendable, Equatable, Hashable {
         )
         let tagsText = cleanTags.isEmpty ? nil : cleanTags.joined(separator: " ")
 
-        let trimmedComment = item.comment.trimmingCharacters(in: .whitespacesAndNewlines)
-        let comment: String? = trimmedComment.isEmpty ? nil : trimmedComment
-
         return UserCollectionListRowPresentation(
             subjectId: item.subjectId,
             title: resolvedTitle,
@@ -288,7 +318,7 @@ public struct UserCollectionListRowPresentation: Sendable, Equatable, Hashable {
             dateText: dateText,
             tags: cleanTags,
             tagsText: tagsText,
-            comment: comment
+            comment: normalizedComment(item.comment)
         )
     }
 

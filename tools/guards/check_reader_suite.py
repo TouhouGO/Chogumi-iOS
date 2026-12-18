@@ -231,6 +231,8 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         (".failureNoticeHost(", "ModerationReportSheet must mount an in-sheet FailureNoticeHost so submission errors stay visible"),
     ],
     "Chogumi/Features/Shared/CommentFloorView.swift": [
+        ("ReaderFloorAnchorState.isFloorVisible(", "高亮主楼与楼中楼须按实际视口计算可见性"),
+        ("setFloorVisible(", "高亮楼层须将可见性回传给当前页面的定位控制器"),
         ("CommentFloorModerationPresentation(", "CommentFloorView must compute moderation popover gating via shared CommentFloorModerationPresentation"),
         ("surface:", "ChogumiCommentFloorView must accept optional CommentSurface for floor report target resolution"),
         ("onModerate:", "ChogumiCommentFloorView must expose onModerate callback for popover report/block actions"),
@@ -490,6 +492,8 @@ def _check_reader_anchor_followup_absorption(rel: str, code_only: str) -> list[s
         return []
     exec_body = _extract_brace_block(code_only, match.end() - 1)
     violations: list[str] = []
+    if "visiblePostId" not in exec_body:
+        violations.append(f"{rel}: 末次校正须核对 visiblePostId，避免可见楼层重复滚动")
     if "consumePendingPositiveGrowth(" not in exec_body:
         violations.append(
             f"{rel}: `ReaderFloorAnchorController.execute` must consume pending positive growth via `consumePendingPositiveGrowth(` before calling `markScrollActionCompleted`"
@@ -498,7 +502,7 @@ def _check_reader_anchor_followup_absorption(rel: str, code_only: str) -> list[s
         tail = exec_body[completion.end() :]
         next_settle = re.search(r"\bscheduleSettleExpirationCheck\s*\(", tail)
         segment = tail[: next_settle.start()] if next_settle else tail[:300]
-        if re.search(r"\b(?:perform|performNonAnimatedScroll)\s*\(", segment):
+        if re.search(r"\b(?:perform|performNonAnimatedScroll|scrollAndWait)\s*\(", segment):
             violations.append(
                 f"{rel}: `ReaderFloorAnchorController.execute` must not trigger a follow-up scroll after `markScrollActionCompleted` (follow-up scroll and 50ms echo absorption must run while `isScrollActionPending == true`)"
             )
@@ -520,6 +524,8 @@ def check_file_content(rel: str, text: str) -> list[str]:
             violations.append(f"{rel}: forbidden pattern `{pattern.pattern}` ({reason})")
 
     if rel in FLOOR_ANCHOR_SCREENS:
+        if not re.search(r"\.environment\(\s*\\\.readerFloorAnchorController\s*,\s*floorAnchorController\s*\)", code_only):
+            violations.append(f"{rel}: 阅读页须向楼层注入本页的 readerFloorAnchorController")
         violations.extend(_check_floor_anchor_previous_height(rel, code_only))
 
     if rel == "Chogumi/Features/Reader/IndexScreen.swift":

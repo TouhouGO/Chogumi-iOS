@@ -232,6 +232,7 @@ struct BlogScreen: View {
                 .padding(.bottom, ChogumiSpacing.xxl)
                 .coordinateSpace(.named("blog-scroll-content"))
             }
+            .environment(\.readerFloorAnchorController, floorAnchorController)
             .onScrollPhaseChange { _, newPhase, _ in
                 floorAnchorController.handleScrollPhaseChanged(newPhase)
             }

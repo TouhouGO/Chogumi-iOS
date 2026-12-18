@@ -3798,10 +3798,77 @@ enum BBCodeInlineLineBreaker {
         case smileyLine([BBCodeParagraphView.FlowToken])
     }
 
+    /// CoreText 使用 UTF-16 偏移，Swift 切片使用字素边界。度量时沿原文走一次，
+    /// 断行、宽度校正与切片复用这份索引，避免逐行从段首重数。
+    struct TextBoundaries {
+        private let entries: [(offset: Int, index: String.Index)]
+
+        init(_ text: String) {
+            var boundaries = [(offset: 0, index: text.startIndex)]
+            var offset = 0
+            var index = text.startIndex
+            while index < text.endIndex {
+                let next = text.index(after: index)
+                offset += text.utf16.distance(from: index, to: next)
+                boundaries.append((offset, next))
+                index = next
+            }
+            entries = boundaries
+        }
+
+        func index(at offset: Int) -> String.Index {
+            entries[floorIndex(offset)].index
+        }
+
+        func lineEnd(_ proposed: Int, after start: Int) -> Int {
+            let i = floorIndex(proposed)
+            // 极窄行连一个字素都放不下时，整字前进，不能切开组合字符。
+            if entries[i].offset > start { return entries[i].offset }
+            return entries[min(i + 1, entries.count - 1)].offset
+        }
+
+        private func floorIndex(_ offset: Int) -> Int {
+            max(0, lowerBound(entries) { $0.offset > offset } - 1)
+        }
+    }
+
+    private static func lowerBound<T>(_ values: [T], matching: (T) -> Bool) -> Int {
+        var low = 0
+        var high = values.count
+        while low < high {
+            let mid = low + (high - low) / 2
+            if matching(values[mid]) {
+                high = mid
+            } else {
+                low = mid + 1
+            }
+        }
+        return low
+    }
+
     private struct MeasuredSpan {
         let utf16Start: Int
         let utf16End: Int
         let atom: InlineAtom
+        let boundaries: TextBoundaries?
+
+        init(utf16Start: Int, utf16End: Int, atom: InlineAtom) {
+            self.utf16Start = utf16Start
+            self.utf16End = utf16End
+            self.atom = atom
+            if case .text(let run, _) = atom {
+                boundaries = TextBoundaries(run.text)
+            } else {
+                boundaries = nil
+            }
+        }
+
+        func textSlice(_ text: String, from start: Int, to end: Int) -> Substring {
+            guard let boundaries, start > utf16Start || end < utf16End else { return text[...] }
+            let lower = boundaries.index(at: start - utf16Start)
+            let upper = boundaries.index(at: end - utf16Start)
+            return text[lower..<upper]
+        }
     }
 
     private final class SmileyRunMetricsBox {
@@ -4762,13 +4829,9 @@ enum BBCodeInlineLineBreaker {
         var previousScalar: UnicodeScalar?
         var previousFontPointSize = baseFontSize
 
-        for span in spans {
-            guard span.utf16End > start else { continue }
+        let first = lowerBound(spans) { $0.utf16End > start }
+        for span in spans[first...] {
             guard span.utf16Start < end else { break }
-
-            let overlapStart = max(start, span.utf16Start)
-            let overlapEnd = min(end, span.utf16End)
-            guard overlapEnd > overlapStart else { continue }
 
             switch span.atom {
             case .renderableSmiley:
@@ -4787,19 +4850,8 @@ enum BBCodeInlineLineBreaker {
                 let runPointSize: CGFloat = abs(run.style.sizeScale - 1.0) > 1e-6
                     ? max(1, baseFontSize * CGFloat(run.style.sizeScale))
                     : baseFontSize
-                let slice: Substring
-                if overlapStart == span.utf16Start && overlapEnd == span.utf16End {
-                    slice = run.text[...]
-                } else {
-                    let localStart = overlapStart - span.utf16Start
-                    let localEnd = overlapEnd - span.utf16Start
-                    let startIdx = characterIndex(atUTF16Offset: localStart, in: run.text)
-                    let endIdx = characterIndex(atUTF16Offset: localEnd, in: run.text)
-                    guard endIdx > startIdx else { continue }
-                    slice = run.text[startIdx..<endIdx]
-                }
                 accumulateShapingReserve(
-                    for: slice,
+                    for: span.textSlice(run.text, from: start, to: end),
                     fontPointSize: runPointSize,
                     previousScalar: &previousScalar,
                     previousFontPointSize: &previousFontPointSize,
@@ -4904,25 +4956,19 @@ enum BBCodeInlineLineBreaker {
         return withExtendedLifetime(delegateBoxes) {
             let typesetter = CTTypesetterCreateWithAttributedString(attributed)
             var pieces: [LogicalLinePiece] = []
-            var pendingPureAtoms: [InlineAtom] = []
+            var pureStart = 0
             var lineStart = 0
 
-            func flushPendingPureAtoms() {
-                guard !pendingPureAtoms.isEmpty else { return }
-                let segs = packAtomsIntoSegments(pendingPureAtoms)
+            func flushPureText(until end: Int) {
+                guard pureStart < end else { return }
+                let atoms = sliceAtoms(from: pureStart, to: end, spans: spans)
+                let segs = packAtomsIntoSegments(atoms)
                 if !segs.isEmpty {
                     pieces.append(.pureText(segs))
                 }
-                pendingPureAtoms.removeAll(keepingCapacity: true)
             }
 
-            while lineStart < totalUTF16 {
-                if lineStart >= lastSmileyUTF16End {
-                    let tailAtoms = sliceAtoms(from: lineStart, to: totalUTF16, spans: spans)
-                    pendingPureAtoms.append(contentsOf: tailAtoms)
-                    break
-                }
-
+            while lineStart < lastSmileyUTF16End {
                 let safeEnd = nextVisualLineEnd(
                     typesetter: typesetter,
                     lineStart: lineStart,
@@ -4931,24 +4977,23 @@ enum BBCodeInlineLineBreaker {
                     spans: spans,
                     baseFontSize: baseFontSize
                 )
-                let sliced = sliceAtoms(from: lineStart, to: safeEnd, spans: spans)
-                let containsSmiley = sliced.contains {
-                    if case .renderableSmiley = $0 { return true }
+                let first = lowerBound(spans) { $0.utf16End > lineStart }
+                let last = lowerBound(spans) { $0.utf16Start >= safeEnd }
+                let containsSmiley = spans[first..<last].contains {
+                    if case .renderableSmiley = $0.atom { return true }
                     return false
                 }
                 if containsSmiley {
-                    flushPendingPureAtoms()
-                    let tokens = packAtomsIntoTokens(sliced)
+                    flushPureText(until: lineStart)
+                    let tokens = packAtomsIntoTokens(sliceAtoms(from: lineStart, to: safeEnd, spans: spans))
                     if !tokens.isEmpty {
                         pieces.append(.smileyLine(tokens))
                     }
-                } else {
-                    pendingPureAtoms.append(contentsOf: sliced)
+                    pureStart = safeEnd
                 }
                 lineStart = safeEnd
             }
-
-            flushPendingPureAtoms()
+            flushPureText(until: totalUTF16)
             return pieces
         }
     }
@@ -5001,9 +5046,9 @@ enum BBCodeInlineLineBreaker {
     ) -> Int {
         guard rawEnd < totalUTF16 else { return totalUTF16 }
         let clampedEnd = max(lineStart + 1, rawEnd)
-        guard let span = spans.first(where: { clampedEnd > $0.utf16Start && clampedEnd < $0.utf16End }) else {
-            return clampedEnd
-        }
+        let index = lowerBound(spans) { $0.utf16End > clampedEnd }
+        guard index < spans.count, spans[index].utf16Start < clampedEnd else { return clampedEnd }
+        let span = spans[index]
 
         switch span.atom {
         case .renderableSmiley:
@@ -5015,21 +5060,12 @@ enum BBCodeInlineLineBreaker {
             }
             return span.utf16End
 
-        case .text(let run, _):
-            let localTarget = clampedEnd - span.utf16Start
-            let floorUTF16 = span.utf16Start + nearestCharacterBoundaryUTF16(
-                atOrBefore: localTarget,
-                in: run.text
+        case .text:
+            guard let boundaries = span.boundaries else { return clampedEnd }
+            return span.utf16Start + boundaries.lineEnd(
+                clampedEnd - span.utf16Start,
+                after: lineStart - span.utf16Start
             )
-            if floorUTF16 > lineStart {
-                return floorUTF16
-            }
-            let minLocal = max(1, (lineStart - span.utf16Start) + 1)
-            let ceilUTF16 = span.utf16Start + nearestCharacterBoundaryUTF16(
-                atOrAfter: minLocal,
-                in: run.text
-            )
-            return min(totalUTF16, max(lineStart + 1, ceilUTF16))
         }
     }
 
@@ -5041,34 +5077,18 @@ enum BBCodeInlineLineBreaker {
         guard end > start else { return [] }
         var output: [InlineAtom] = []
 
-        for span in spans {
-            guard span.utf16End > start else { continue }
+        let first = lowerBound(spans) { $0.utf16End > start }
+        for span in spans[first...] {
             guard span.utf16Start < end else { break }
-
-            let overlapStart = max(start, span.utf16Start)
-            let overlapEnd = min(end, span.utf16End)
-            guard overlapEnd > overlapStart else { continue }
 
             switch span.atom {
             case .renderableSmiley, .fallbackSmiley:
                 output.append(span.atom)
 
             case .text(let run, let maskIndex):
-                if overlapStart == span.utf16Start && overlapEnd == span.utf16End {
-                    output.append(span.atom)
-                } else {
-                    let localStart = overlapStart - span.utf16Start
-                    let localEnd = overlapEnd - span.utf16Start
-                    let startIdx = characterIndex(atUTF16Offset: localStart, in: run.text)
-                    let endIdx = characterIndex(atUTF16Offset: localEnd, in: run.text)
-                    if endIdx > startIdx {
-                        output.append(
-                            .text(
-                                BBCodeTextRun(text: String(run.text[startIdx..<endIdx]), style: run.style),
-                                maskIndex: maskIndex
-                            )
-                        )
-                    }
+                let slice = span.textSlice(run.text, from: start, to: end)
+                if !slice.isEmpty {
+                    output.append(.text(BBCodeTextRun(text: String(slice), style: run.style), maskIndex: maskIndex))
                 }
             }
         }
@@ -5223,50 +5243,6 @@ enum BBCodeInlineLineBreaker {
             }
         )
         return CTRunDelegateCreate(&callbacks, Unmanaged.passUnretained(box).toOpaque())
-    }
-
-    private static func nearestCharacterBoundaryUTF16(atOrBefore target: Int, in string: String) -> Int {
-        let clamped = min(max(target, 0), string.utf16.count)
-        var index = string.startIndex
-        var consumed = 0
-        while index < string.endIndex && consumed < clamped {
-            let next = string.index(after: index)
-            let step = string.utf16.distance(from: index, to: next)
-            if consumed + step > clamped {
-                break
-            }
-            consumed += step
-            index = next
-        }
-        return consumed
-    }
-
-    private static func nearestCharacterBoundaryUTF16(atOrAfter target: Int, in string: String) -> Int {
-        let clamped = min(max(target, 0), string.utf16.count)
-        var index = string.startIndex
-        var consumed = 0
-        while index < string.endIndex && consumed < clamped {
-            let next = string.index(after: index)
-            consumed += string.utf16.distance(from: index, to: next)
-            index = next
-        }
-        return consumed
-    }
-
-    private static func characterIndex(atUTF16Offset target: Int, in string: String) -> String.Index {
-        let clamped = min(max(target, 0), string.utf16.count)
-        var index = string.startIndex
-        var consumed = 0
-        while index < string.endIndex && consumed < clamped {
-            let next = string.index(after: index)
-            let step = string.utf16.distance(from: index, to: next)
-            if consumed + step > clamped {
-                break
-            }
-            consumed += step
-            index = next
-        }
-        return index
     }
 }
 

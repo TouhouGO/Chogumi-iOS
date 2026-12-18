@@ -223,7 +223,6 @@ public enum SubjectCollectionPreviewMetrics {
     public nonisolated static let posterSize = CGSize(width: 50, height: 67)
     public nonisolated static let posterCornerRadius: CGFloat = ChogumiRadius.sm
     public nonisolated static let commentLineLimit: Int = 8
-    public nonisolated static let maxTags: Int = 3
 }
 
 /// 长按作品封面时原生 `.contextMenu` 短评预览卡的纯值投影（短评为空或纯空白时返回 `nil`，回落纯封面浮起）。
@@ -263,53 +262,22 @@ public struct SubjectCollectionCommentPreview: Sendable, Equatable, Hashable {
         nowMillis: Int64,
         timeZone: TimeZone = BangumiSite.displayTimeZone
     ) -> SubjectCollectionCommentPreview? {
-        let trimmedComment = item.comment.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedComment.isEmpty else { return nil }
+        guard !item.comment.isEmpty else { return nil }
+        let row = UserCollectionListRowPresentation.project(item, nowMillis: nowMillis, timeZone: timeZone)
+        return SubjectCollectionCommentPreview(row: row, coverURL: item.subject?.coverURL, coverQuality: coverQuality)
+    }
 
-        let resolvedTitle: String = {
-            if let display = item.subject?.displayName.trimmingCharacters(in: .whitespacesAndNewlines),
-               !display.isEmpty {
-                return display
-            }
-            return "作品 #\(String(item.subjectId))"
-        }()
-
-        let resolvedOriginal: String? = {
-            guard let raw = item.subject?.name.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !raw.isEmpty,
-                  raw != resolvedTitle else {
-                return nil
-            }
-            return raw
-        }()
-
-        let ratingText: String? = item.rate > 0 ? "★ \(String(item.rate))" : nil
-        let rawDate = item.updatedAtMillis > 0
-            ? ChogumiTextFormatting.tabularRelativeTimeText(
-                millis: item.updatedAtMillis,
-                nowMillis: nowMillis,
-                timeZone: timeZone
-            )
-            : ""
-        let dateText = rawDate.isEmpty ? nil : rawDate
-
-        let cleanTags = Array(
-            item.tags
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .prefix(SubjectCollectionPreviewMetrics.maxTags)
-        )
-        let tagsText = cleanTags.isEmpty ? nil : cleanTags.joined(separator: " ")
-
-        return SubjectCollectionCommentPreview(
-            title: resolvedTitle,
-            originalTitle: resolvedOriginal,
-            coverURL: item.subject?.coverURL,
+    public nonisolated init?(row: UserCollectionListRowPresentation, coverURL: String?, coverQuality: CoverQuality) {
+        guard let comment = row.comment else { return nil }
+        self.init(
+            title: row.title,
+            originalTitle: row.originalTitle,
+            coverURL: coverURL,
             coverQuality: coverQuality,
-            ratingText: ratingText,
-            dateText: dateText,
-            tagsText: tagsText,
-            comment: trimmedComment
+            ratingText: row.ratingText,
+            dateText: row.dateText,
+            tagsText: row.tagsText,
+            comment: comment
         )
     }
 }
