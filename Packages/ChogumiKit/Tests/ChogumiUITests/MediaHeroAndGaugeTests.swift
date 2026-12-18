@@ -787,6 +787,18 @@ final class MediaHeroAndGaugeTests: XCTestCase {
     func testPinnedArtworkLayoutPinsTopToZeroAcrossArbitraryPullDownAndTracksScrollUp() {
         let heroHeight: CGFloat = 600
 
+        // 可交互的全幅封面在滚动层内，以底边为锚点等比放大，抵消向下位移。
+        for inset: CGFloat in [0, 96, 116, 134] {
+            for top: CGFloat in [-120, 0, 60, 210, 500] {
+                let context = HeroLayoutContext(
+                    screenWidth: 390, heroHeight: heroHeight, restingTopInset: inset,
+                    slotHeight: heroHeight - inset, refreshExtraInset: top == 60 ? 60 : 0
+                )
+                let scale = HeroLayoutMetrics.pinnedArtworkScale(context: context, viewportMinY: top - inset)
+                XCTAssertEqual(top - heroHeight * (scale - 1), min(top, 0), accuracy: 0.001)
+            }
+        }
+
         // 静止态：顶边贴合 y = 0，无拉长。
         let rest = HeroLayoutMetrics.pinnedArtworkLayout(heroHeight: heroHeight, scrolledY: 0)
         XCTAssertEqual(rest.offsetY, 0, accuracy: 0.0001)

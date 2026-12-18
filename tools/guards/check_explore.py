@@ -51,6 +51,8 @@ FILE_CONTRACTS: dict[str, dict[str, list[tuple[str, str]]]] = {
             (".sharedBackgroundVisibility(.hidden)", "ExploreScreen principal wheel and avatar must hide shared toolbar glass"),
             ("ExploreCinemaHeroView", "ExploreScreen must host full-bleed `ExploreCinemaHeroView`"),
             ("ExploreConsoleStripView", "ExploreScreen must host single-row glass `ExploreConsoleStripView`"),
+            ("fromRootOf: .explore", "探索根页打开作品须以根层级解析旧详情退场后的路径"),
+            ("ExploreCarouselPicker(", "轮播样式须从整理模块进入并在原页面预览"),
             ("ExploreArrangeListView", "ExploreScreen must switch into zero-button `ExploreArrangeListView`"),
             ("ExplorePresentation.cinemaHeroHeight", "ExploreScreen must size hero via `ExplorePresentation.cinemaHeroHeight`"),
             ('"square.grid.2x2"', "ExploreScreen top-right arrange button must use compact circular SF Symbol `square.grid.2x2` (exact 44x44 circle)"),
@@ -65,6 +67,7 @@ FILE_CONTRACTS: dict[str, dict[str, list[tuple[str, str]]]] = {
     },
     "Chogumi/Features/Explore/ExploreArrangeViews.swift": {
         "require": [
+            ('"近期热门轮播"', "顶部轮播须保留独立入口"),
             (".onMove(", "Explore arrange mode must use native `List` `.onMove` drag reordering"),
             (".swipeActions(", "Explore arrange mode must use native `.swipeActions` swipe-to-remove"),
             (".deleteDisabled(true)", "Explore arrange mode must hide left red minus circles via `.deleteDisabled(true)`"),
@@ -78,6 +81,21 @@ FILE_CONTRACTS: dict[str, dict[str, list[tuple[str, str]]]] = {
             ('"arrow.up.circle"', "Explore arrange rows must not render per-row move-up buttons"),
             ('"arrow.down.circle"', "Explore arrange rows must not render per-row move-down buttons"),
         ],
+    },
+    "Chogumi/Features/Explore/ExploreFolioSlide.swift": {
+        "require": [
+            ("accessibilityReduceMotion", "扉页须尊重减弱动态效果"),
+            ("onScrollVisibilityChange", "封面离开视口须暂停姿态采样"),
+            ("phase == .active", "仅在前台读取设备姿态"),
+            ("stopDeviceMotionUpdates()", "退出时须停止读取姿态"),
+        ],
+        "forbid": [],
+    },
+    "Chogumi/Features/Explore/ExploreCurtainSlide.swift": {
+        "require": [
+            ("HeroLayoutMetrics.pinnedArtworkScale(", "流幕须复用共享的下拉贴顶几何"),
+        ],
+        "forbid": [("SubjectPoster(", "流幕只使用共享主画面，不叠加小封面")],
     },
     "Chogumi/Features/Explore/ExploreCinemaHeroView.swift": {
         "require": [

@@ -345,6 +345,11 @@ public enum ChogumiTransitionPolicy {
         }
         return cornerRadius
     }
+
+    /// nil 表示全幅矩形源，无需额外裁切。声明了圆角的卡片仍须使用有效正半径。
+    public nonisolated static func acceptsCardZoomSource(cornerRadius: CGFloat?) -> Bool {
+        cornerRadius == nil || normalizedSourceCornerRadius(cornerRadius) != nil
+    }
 }
 
 // MARK: - SwiftUI 触发锚定弹层与全屏卡片缩放修饰符
@@ -425,14 +430,14 @@ public extension View {
         )
     }
 
-    /// 为离散竖版海报卡或完整人物网格卡挂载同栈连续缩放源锚点：
+    /// 为全幅封面、离散竖版海报卡或完整人物网格卡挂载同栈连续缩放源锚点：
     /// - 经零干扰 `TouchDownRecognizer` 在按下瞬间记录精确卡片实例，并提供 VoiceOver 确定性可见源兜底；
-    /// - 以连续圆角裁切匹配源；默认 `background: nil` 保留原本透明外观，仅对自带实底表面（如 `ChogumiColors.elevated`）的卡片显式传入底色；
+    /// - 全幅矩形显式传 nil，其余以连续圆角裁切匹配源；默认 `background: nil` 保留原本透明外观，仅对自带实底表面（如 `ChogumiColors.elevated`）的卡片显式传入底色；
     /// - 在搜索浮层、侧栏、模态弹层（`chogumiTabZoomNamespace == nil`）或开启减弱动态时自动降级为空操作。
     func chogumiCardZoomSource(
         target: ChogumiPushZoomTarget?,
         surface: String,
-        cornerRadius: CGFloat,
+        cornerRadius: CGFloat?,
         background: Color? = nil
     ) -> some View {
         modifier(
@@ -1084,7 +1089,7 @@ private struct ChogumiCardZoomPosterAnchorModifier: ViewModifier {
 private struct ChogumiCardZoomSourceModifier: ViewModifier {
     let target: ChogumiPushZoomTarget?
     let surface: String
-    let cornerRadius: CGFloat
+    let cornerRadius: CGFloat?
     let background: Color?
 
     @Environment(\.chogumiTabZoomNamespace) private var tabZoomNamespace
@@ -1100,7 +1105,7 @@ private struct ChogumiCardZoomSourceModifier: ViewModifier {
            !trimmedSurface.isEmpty,
            let namespace = tabZoomNamespace,
            !reduceMotion,
-           let radius = ChogumiTransitionPolicy.normalizedSourceCornerRadius(cornerRadius) {
+           ChogumiTransitionPolicy.acceptsCardZoomSource(cornerRadius: cornerRadius) {
             let normalizedDepth = max(0, stackDepth)
             let sourceID = ChogumiTransitionSourceID.cardZoom(
                 surface: trimmedSurface,
@@ -1115,15 +1120,17 @@ private struct ChogumiCardZoomSourceModifier: ViewModifier {
                 stackDepth: normalizedDepth,
                 namespace: namespace
             )
-            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-            if let background {
+            if let background, let cornerRadius {
+                let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 source.matchedTransitionSource(id: sourceID, in: namespace) { configuration in
                     configuration.background(background).clipShape(shape)
                 }
-            } else {
+            } else if let background {
                 source.matchedTransitionSource(id: sourceID, in: namespace) { configuration in
-                    configuration.clipShape(shape)
+                    configuration.background(background)
                 }
+            } else {
+                source.chogumiZoomSource(id: sourceID, in: namespace, cornerRadius: cornerRadius)
             }
         } else {
             content
@@ -1289,14 +1296,14 @@ public enum ChogumiPushZoomPopPolicy {
     /// 若路由器仍保留尚未在转场完成回调中弹出的过期栈槽位，返回应保留的栈前缀长度（即新推入页面应占用的 `stackDepth`）；否则返回 `nil`。
     public nonisolated static func stalePathTrimCount(
         currentPathCount: Int,
-        dismissingTargetStackIndex: Int
+        dismissingTargetStackIndex: Int?,
+        fromTabRoot: Bool = false
     ) -> Int? {
-        guard currentPathCount > 0,
-              dismissingTargetStackIndex >= 0,
-              dismissingTargetStackIndex < currentPathCount else {
-            return nil
-        }
-        return dismissingTargetStackIndex
+        // 根页已接到用户点击时，UIKit 转场协调器可能已销毁，而路径绑定尚未回写。
+        // 只有明确来自同一标签根页的打开动作能证明整个旧后缀已离场。
+        let depth = fromTabRoot ? 0 : dismissingTargetStackIndex
+        guard let depth, depth >= 0, depth < currentPathCount else { return nil }
+        return depth
     }
 
     /// 解析自适应取色详情页（如 `SubjectDetailScreen`）顶栏 `navigationBar` 的配色覆盖方案：

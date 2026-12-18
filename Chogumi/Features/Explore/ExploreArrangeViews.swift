@@ -10,6 +10,8 @@ import SwiftUI
 /// - 轻点整行打开模块编辑器，左滑移除并在底部弹出可撤销胶囊。
 struct ExploreArrangeListView: View {
     let type: SubjectType
+    let activeCover: String?
+    let onChooseStyle: () -> Void
     let rows: [ExploreArrangeRow]
     let content: ExploreTypeContent
     let coverQuality: CoverQuality
@@ -25,6 +27,29 @@ struct ExploreArrangeListView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             List {
+                Section {
+                    ExploreCarouselPreference(type: type) { style in
+                        Button(action: onChooseStyle) {
+                            HStack(spacing: ChogumiSpacing.sm) {
+                                ExploreCarouselSketch(style: style.wrappedValue, cover: activeCover, quality: coverQuality)
+                                    .frame(width: ExploreMetrics.arrangeRowThumbWidth, height: ExploreMetrics.arrangeRowThumbHeight)
+                                Text(verbatim: "近期热门轮播").font(ChogumiTypography.cardTitle)
+                                Spacer()
+                                Text(verbatim: style.wrappedValue.title).font(ChogumiTypography.body)
+                                    .foregroundStyle(ChogumiColors.inkSecondary)
+                                Image(systemName: "chevron.right").font(ChogumiTypography.meta)
+                                    .foregroundStyle(ChogumiColors.inkTertiary)
+                            }
+                            .padding(.vertical, ChogumiSpacing.xxs)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .id(type)
+                    .listRowBackground(ChogumiColors.elevated)
+                } header: {
+                    Text(verbatim: "顶部轮播")
+                }
                 Section {
                     ForEach(rows) { row in
                         arrangeRowView(row: row)
@@ -43,6 +68,8 @@ struct ExploreArrangeListView: View {
                             .listRowBackground(ChogumiColors.elevated)
                     }
                     .onMove(perform: onMove)
+                } header: {
+                    Text(verbatim: "内容模块")
                 } footer: {
                     Text(verbatim: "拖动右侧把手调整顺序，轻点模块修改样式与条件，左滑可移除。")
                         .font(ChogumiTypography.meta)

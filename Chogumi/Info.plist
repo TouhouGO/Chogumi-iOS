@@ -30,6 +30,8 @@
 	<string>$(CHOGUMI_RELEASE_REPOSITORY)</string>
 	<key>ChogumiSourceRepository</key>
 	<string>$(CHOGUMI_SOURCE_REPOSITORY)</string>
+	<key>NSMotionUsageDescription</key>
+	<string>在探索页的扉页样式中，根据设备倾斜调整封面视角和高光。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于连接你在网络设置中配置的局域网代理服务器。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

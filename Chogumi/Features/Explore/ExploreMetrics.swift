@@ -30,6 +30,14 @@ enum ExploreMetrics {
     static let heroPosterShadowRadius: CGFloat = 24
     static let heroPosterShadowY: CGFloat = 14
 
+    static let stylePreviewHeight: CGFloat = 76
+    static let stylePanelHeight: CGFloat = 210
+    static let folioHeightRatio: CGFloat = 0.716
+    static let folioAspectRatio: CGFloat = 0.70
+    static let curtainMaxPixelSize = 1600
+    static let carouselTickCount = 29
+    static let carouselRulerHeight: CGFloat = 44
+
     // MARK: - 顶部单排玻璃控制台
 
     static let consoleStripHeight: CGFloat = 46

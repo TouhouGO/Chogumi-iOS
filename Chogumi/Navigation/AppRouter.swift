@@ -911,7 +911,7 @@ final class AppRouter {
     }
 
     /// 推入作品详情页：收起搜索浮层与个人侧栏；同栈离散卡片入口自动绑定连续缩放源，跨栈或行内入口走原生 120Hz 侧推。
-    func openSubject(id: Int) {
+    func openSubject(id: Int, fromRootOf rootTab: AppTab? = nil) {
         let destination: AppRouteDestination = .subject(id: id)
         guard features.community || !destination.requiresCommunity else { return }
         let isCrossStack = activeSearchContext != nil || isSidebarOpen
@@ -921,7 +921,8 @@ final class AppRouter {
         appendDestinationWithZoomTracking(
             destination,
             on: selectedTab,
-            allowSameStackZoom: !isCrossStack
+            allowSameStackZoom: !isCrossStack,
+            fromTabRoot: !isCrossStack && rootTab == selectedTab
         )
     }
 
@@ -1072,18 +1073,16 @@ final class AppRouter {
     private func appendDestinationWithZoomTracking(
         _ destination: AppRouteDestination,
         on targetTab: AppTab,
-        allowSameStackZoom: Bool
+        allowSameStackZoom: Bool,
+        fromTabRoot: Bool = false
     ) {
         cancelPendingRePush()
         let currentStack = paths[targetTab] ?? []
-        let trimDepth: Int? = if let dismissingTargetDepth = activeDismissingTargetDepthProvider?(targetTab) {
-            ChogumiPushZoomPopPolicy.stalePathTrimCount(
-                currentPathCount: currentStack.count,
-                dismissingTargetStackIndex: dismissingTargetDepth
-            )
-        } else {
-            nil
-        }
+        let trimDepth = ChogumiPushZoomPopPolicy.stalePathTrimCount(
+            currentPathCount: currentStack.count,
+            dismissingTargetStackIndex: activeDismissingTargetDepthProvider?(targetTab),
+            fromTabRoot: fromTabRoot
+        )
         let effectiveStackDepth = trimDepth ?? currentStack.count
         let zoomSource: ChogumiTransitionSourceID?
         if allowSameStackZoom,
