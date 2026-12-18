@@ -10,6 +10,35 @@ import XCTest
 
 final class BBCodeViewTests: XCTestCase {
 
+    func testTextBoundariesPreserveWholeGraphemesAtEveryUTF16Offset() {
+        let text = "汉e\u{301}👩🏽‍💻𠮷🇯🇵A"
+        let boundaries = BBCodeInlineLineBreaker.TextBoundaries(text)
+        var start = 0
+        for index in text.indices {
+            let end = start + String(text[index]).utf16.count
+            for offset in start..<end {
+                XCTAssertEqual(boundaries.index(at: offset), index)
+                XCTAssertEqual(boundaries.lineEnd(offset, after: start), end)
+                if start > 0 {
+                    XCTAssertEqual(boundaries.lineEnd(offset, after: 0), start)
+                }
+            }
+            start = end
+        }
+        XCTAssertEqual(boundaries.index(at: start), text.endIndex)
+    }
+
+    @MainActor
+    func testLongMixedParagraphLineCount() {
+        let context = EnvironmentValues().fontResolutionContext
+        let text = String(repeating: "中A文Ｂé👩🏽‍💻漢字１２", count: 600)
+        let lines = BBCodeInlineLineBreaker.visualLineCount(
+            segments: [.text(BBCodeTextRun(text: text, style: BBCodeInlineStyle()))],
+            maxWidth: 310, textSize: .standard, fontContext: context, isRenderableSmiley: { _ in false }
+        )
+        XCTAssertGreaterThan(lines, 100)
+    }
+
     // MARK: - Full AST Node Mapping & All 7 Smiley Families
 
     func testDocumentBuildMapsEveryBBCodeNodeType() {

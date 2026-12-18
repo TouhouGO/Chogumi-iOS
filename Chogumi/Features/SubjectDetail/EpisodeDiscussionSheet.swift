@@ -771,6 +771,7 @@ struct EpisodeThreadContentView: View {
                 .padding(.bottom, ChogumiSpacing.xxl)
                 .coordinateSpace(.named("episode-scroll-content"))
             }
+            .environment(\.readerFloorAnchorController, floorAnchorController)
             .onScrollPhaseChange { _, newPhase, _ in
                 floorAnchorController.handleScrollPhaseChanged(newPhase)
             }

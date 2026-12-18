@@ -295,6 +295,8 @@ class ComposerAndTypographyGuardTests(unittest.TestCase):
         self.assertIn("allowsLineWrapping", joined)
         self.assertIn("allowsWrapping", joined)
         self.assertIn("kCTTrackingAttributeName", joined)
+        self.assertIn("TextBoundaries(run.text)", joined)
+        self.assertIn("span.textSlice(", joined)
         self.assertIn("static func layoutBlocks(", joined)
         self.assertIn("BBCodeInlineLineBreaker.layoutBlocks(", joined)
         self.assertIn("internal enum BBCodeInlineFlowPlanner", joined)

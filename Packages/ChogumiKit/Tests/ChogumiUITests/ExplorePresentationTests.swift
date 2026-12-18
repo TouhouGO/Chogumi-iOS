@@ -245,6 +245,32 @@ final class ExplorePresentationTests: XCTestCase {
         }
     }
 
+    func testCinemaPairFollowsEitherDragDirection() {
+        for active in [0, 1] {
+            for drag: CGFloat in [-1, -0.5, 0.5, 1] {
+                let center = ExplorePresentation.cinemaSlideDelta(
+                    from: active, to: active, count: 2, dragDelta: drag
+                )
+                let neighbor = ExplorePresentation.cinemaSlideDelta(
+                    from: active, to: 1 - active, count: 2, dragDelta: drag
+                )
+                XCTAssertEqual(center, drag)
+                XCTAssertEqual(neighbor, drag + (drag < 0 ? 1 : -1))
+                let leading = ExplorePresentation.cinemaPairLeadingIndex(active: active, dragDelta: drag, resting: 0)
+                let outgoing = ExplorePresentation.cinemaSlideDelta(
+                    from: 1 - active, to: active, count: 2, dragDelta: 0, pairLeadingIndex: leading
+                )
+                XCTAssertEqual(outgoing, drag < 0 ? -1 : 1)
+                let cancelled = ExplorePresentation.cinemaSlideDelta(
+                    from: active, to: 1 - active, count: 2, dragDelta: 0, pairLeadingIndex: leading
+                )
+                XCTAssertEqual(cancelled, -outgoing)
+            }
+        }
+        XCTAssertEqual(ExplorePresentation.cinemaSlideDelta(from: 0, to: 7, count: 8, dragDelta: 0.5), -0.5)
+        XCTAssertEqual(ExplorePresentation.cinemaSlideDelta(from: 7, to: 0, count: 8, dragDelta: -0.5), 0.5)
+    }
+
     func testCinemaHeroHeightAndPlanASlideGeometryAreBoundedAndWellOrdered() {
         XCTAssertEqual(ExplorePresentation.cinemaHeroHeight(forScreenWidth: 375), 520)
         XCTAssertEqual(ExplorePresentation.cinemaHeroHeight(forScreenWidth: 393), 520)

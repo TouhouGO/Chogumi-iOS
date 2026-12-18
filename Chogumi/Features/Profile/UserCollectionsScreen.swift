@@ -30,13 +30,21 @@ final class UserCollectionsViewModel {
     var selectedStatus: CollectionType = .done
 
     private(set) var ownerUser: UserBo?
-    private(set) var ownCollectionsLoad: Load<[UserCollectionBo]> = .pending
+    private(set) var ownCollectionsLoad: Load<[UserCollectionBo]> = .pending {
+        didSet {
+            if let items = ownCollectionsLoad.valueOrNil {
+                commentExpansion.reconcile(with: items)
+            }
+        }
+    }
     private(set) var ownLocalMutationVersion: UInt64 = 0
-    private(set) var otherCollections: PagedList<UserCollectionBo> = PagedList()
+    private(set) var otherCollections: PagedList<UserCollectionBo> = PagedList() {
+        didSet { commentExpansion.reconcile(with: otherCollections.items) }
+    }
     private(set) var characters: PagedList<RelatedCharacterBo> = PagedList()
     private(set) var persons: PagedList<RelatedPersonBo> = PagedList()
     private(set) var viewerMarks = CollectionMarks()
-    private(set) var expandedCommentSubjectIds: Set<Int> = []
+    private(set) var commentExpansion = UserCollectionCommentExpansion()
 
     @ObservationIgnored private var hasStarted = false
     @ObservationIgnored private var ownLoadGeneration: UInt64 = 0
@@ -101,16 +109,8 @@ final class UserCollectionsViewModel {
         (container.preferences ?? AppPreferencesSnapshot()).showListComments
     }
 
-    func toggleCommentExpanded(subjectId: Int) {
-        if expandedCommentSubjectIds.contains(subjectId) {
-            expandedCommentSubjectIds.remove(subjectId)
-        } else {
-            expandedCommentSubjectIds.insert(subjectId)
-        }
-    }
-
-    func collapseComment(subjectId: Int) {
-        expandedCommentSubjectIds.remove(subjectId)
+    func toggleCommentExpanded(_ item: UserCollectionBo) {
+        commentExpansion.toggle(item)
     }
 
     func statusCount(for status: CollectionType) -> Int {
@@ -311,11 +311,10 @@ final class UserCollectionsViewModel {
         personsPager?.clear()
         personsPager = nil
         shownMonoDomains.removeAll()
-        expandedCommentSubjectIds.removeAll()
+        commentExpansion = UserCollectionCommentExpansion()
         otherCollections = PagedList()
         characters = PagedList()
         persons = PagedList()
-        expandedCommentSubjectIds.removeAll()
         loadOwnerCounts(refresh: true)
         scheduleWarmAllOwnPartitionsIfNeeded()
         showActiveDomain(forceRefresh: true)
@@ -1304,14 +1303,12 @@ struct UserCollectionsScreen: View {
             from: row,
             showListComments: model.showListComments
         )
-        let isExpanded = model.expandedCommentSubjectIds.contains(item.subjectId)
+        let isExpanded = model.commentExpansion.isExpanded(item)
         let viewerType = showsViewerOrb ? model.viewerCollectionType(for: item.subjectId) : nil
         let isPendingMark = model.hasPendingMark(for: item.subjectId)
         let effectiveCurrent = showsViewerOrb ? viewerType : item.type
-        let commentPreview = SubjectCollectionCommentPreview.make(
-            for: item,
-            coverQuality: model.coverQuality,
-            nowMillis: nowMillis
+        let commentPreview = SubjectCollectionCommentPreview(
+            row: row, coverURL: subject.coverURL, coverQuality: model.coverQuality
         )
         let openSubject: @MainActor () -> Void = {
             SubjectCoverHintCache.shared.record(
@@ -1444,10 +1441,7 @@ struct UserCollectionsScreen: View {
                     isExpanded: isExpanded,
                     onOpenSubject: openSubject,
                     onToggleExpanded: {
-                        model.toggleCommentExpanded(subjectId: item.subjectId)
-                    },
-                    onResetExpanded: {
-                        model.collapseComment(subjectId: item.subjectId)
+                        model.toggleCommentExpanded(item)
                     }
                 )
             }
@@ -1674,7 +1668,6 @@ private struct UserCollectionListCommentBlock: View {
     let isExpanded: Bool
     let onOpenSubject: () -> Void
     let onToggleExpanded: () -> Void
-    let onResetExpanded: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1774,10 +1767,5 @@ private struct UserCollectionListCommentBlock: View {
             }
         }
         .padding(.top, ChogumiSpacing.xs)
-        .onChange(of: text) { _, _ in
-            if isExpanded {
-                onResetExpanded()
-            }
-        }
     }
 }

@@ -64,6 +64,8 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("private struct BBCodeInlineFlowRoleKey: LayoutValueKey", "BBCodeInlineFlowLayout must fuse contiguous masked text and smileys via BBCodeInlineFlowRoleKey backdrop spans"),
         ("BBCodeMaskMetrics.intraMaskBlockSpacing", "BBCodeBlocksStackView must apply tight intraMaskBlockSpacing between adjacent blocks sharing the same maskIndex"),
         ("kCTTrackingAttributeName", "BBCodeInlineLineBreaker must apply kCTTrackingAttributeName to match SwiftUI .tracking(...) without overriding font kerning tables"),
+        ("TextBoundaries(run.text)", "文本度量时须一次建立字素边界索引，逐行断行与切片共用"),
+        ("span.textSlice(", "行宽补偿与文字切片共用已索引的文本区间"),
         ("static func layoutBlocks(", "BBCodeInlineLineBreaker must coalesce contiguous pure-text runs in mixed-smiley paragraphs via layoutBlocks instead of hard-slicing pure-text lines into VStack rows"),
         ("BBCodeInlineLineBreaker.layoutBlocks(", "BBCodeParagraphView must render mixed-smiley paragraphs through coalesced layoutBlocks"),
         ("internal enum BBCodeInlineFlowPlanner", "BBCodeInlineFlowLayout must wrap overflowing smiley-line tokens via BBCodeInlineFlowPlanner so tokens never clip past bounds.maxX"),

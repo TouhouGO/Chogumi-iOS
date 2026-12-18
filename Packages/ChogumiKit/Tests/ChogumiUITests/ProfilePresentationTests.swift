@@ -4,6 +4,7 @@ import CoreGraphics
 import Foundation
 import SwiftUI
 import Testing
+import XCTest
 
 struct ProfilePresentationTests {
     @Test
@@ -574,5 +575,45 @@ struct ProfilePresentationTests {
         #expect(preview?.dateText == "2 天前")
         #expect(preview?.tagsText == "奇幻 公路片 治愈")
         #expect(preview?.comment == "配乐与留白都克制得恰到好处。")
+    }
+}
+
+final class CollectionCommentTests: XCTestCase {
+    func testCollectionExpansionTracksCommentChangesWhileRowIsAbsent() {
+        func item(_ text: String, id: Int = 1) -> UserCollectionBo {
+            UserCollectionBo(subjectId: id, subjectType: .anime, type: .done, comment: text)
+        }
+        var expansion = UserCollectionCommentExpansion()
+        let original = item("原短评")
+        let other = item("其他作品", id: 2)
+        expansion.toggle(original)
+        expansion.toggle(other)
+        expansion.reconcile(with: [other, original])
+        XCTAssertTrue(expansion.isExpanded(original))
+        expansion.reconcile(with: [item("  "), other])
+        expansion.reconcile(with: [original, other])
+        XCTAssertFalse(expansion.isExpanded(original))
+        XCTAssertTrue(expansion.isExpanded(other))
+        expansion.toggle(original)
+        expansion.reconcile(with: [item("新短评"), other])
+        XCTAssertFalse(expansion.isExpanded(item("新短评")))
+        expansion.toggle(other)
+        XCTAssertFalse(expansion.isExpanded(other))
+    }
+
+    func testCollectionCommentPreviewMatchesListWithoutSubjectMetadata() {
+        let item = UserCollectionBo(
+            subjectId: 123, subjectType: .anime, type: .done, rate: 8,
+            tags: [" 一个 ", "", "两个", "三个", "四个"], comment: "  文本 "
+        )
+        let row = UserCollectionListRowPresentation.project(item, nowMillis: 0)
+        let preview = SubjectCollectionCommentPreview.make(for: item, nowMillis: 0)
+        XCTAssertEqual(row.title, "#123")
+        XCTAssertEqual(preview?.title, row.title)
+        XCTAssertEqual(preview?.originalTitle, row.originalTitle)
+        XCTAssertEqual(preview?.comment, row.comment)
+        XCTAssertEqual(preview?.tagsText, row.tagsText)
+        XCTAssertEqual(preview?.ratingText, row.ratingText)
+        XCTAssertEqual(preview?.dateText, row.dateText)
     }
 }

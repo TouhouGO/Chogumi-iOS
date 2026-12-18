@@ -28,6 +28,7 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("public func profileGlowPrimary(", "profile ambient primary tint must derive from CoverAmbientPalette"),
     ],
     "Packages/ChogumiKit/Sources/ChogumiUI/SubjectPoster.swift": [
+        ("UserCollectionListRowPresentation.project(", "长按预览须复用收藏列表的标题、评分、时间、标签与短评处理"),
         ("public struct SubjectCollectionCommentPreview:", "native context-menu short-comment preview model must live in shared SubjectPoster.swift"),
         ("public struct SubjectCollectionCommentPreviewCard: View", "100% opaque native context-menu short-comment preview card must live in shared SubjectPoster.swift"),
         ("commentPreview: SubjectCollectionCommentPreview? = nil", "subjectPosterContextMenu must accept optional commentPreview (nil keeps in-place opaque poster lift)"),
@@ -99,6 +100,8 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("commentPreview:", "UserCollectionsScreen grid and list posters must wire commentPreview into subjectCollectionContextMenu"),
         ("UserCollectionsViewMode", "UserCollectionsScreen must support native grid/list switching via UserCollectionsViewMode"),
         ("UserCollectionListRowPresentation", "UserCollectionsScreen list rows must derive content from UserCollectionListRowPresentation"),
+        ("commentExpansion.reconcile(with: items)", "本人收藏快照更新时须清理旧短评的展开态"),
+        ("commentExpansion.reconcile(with: otherCollections.items)", "他人收藏分页更新时须清理旧短评的展开态"),
         ("UserCollectionCommentMeasurement(", "UserCollectionsScreen list comments must capture rendered geometry measurements via UserCollectionCommentMeasurement"),
         ("showsCommentFoldToggle(", "UserCollectionsScreen list comments must decide expand/collapse visibility via showsCommentFoldToggle"),
         (".onGeometryChange(", "UserCollectionsScreen list comments must measure rendered text height via .onGeometryChange instead of fixed char-count heuristics"),

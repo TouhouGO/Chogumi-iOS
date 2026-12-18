@@ -24,6 +24,7 @@ struct ExploreCinemaHeroView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragOffsetX: CGFloat = 0
     @State private var isHorizontalDragging = false
+    @State private var pairLeadingIndex = 0
 
     private var coverQuality: CoverQuality {
         container.preferences?.coverQuality ?? .default
@@ -68,8 +69,10 @@ struct ExploreCinemaHeroView: View {
 
         return ZStack {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, subject in
-                let rawDelta = cyclicDelta(from: activeIndex, to: index, count: count)
-                let effectiveDelta = CGFloat(rawDelta) + dragDelta
+                let effectiveDelta = ExplorePresentation.cinemaSlideDelta(
+                    from: activeIndex, to: index, count: count, dragDelta: dragDelta,
+                    pairLeadingIndex: pairLeadingIndex
+                )
                 if abs(effectiveDelta) <= ChogumiHorizontalCarouselSwipeMath.visibilityDeltaLimit {
                     let geo = ExplorePresentation.cinemaSlideGeometry(
                         delta: effectiveDelta,
@@ -136,6 +139,7 @@ struct ExploreCinemaHeroView: View {
             }
         }
         .onChange(of: count) { _, nextCount in
+            pairLeadingIndex = 0
             if nextCount <= 1, dragOffsetX != 0 || isHorizontalDragging {
                 resetHeroDragImmediately()
             }
@@ -188,6 +192,12 @@ struct ExploreCinemaHeroView: View {
             reducedMotion: reduceMotion,
             allowCrossFade: false
         )
+        if count == 2 {
+            // 快甩可能在没有最后一帧 changed 的情况下直接提交。
+            pairLeadingIndex = ExplorePresentation.cinemaPairLeadingIndex(
+                active: activeIndex, dragDelta: step == 0 ? dragOffsetX : -CGFloat(step), resting: pairLeadingIndex
+            )
+        }
         withAnimation(anim) {
             dragOffsetX = 0
             if step != 0 {
@@ -359,18 +369,6 @@ struct ExploreCinemaHeroView: View {
                 .foregroundStyle(ChogumiColors.inkPrimary)
         }
         .frame(height: ExploreMetrics.heroStageHeight)
-    }
-
-    private func cyclicDelta(from active: Int, to index: Int, count: Int) -> Int {
-        guard count > 0 else { return 0 }
-        var diff = index - active
-        let half = count / 2
-        if diff > half {
-            diff -= count
-        } else if diff < -half {
-            diff += count
-        }
-        return diff
     }
 }
 

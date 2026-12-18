@@ -447,7 +447,8 @@ final class ReaderPresentationTests: XCTestCase {
 
         // 第二步自身滚动触发的 LazyVStack 负向缩高回声（3200 -> 2600）被吸收，不回弹也不触发二次追赶
         XCTAssertEqual(anchor.handleContentHeightChanged(2600, nowNanos: t0 + 40_000_000), .none)
-        XCTAssertFalse(anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 60_000_000))
+        XCTAssertEqual(anchor.pendingPositiveGrowth, 0)
+        anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 60_000_000)
         XCTAssertFalse(anchor.isScrollActionPending)
 
         // 首楼图片异步回填增高 +240pt：直接平稳重锚到子回复 5005（并吸收自身回声）
@@ -455,7 +456,8 @@ final class ReaderPresentationTests: XCTestCase {
             anchor.handleContentHeightChanged(2840, nowNanos: t0 + 250_000_000),
             .scroll(id: 5005, anchor: .center)
         )
-        XCTAssertFalse(anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 300_000_000))
+        XCTAssertEqual(anchor.pendingPositiveGrowth, 0)
+        anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 300_000_000)
         // 小于 4pt 抖动忽略
         XCTAssertEqual(anchor.handleContentHeightChanged(2842, nowNanos: t0 + 320_000_000), .none)
 
@@ -464,14 +466,15 @@ final class ReaderPresentationTests: XCTestCase {
             anchor.handleContentHeightChanged(2240, nowNanos: t0 + 400_000_000),
             .scroll(id: 5005, anchor: .center)
         )
-        XCTAssertFalse(anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 450_000_000))
+        XCTAssertEqual(anchor.pendingPositiveGrowth, 0)
+        anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 450_000_000)
 
         // 正向单帧巨幅增高 >= 320pt（首楼远程大图回填）：自动升级为两阶段重锚（受上限保护）
         XCTAssertEqual(
             anchor.handleContentHeightChanged(2900, nowNanos: t0 + 500_000_000),
             .twoPhaseScroll(anchorId: 5000, targetPostId: 5005)
         )
-        _ = anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 560_000_000)
+        anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 560_000_000)
 
         // 静默窗口未到（< 1.2s）不释放，达到 1.2s 自动释放
         XCTAssertFalse(anchor.expireIfSettled(nowNanos: t0 + 1_400_000_000))
@@ -522,7 +525,8 @@ final class ReaderPresentationTests: XCTestCase {
         // 场景 B：首轮定位落定后（lastObservedContentHeight 仍为 nil）首次收到 +800pt 增高，须直接升级为两阶段重锚
         var settledAnchor = ReaderFloorAnchorState()
         let startedB = settledAnchor.consumeInitialFocusIfNeeded(focusPostId: 5005, in: reading, nowNanos: t0)
-        XCTAssertFalse(settledAnchor.markScrollActionCompleted(generation: startedB!.target.generation, nowNanos: t0 + 50_000_000))
+        XCTAssertEqual(settledAnchor.pendingPositiveGrowth, 0)
+        settledAnchor.markScrollActionCompleted(generation: startedB!.target.generation, nowNanos: t0 + 50_000_000)
         XCTAssertNil(settledAnchor.lastObservedContentHeight)
         XCTAssertFalse(settledAnchor.isScrollActionPending)
 
@@ -562,7 +566,8 @@ final class ReaderPresentationTests: XCTestCase {
         XCTAssertEqual(anchor.lastObservedContentHeight, 8940)
         XCTAssertEqual(anchor.pendingPositiveGrowth, 0)
         XCTAssertFalse(anchor.consumePendingPositiveGrowth(generation: started!.target.generation))
-        XCTAssertFalse(anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 50_000_000))
+        XCTAssertEqual(anchor.pendingPositiveGrowth, 0)
+        anchor.markScrollActionCompleted(generation: started!.target.generation, nowNanos: t0 + 50_000_000)
         XCTAssertFalse(anchor.isScrollActionPending)
     }
 
@@ -723,6 +728,85 @@ final class ReaderPresentationTests: XCTestCase {
         await singleClock.settle()
         XCTAssertNil(weakSingleController)
         XCTAssertEqual(singleClock.activeSleeperCount, 0)
+    }
+
+    func testFloorVisibilityUsesSmallerOfViewportAndFloor() {
+        let reply = CGSize(width: 320, height: 100)
+        let viewport = CGRect(x: 0, y: 50, width: 320, height: 600)
+        XCTAssertTrue(ReaderFloorAnchorState.isFloorVisible(size: reply, viewport: viewport))
+        XCTAssertFalse(ReaderFloorAnchorState.isFloorVisible(size: reply, viewport: viewport.offsetBy(dx: 0, dy: 1)))
+        XCTAssertFalse(ReaderFloorAnchorState.isFloorVisible(size: reply, viewport: nil))
+        XCTAssertFalse(ReaderFloorAnchorState.isFloorVisible(size: .zero, viewport: viewport))
+        XCTAssertTrue(ReaderFloorAnchorState.isFloorVisible(size: CGSize(width: 320, height: 2500), viewport: viewport))
+    }
+
+    @MainActor
+    func testVisibleFloorAndUserScrollSuppressLateCorrection() async {
+        for cancel in [false, true] {
+            let clock = VirtualFloorAnchorClock()
+            let controller = ReaderFloorAnchorController(
+                nowNanos: { clock.nowNanos }, sleep: clock.makeSleepClosure()
+            )
+            let log = RecordedFloorScrollLog()
+            let record: @MainActor (Int, UnitPoint) -> Void = { log.record(id: $0, anchor: $1) }
+            controller.jump(
+                to: 5000, reading: makeSubReplyAnchorFixtureReading(),
+                expansionStore: CommentFloorExpansionStore(), scrollTo: record
+            )
+            await clock.settle()
+            controller.handleContentHeightChanged(1200, previousHeight: 1000, scrollTo: record)
+            await clock.advance(by: .milliseconds(50))
+            controller.handleContentHeightChanged(2100, previousHeight: 1200, scrollTo: record)
+            if cancel {
+                controller.handleScrollPhaseChanged(.tracking)
+            } else {
+                controller.setFloorVisible(true, postId: 5000)
+                controller.setFloorVisible(false, postId: 5005)
+            }
+            await clock.advance(by: .milliseconds(1500))
+            XCTAssertEqual(log.events.count, 2)
+            XCTAssertNil(controller.currentState.activeTarget)
+        }
+    }
+
+    @MainActor
+    func testLateImageGrowthDuringFollowUpRecoversLostFloorOnce() async {
+        for postId in [5000, 5005] {
+            let clock = VirtualFloorAnchorClock(startNanos: 1_000_000_000)
+            let controller = ReaderFloorAnchorController(
+                nowNanos: { clock.nowNanos },
+                sleep: clock.makeSleepClosure()
+            )
+            let log = RecordedFloorScrollLog()
+            let record: @MainActor (Int, UnitPoint) -> Void = { log.record(id: $0, anchor: $1) }
+            controller.jump(
+                to: postId,
+                reading: makeSubReplyAnchorFixtureReading(),
+                expansionStore: CommentFloorExpansionStore(),
+                scrollTo: record
+            )
+            await clock.settle()
+            if postId == 5005 {
+                await clock.advance(by: .milliseconds(50))
+            }
+            if postId == 5005 {
+                controller.setFloorVisible(true, postId: postId)
+            }
+            controller.handleContentHeightChanged(6120, previousHeight: 6000, scrollTo: record)
+            await clock.advance(by: .milliseconds(50))
+            XCTAssertEqual(log.events.filter { $0.id == postId }.count, 2)
+            controller.handleContentHeightChanged(7020, previousHeight: 6120, scrollTo: record)
+            controller.setFloorVisible(false, postId: postId)
+            await clock.advance(by: .milliseconds(postId == 5005 ? 100 : 50))
+            XCTAssertTrue(controller.currentState.isScrollActionPending)
+            // 末次校正本身也可能触发增高，不能无限追滚。
+            controller.handleContentHeightChanged(7900, previousHeight: 7020, scrollTo: record)
+            XCTAssertEqual(log.events.filter { $0.id == postId }.count, 3)
+            XCTAssertEqual(log.events.last, RecordedFloorScroll(id: postId, anchor: postId == 5005 ? .center : .top))
+            await clock.advance(by: .milliseconds(1500))
+            XCTAssertNil(controller.currentState.activeTarget)
+            XCTAssertEqual(log.events.filter { $0.id == postId }.count, 3)
+        }
     }
 
     private func makeSubReplyAnchorFixtureReading() -> FloorReading {

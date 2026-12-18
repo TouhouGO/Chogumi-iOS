@@ -412,6 +412,7 @@ class CheckReaderSuiteTests(unittest.TestCase):
             "Chogumi/Features/Community/TimelineDetailSheetView.swift",
         ):
             bad_hits = check_file_content(rel, missing_previous)
+            self.assertTrue(any("readerFloorAnchorController" in h for h in bad_hits), bad_hits)
             self.assertTrue(
                 any("previousHeight:" in h for h in bad_hits),
                 (rel, bad_hits),
@@ -448,6 +449,7 @@ class CheckReaderSuiteTests(unittest.TestCase):
         """
         hits = check_file_content("Packages/ChogumiKit/Sources/ChogumiUI/ReaderPresentation.swift", bad_exec)
         self.assertTrue(any("consumePendingPositiveGrowth(" in h for h in hits), hits)
+        self.assertTrue(any("visiblePostId" in h for h in hits), hits)
         self.assertTrue(any("after `markScrollActionCompleted`" in h for h in hits), hits)
 
     def test_guards_index_sort_filter_cancel_enumerated_foreach_and_episode_view_draft_isolation(self) -> None:

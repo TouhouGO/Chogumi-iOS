@@ -535,6 +535,31 @@ public enum ExplorePresentation {
         return parts
     }
 
+    /// 两张海报时左右邻居是同一部作品。按拖动方向排定两张卡的左右顺序，
+    /// 回弹和切换焦点时保留该顺序，避免松手时海报穿过中心换边。
+    public nonisolated static func cinemaPairLeadingIndex(active: Int, dragDelta: CGFloat, resting: Int) -> Int {
+        guard dragDelta != 0 else { return resting }
+        return dragDelta > 0 ? 1 - active : active
+    }
+
+    public nonisolated static func cinemaSlideDelta(
+        from active: Int, to index: Int, count: Int, dragDelta: CGFloat, pairLeadingIndex: Int = 0
+    ) -> CGFloat {
+        guard count > 1 else { return 0 }
+        if count == 2, index != active {
+            let leading = cinemaPairLeadingIndex(active: active, dragDelta: dragDelta, resting: pairLeadingIndex)
+            return (leading == active ? 1 : -1) + dragDelta
+        }
+        var diff = index - active
+        let half = count / 2
+        if diff > half {
+            diff -= count
+        } else if diff < -half {
+            diff += count
+        }
+        return CGFloat(diff) + dragDelta
+    }
+
     /// 近期热门影院浮雕画廊（方案 A）中距中心 `delta` 步的海报几何参数（支持循环索引与 1:1 跟手偏移）。
     public nonisolated static func cinemaSlideGeometry(
         delta: CGFloat,
