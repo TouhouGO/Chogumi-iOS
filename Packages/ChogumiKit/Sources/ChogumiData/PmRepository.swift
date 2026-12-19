@@ -5,7 +5,7 @@ import Synchronization
 
 /// 站内短信仓库（开放接口无短信能力，全部走旧站网页会话）：
 ///
-/// - 打开会话网页即视作已读，统一经 `read` 发出 `conversationsRead` 并通知 `NotificationRepository.messagesChanged()`；
+/// - 打开会话网页即视作已读，统一经 `publishRead` 发出 `conversationsRead` 并通知 `NotificationRepository.messagesChanged()`；
 /// - 发信成功由 302 跳转至 `/pm/conversation/{id}.chii` 确认并提取会话 ID；
 /// - 删信执行网页链接后重读会话确认该封已不在列，仍在列返回 `.rejected(.pmDeleteUnavailable)`；
 /// - 进程内维护 200 槽 `(accountId, peerId) -> conversationId`、`(accountId, peerUsername) -> conversationId` 与 `peerId -> username` LRU 缓存。
@@ -160,7 +160,7 @@ public final class PmRepository: Sendable {
         }
     }
 
-    /// 查找当前账号与 `peer` 已有的会话（先查内存 UID/用户名缓存，再扫收件箱首屏，默认头像用户按显示名试读并校验 `peer.id` 或 `peer.username`）。
+    /// 查找当前账号与 `peer` 已有的会话（先查内存 UID/用户名缓存，再扫收件箱首屏，默认头像用户仅按显示名试读已读候选并校验 `peer.id` 或 `peer.username`）。
     public func findConversation(peer: UserBo, expectedSession: AccountSession? = nil) async throws(CancellationError) -> Outcome<PmConversation?> {
         try await tokenStore.authenticatedOutcome(expectedSession: expectedSession) { session, _ in
             try await outcomeOf {
@@ -181,8 +181,9 @@ public final class PmRepository: Sendable {
                     }
                 }
                 let targetName = peer.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+                // 旧站打开会话可能直接改变未读状态，不能靠试读未读消息来确认身份。
                 let byName = rows
-                    .filter { $0.peerId == nil && $0.peerName.trimmingCharacters(in: .whitespacesAndNewlines) == targetName }
+                    .filter { $0.unread == 0 && $0.peerId == nil && $0.peerName.trimmingCharacters(in: .whitespacesAndNewlines) == targetName }
                     .map(\.id)
                 var candidates: [Int] = []
                 if let cached = self.cachedConversationWith(userId: session.userId, peer: peer) {
@@ -253,7 +254,7 @@ public final class PmRepository: Sendable {
         id: Int?
     ) async throws -> PmConversation? {
         guard let id else { return nil }
-        guard let conversation = try await read(session: session, id: id) else {
+        guard let conversation = try await fetchConversation(session: session, id: id) else {
             forget(session: session, conversationId: id)
             return nil
         }
@@ -261,10 +262,17 @@ public final class PmRepository: Sendable {
             return nil
         }
         remember(session: session, peerId: peer.id, peerUsername: peer.username, conversationId: conversation.id)
+        await publishRead(id)
         return conversation
     }
 
     private func read(session: AccountSession, id: Int) async throws -> PmConversation? {
+        guard let conversation = try await fetchConversation(session: session, id: id) else { return nil }
+        await publishRead(id)
+        return conversation
+    }
+
+    private func fetchConversation(session: AccountSession, id: Int) async throws -> PmConversation? {
         guard let html = try await webSessions.page(
             knownSession: session,
             url: BgmWeb.pmConversationURL(id: id)
@@ -275,11 +283,14 @@ public final class PmRepository: Sendable {
         let timeZone = try await accountMe.webTimeZone(session: session)
         let conversation = page.toConversation(id: id, peerUsername: username, timeZone: timeZone)
         remember(session: session, peerId: page.peerId, peerUsername: username, conversationId: id)
+        return conversation
+    }
+
+    private func publishRead(_ id: Int) async {
         await readHub.emit(id)
         Task { [notifications] in
             await notifications.messagesChanged()
         }
-        return conversation
     }
 
     private func usernameOf(page: PmConversationPage) async throws(CancellationError) -> String {

@@ -281,6 +281,13 @@ public extension CacheDatabase {
         try upsertUserCollections([record])
     }
 
+    func saveCollectionWithActivity(_ record: UserCollectionRecord, at millis: Int64) throws {
+        try inTransaction { database in
+            try database.upsertUserCollection(record)
+            try database.recordProgressActivity(accountId: record.accountId, at: millis)
+        }
+    }
+
     func upsertUserCollections(_ records: [UserCollectionRecord]) throws {
         guard !records.isEmpty else { return }
         let handle = try requireDB()
@@ -334,9 +341,13 @@ public extension CacheDatabase {
         subjectType: Int,
         type: Int?,
         records: [UserCollectionRecord],
-        subjectSnapshots: [SubjectSnapshot]
+        subjectSnapshots: [SubjectSnapshot],
+        syncedAtMillis: Int64? = nil
     ) throws {
         try inTransaction { database in
+            if let syncedAtMillis {
+                try database.recordProgressActivity(accountId: accountId, at: syncedAtMillis)
+            }
             if !subjectSnapshots.isEmpty {
                 _ = try database.mergeSubjects(subjectSnapshots)
             }
@@ -365,8 +376,9 @@ public extension CacheDatabase {
         }
     }
 
-    func deleteUserCollectionAndWatchStates(accountId: Int, subjectId: Int) throws {
+    func deleteUserCollectionAndWatchStates(accountId: Int, subjectId: Int, at millis: Int64) throws {
         try inTransaction { database in
+            try database.recordProgressActivity(accountId: accountId, at: millis)
             let handle = try database.requireDB()
             let delCollection = try Self.prepare(
                 db: handle,
@@ -531,9 +543,13 @@ public extension CacheDatabase {
     func replaceEpisodeWatchStates(
         accountId: Int,
         subjectId: Int,
-        records: [EpisodeWatchStateRecord]
+        records: [EpisodeWatchStateRecord],
+        syncedAtMillis: Int64? = nil
     ) throws {
         try inTransaction { database in
+            if let syncedAtMillis {
+                try database.recordProgressActivity(accountId: accountId, at: syncedAtMillis)
+            }
             try database.replaceEpisodeWatchStatesUnlocked(
                 accountId: accountId,
                 subjectId: subjectId,
@@ -552,6 +568,7 @@ public extension CacheDatabase {
     ) throws {
         try inTransaction { database in
             if let watchStates {
+                try database.recordProgressActivity(accountId: accountId, at: fetchedAtMillis)
                 try database.replaceEpisodeWatchStatesUnlocked(
                     accountId: accountId,
                     subjectId: subjectId,
@@ -575,6 +592,7 @@ public extension CacheDatabase {
         updatedAtMillisByEpisode: [Int: Int64] = [:]
     ) throws {
         try inTransaction { database in
+            try database.recordProgressActivity(accountId: accountId, at: nowMillis)
             let existing = try database.episodeWatchStates(accountId: accountId, subjectId: subjectId)
             let existingByEp = Dictionary(uniqueKeysWithValues: existing.map { ($0.episodeId, $0) })
             let changed = target.compactMap { episodeId, status -> EpisodeWatchStateRecord? in

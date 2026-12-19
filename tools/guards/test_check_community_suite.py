@@ -343,12 +343,14 @@ class CheckCommunitySuiteTests(unittest.TestCase):
     def test_timeline_view_model_requires_scope_policy_friend_badges_retry_gate_generation_and_draft_restore(self) -> None:
         empty = "final class TimelineViewModel {}"
         hits = check_file_content("Chogumi/Features/Community/TimelineViewModel.swift", empty)
-        self.assertEqual(len(hits), 11, hits)
+        self.assertEqual(len(hits), 13, hits)
         self.assertTrue(any("TimelineFeedScope.resolvedScope(" in h for h in hits), hits)
         self.assertTrue(any("TimelineFeedScope.showsFriendBadge(" in h for h in hits), hits)
         self.assertTrue(any("friendsRepository.changes()" in h for h in hits), hits)
         self.assertTrue(any("shouldInvokeLoadMore" in h for h in hits), hits)
         self.assertTrue(any("detailSessionGeneration" in h for h in hits), hits)
+        for gate in ("replyDraftGate", "statusDraftGate"):
+            self.assertTrue(any(f"{gate}.restore(result)" in h for h in hits), hits)
         self.assertTrue(any("replyDraftGate.reset()" in h for h in hits), hits)
         self.assertTrue(any("DraftRepository.timelineReplyDraftKey(" in h for h in hits), hits)
         self.assertTrue(any("func dismissStatusComposer()" in h for h in hits), hits)
@@ -491,6 +493,8 @@ class CheckCommunitySuiteTests(unittest.TestCase):
                 _ = container.friendsRepository.changes()
                 _ = TimelineScanBudget.shouldInvokeLoadMore(hasNextOffset: true, hasLoadMoreError: false, retryFailedPage: true)
                 _ = detailSessionGeneration
+                statusDraftGate.restore(result)
+                replyDraftGate.restore(result)
                 replyDraftGate.reset()
                 restoreReplyDraft()
                 _ = DraftRepository.timelineReplyDraftKey(timelineId: 1, postId: 0)
@@ -621,7 +625,8 @@ class CheckCommunitySuiteTests(unittest.TestCase):
         }
         """
         hits = check_file_content("Chogumi/Features/Community/GroupTopicComposerSheet.swift", bad)
-        self.assertEqual(len(hits), 6, hits)
+        self.assertEqual(len(hits), 7, hits)
+        self.assertTrue(any("draftGate.restore(result)" in h for h in hits), hits)
         self.assertTrue(any("Menu" in h for h in hits), hits)
         self.assertTrue(any("GroupTopicTargetPickerPolicy." in h for h in hits), hits)
         self.assertTrue(any("isGroupPickerPresented" in h for h in hits), hits)

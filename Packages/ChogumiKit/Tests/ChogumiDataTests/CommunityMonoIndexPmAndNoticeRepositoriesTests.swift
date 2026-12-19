@@ -56,6 +56,59 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
     <html><script>var CHOBITS_UID = 7;</script><input type="hidden" name="formhash" value="fh7"></html>
     """
 
+    func testCancelledMarkReconcilesAndAllowsSameTargetRetry() async throws {
+        let db = try CacheDatabase(location: .inMemory)
+        let tokens = TokenStore(backend: InMemoryTokenStorageBackend(
+            initial: StoredTokenSnapshot(generation: 1, accessToken: "tok", userId: 7, username: "u7")
+        ))
+        let writes = Mutex(0)
+        let reads = Mutex(0)
+        let transport = Batch3BDataStubTransport { request, _ in
+            if request.httpMethod == "PATCH" {
+                writes.withLock { $0 += 1 }
+                throw CancellationError()
+            }
+            let read = reads.withLock { $0 += 1; return $0 }
+            if read == 1 { throw CancellationError() }
+            let type = read == 2 ? 1 : 3
+            let body = #"{"subject_id":42,"subject_type":2,"type":\#(type)}"#
+            return (Data(body.utf8), Batch3BDataStubTransport.response(request))
+        }
+        let api = APIClient(transport: transport, userAgent: "Chogumi/test")
+        let collections = CollectionStore(
+            collectionAPI: CollectionAPI(client: api), subjectAPI: SubjectAPI(client: api),
+            database: db, tokenStore: tokens,
+            webSessions: WebSessionRepository(tokenStore: tokens, cipher: Batch3BPassthroughCipher(), api: WebSessionAPI(transport: transport))
+        )
+        let watch = WatchStateStore(collectionAPI: CollectionAPI(client: api), database: db, tokenStore: tokens)
+        let episodes = SubjectEpisodesRepository(subjectAPI: SubjectAPI(client: api), database: db, tokenStore: tokens)
+        try await db.upsertUserCollection(UserCollectionRecord(accountId: 7, subjectId: 42, subjectType: 2, type: 1))
+        let coordinator = CollectionMarkCoordinator(
+            collectionStore: collections, tokenStore: tokens,
+            progressOrchestrator: ProgressOrchestrator(episodesRepository: episodes, watchStateStore: watch),
+            awaitCommit: { _ in }
+        )
+        let session = try await tokens.requireSession()
+        // 依次模拟回读也取消、服务端未收到修改、服务端已落库。
+        for attempt in 1...3 {
+            coordinator.mark(origin: MarkOrigin(), subjectId: 42, type: .doing, expectedSession: session)
+            let expected: CollectionType = attempt < 3 ? .wish : .doing
+            let deadline = ContinuousClock.now + .seconds(2)
+            while ContinuousClock.now < deadline {
+                let marks = await coordinator.currentMarks()
+                let row = try await db.userCollection(accountId: 7, subjectId: 42)
+                if reads.withLock({ $0 }) == attempt, marks.types[42] == expected, row?.type == expected.rawValue { break }
+                await Task.yield()
+            }
+            let marks = await coordinator.currentMarks()
+            let row = try await db.userCollection(accountId: 7, subjectId: 42)
+            XCTAssertEqual(writes.withLock { $0 }, attempt)
+            XCTAssertEqual(reads.withLock { $0 }, attempt)
+            XCTAssertEqual(marks.types[42], expected)
+            XCTAssertEqual(row?.type, expected.rawValue)
+        }
+    }
+
     // MARK: - CommunityRepository & k-way mergeNewest
 
     func testCommunityMergeNewestPartialFailureDedupAndSessionChangedAbort() async throws {
@@ -891,7 +944,7 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
         let afterStaleReturn = await notifyRepo.unreadCount()
         XCTAssertEqual(afterStaleReturn, 0, "清已读前发起的迟到读取绝不能把未读数倒灌回 5")
 
-        // 3. PmRepository：按人查会话（默认头像同名试读 + 校验 peerId）、HTML->BBCode、UTC+9 时刻、广播已读与触发未读刷新
+        // 3. 默认头像未读会话不自动试读；主动打开后验证正文、时区和已读广播。
         let readStream = await pmRepo.conversationsRead()
         let firstReadTask = Task { () -> Int? in
             for await cid in readStream { return cid }
@@ -904,7 +957,10 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
             }
             return -1
         }
-        let foundValue = try await pmRepo.findConversation(peer: UserBo(id: 88, username: "bob_name", nickname: "Bob")).valueOrNil ?? nil
+        let lookup = try await pmRepo.findConversation(peer: UserBo(id: 88, username: "bob_name", nickname: "Bob"))
+        XCTAssertEqual(lookup, .success(nil))
+        XCTAssertEqual(pmCount.withLock { $0 }, 2)
+        let foundValue = try await pmRepo.conversation(id: 70).valueOrNil ?? nil
         let found = try XCTUnwrap(foundValue)
         XCTAssertEqual(found.id, 70)
         XCTAssertEqual(found.peer.username, "bob_name")
@@ -958,6 +1014,7 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
         let inboxHits = Mutex(0)
         let lastSendReferer = Mutex<String?>(nil)
         let lastSendBody = Mutex<String?>(nil)
+        let unreadProbes = Mutex(0)
         let aliceConvDeleted = Mutex(false)
         let transport = Batch3BDataStubTransport { request, _ in
             let path = request.url?.path ?? ""
@@ -987,6 +1044,11 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
                 let html = """
                 <html><script>var CHOBITS_UID = 7;</script>
                 <div id="contentPM"><div class="pm-conversation-list">
+                  <a href="/pm/conversation/302.chii?page=1" class="pm-conversation-item">
+                    <span class="pm-conversation-name">Alice</span>
+                    <span class="pm-conversation-unread">2</span>
+                    <span class="pm-conversation-desc">未读同名他人</span>
+                  </a>
                   <a href="/pm/conversation/301.chii?page=1" class="pm-conversation-item">
                     <span class="avatarNeue" style="background-image:url('//lain.bgm.tv/pic/user/l/icon.jpg')"></span>
                     <span class="pm-conversation-name">Alice</span>
@@ -997,6 +1059,10 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
                 </div></div></html>
                 """
                 return (Data(html.utf8), Batch3BDataStubTransport.response(request))
+            }
+            if path == "/pm/conversation/302.chii" {
+                unreadProbes.withLock { $0 += 1 }
+                return (Data(), Batch3BDataStubTransport.response(request, status: 404))
             }
             if path == "/pm/conversation/301.chii" {
                 let html = """
@@ -1130,11 +1196,15 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
         )
 
         // 1. 默认头像 + 自定义用户名：跳过同名异人 301 命中正主 303，且不写 peerId == 0 桶、不触发 /user/ 重定向
+        var reads = await pmRepo.conversationsRead().makeAsyncIterator()
         let matchedOutcome = try await pmRepo.findConversation(
             peer: UserBo(id: 400100, username: "alice-dev", nickname: "Alice")
         )
         let matched = try XCTUnwrap(matchedOutcome.valueOrNil ?? nil)
         XCTAssertEqual(matched.id, 303)
+        let firstRead = await reads.next()
+        XCTAssertEqual(firstRead, 303)
+        XCTAssertEqual(unreadProbes.withLock { $0 }, 0)
         XCTAssertEqual(matched.peer.id, 0)
         XCTAssertEqual(matched.peer.username, "alice-dev")
         XCTAssertEqual(matched.replyReceiver, "alice-dev")

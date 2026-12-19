@@ -29,6 +29,6 @@ let package = Package(
             dependencies: ["ChogumiModel", "ChogumiNetwork", "ChogumiData"],
             swiftSettings: strict
         ),
-        .testTarget(name: "ChogumiUITests", dependencies: ["ChogumiModel", "ChogumiUI"], swiftSettings: strict),
+        .testTarget(name: "ChogumiUITests", dependencies: ["ChogumiModel", "ChogumiUI", "ChogumiData"], swiftSettings: strict),
     ]
 )

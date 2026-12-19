@@ -342,7 +342,8 @@ public final class CollectionStore: Sendable {
                     subjectType: subjectType.rawValue,
                     type: type?.rawValue,
                     records: incomingRows + protectedRows,
-                    subjectSnapshots: snapshots
+                    subjectSnapshots: snapshots,
+                    syncedAtMillis: now
                 )
             }
         }
@@ -532,9 +533,40 @@ public final class CollectionStore: Sendable {
             }
             try await self.tokenStore.commitForSession(expectedSession) {
                 await self.holds.markWritten(subjectId: subjectId)
-                try await self.database.deleteUserCollectionAndWatchStates(accountId: accountId, subjectId: subjectId)
+                try await self.database.deleteUserCollectionAndWatchStates(
+                    accountId: accountId, subjectId: subjectId, at: self.clock.nowMillis()
+                )
             }
             self.notifyLocalChange()
+        }
+    }
+
+    /// 写请求可能已到达服务端。在同一条目写锁内回读，仅向原会话发布。
+    func reconcileCollection(
+        subjectId: Int,
+        session: AccountSession,
+        localPublish: LocalPublish = .immediate,
+        onReconciled: @escaping @Sendable () -> Void = {}
+    ) async throws {
+        guard let accountId = session.userId, let username = session.username else { throw Failure.notLoggedIn }
+        try await tokenStore.requireCurrent(session)
+        let readBack = try await outcomeOf {
+            let token = try await self.tokenStore.token(for: session)
+            return try await self.collectionAPI.getCollection(
+                username: username,
+                subjectId: subjectId,
+                accessToken: token
+            )
+        }
+        try await self.tokenStore.requireCurrent(session)
+        if case .success(let reconciledDTO) = readBack, reconciledDTO.subjectId == subjectId {
+            try await localPublish.publish {
+                try await self.tokenStore.commitForSession(session) {
+                    await self.holds.markWritten(subjectId: subjectId)
+                    _ = try await self.saveSingle(dto: reconciledDTO, accountId: accountId)
+                    onReconciled()
+                }
+            }
         }
     }
 
@@ -611,24 +643,9 @@ public final class CollectionStore: Sendable {
             if case .failed(let failure) = written {
                 try await self.tokenStore.requireCurrent(session)
                 if failure.mayHaveReachedServer {
-                    let readBack = try await outcomeOf {
-                        let token = try await self.tokenStore.token(for: session)
-                        return try await self.collectionAPI.getCollection(
-                            username: username,
-                            subjectId: subjectId,
-                            accessToken: token
-                        )
-                    }
-                    try await self.tokenStore.requireCurrent(session)
-                    if case .success(let reconciledDTO) = readBack {
-                        try await localPublish.publish {
-                            try await self.tokenStore.commitForSession(session) {
-                                await self.holds.markWritten(subjectId: subjectId)
-                                _ = try await self.saveSingle(dto: reconciledDTO, accountId: accountId)
-                                onReconciled()
-                            }
-                        }
-                    }
+                    try await self.reconcileCollection(
+                        subjectId: subjectId, session: session, localPublish: localPublish, onReconciled: onReconciled
+                    )
                 }
                 throw failure
             }
@@ -653,7 +670,7 @@ public final class CollectionStore: Sendable {
                             updatedAtMillis: self.clock.nowMillis(),
                             detailsLoaded: true
                         )
-                        try await self.database.upsertUserCollection(next)
+                        try await self.database.saveCollectionWithActivity(next, at: next.updatedAtMillis)
                     }
                 }
                 self.notifyLocalChange()
@@ -740,7 +757,7 @@ public final class CollectionStore: Sendable {
             _ = try await database.mergeSubjects([slim.toSnapshot(updatedAtMillis: clock.nowMillis())])
         }
         let record = UserCollectionRecord.fromDomain(dto.toDomain(), accountId: accountId, detailsLoaded: true)
-        try await database.upsertUserCollection(record)
+        try await database.saveCollectionWithActivity(record, at: clock.nowMillis())
         notifyLocalChange()
         let subject = try await database.subject(id: dto.subjectId)?.toBo()
         return record.toBo(subject: subject)

@@ -227,6 +227,22 @@ public struct ReaderDraftPersistenceGate: Equatable, Sendable {
         canPersistCurrent = true
     }
 
+    /// 读取失败时保留未恢复状态。只有成功读取（含确实无草稿）才允许关闭时写回。
+    public nonisolated mutating func restore<Value>(
+        _ result: Outcome<Value>,
+        apply: (Value) -> Void
+    ) -> Failure? {
+        guard !canPersistCurrent else { return nil }
+        switch result {
+        case .success(let value):
+            markRestored()
+            apply(value)
+            return nil
+        case .failed(let failure):
+            return failure
+        }
+    }
+
     public nonisolated mutating func markRestored() {
         canPersistCurrent = true
     }

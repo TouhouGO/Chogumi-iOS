@@ -14,7 +14,7 @@ public final class CollectionMarkCoordinator: Sendable {
         case undo(subjectId: Int, expectedSession: AccountSession)
         case due(windowId: UUID)
         case reloadLocal(session: AccountSession?)
-        case commitFinished(subjectId: Int, seq: Int64, origin: MarkOrigin, session: AccountSession, result: Outcome<Void>)
+        case commitFinished(subjectId: Int, seq: Int64, origin: MarkOrigin, result: Outcome<Void>?)
     }
 
     private struct WindowState: Sendable {
@@ -108,18 +108,17 @@ public final class CollectionMarkCoordinator: Sendable {
                 }
             case .reloadLocal(let explicitSession):
                 await refreshLocalTypes(sessionHint: explicitSession)
-            case .commitFinished(let subjectId, let seq, let origin, let session, let result):
+            case .commitFinished(let subjectId, let seq, let origin, let result):
                 commitTasks.removeValue(forKey: seq)
-                if case .success = result {
+                if result?.failureOrNil == nil {
                     await refreshLocalTypes(sessionHint: nil)
                 }
                 if committing[subjectId]?.seq == seq {
                     committing.removeValue(forKey: subjectId)
                 }
                 publishMarksIfNeeded()
-                if case .failed(let failure) = result {
+                if let failure = result?.failureOrNil {
                     // 仅向原发起页报告失败；若会话已切，原会话本就归入 sessionChanged。
-                    _ = session
                     emitFailure(CollectionMarkFailure(origin: origin, subjectId: subjectId, failure: failure))
                 }
             }
@@ -259,25 +258,27 @@ public final class CollectionMarkCoordinator: Sendable {
             let origin = pending.origin
             let session = pending.session
             commitTasks[seq] = Task {
-                let result: Outcome<Void>
+                // nil 表示取消：静默撤下这一笔叠加，不能跳过序号清理。
+                let result: Outcome<Void>?
                 do {
                     result = try await orchestrator.withSubjectLock(subjectId: subjectId) {
-                        try await store.updateCollection(
-                            subjectId: subjectId,
-                            modify: CollectionModify(type: targetType),
-                            expectedSession: session
-                        )
+                        do {
+                            return try await store.updateCollection(
+                                subjectId: subjectId,
+                                modify: CollectionModify(type: targetType),
+                                expectedSession: session
+                            )
+                        } catch is CancellationError {
+                            if !Task.isCancelled {
+                                try? await store.reconcileCollection(subjectId: subjectId, session: session)
+                            }
+                            return nil
+                        }
                     }
-                } catch is CancellationError {
-                    return
                 } catch {
-                    if let failure = try? classifyFailure(error) {
-                        result = .failed(failure)
-                    } else {
-                        return
-                    }
+                    result = (try? classifyFailure(error)).map { .failed($0) }
                 }
-                enqueueAction(.commitFinished(subjectId: subjectId, seq: seq, origin: origin, session: session, result: result))
+                enqueueAction(.commitFinished(subjectId: subjectId, seq: seq, origin: origin, result: result))
             }
         }
 

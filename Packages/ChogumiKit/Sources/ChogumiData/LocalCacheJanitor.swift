@@ -6,11 +6,6 @@ public protocol SyncActivityProviding: Sendable {
     func lastSyncedAtMillis(accountId: Int) async -> Int64?
 }
 
-public struct NoopSyncActivityProvider: SyncActivityProviding {
-    public init() {}
-    public func lastSyncedAtMillis(accountId: Int) async -> Int64? { nil }
-}
-
 /// 启动后后台执行一次本地缓存淘汰：旧账号进度、未受保护条目及从属章节/子模块、过期子模块（收藏作品阵容受保护）、搜索第一页与用户资料。
 public final class LocalCacheJanitor: Sendable {
     private static let dayMillis: Int64 = 86_400_000
@@ -26,13 +21,13 @@ public final class LocalCacheJanitor: Sendable {
 
     private let database: CacheDatabase
     private let tokenStore: TokenStore
-    private let syncActivity: any SyncActivityProviding
+    private let syncActivity: (any SyncActivityProviding)?
     private let clock: any AppClock
 
     public init(
         database: CacheDatabase,
         tokenStore: TokenStore,
-        syncActivity: any SyncActivityProviding = NoopSyncActivityProvider(),
+        syncActivity: (any SyncActivityProviding)? = nil,
         clock: any AppClock = SystemClock()
     ) {
         self.database = database
@@ -55,21 +50,26 @@ public final class LocalCacheJanitor: Sendable {
         let session = try await tokenStore.session()
         let currentAccountId = session.isAuthenticated ? session.userId : nil
         let accounts = try await database.accountsWithProgressData()
-        var syncedAtByAccount: [Int: Int64] = [:]
-        for accountId in accounts {
-            syncedAtByAccount[accountId] = await syncActivity.lastSyncedAtMillis(accountId: accountId) ?? 0
+        var extraActivity: [Int: Int64] = [:]
+        if let syncActivity {
+            for accountId in accounts {
+                extraActivity[accountId] = await syncActivity.lastSyncedAtMillis(accountId: accountId)
+            }
         }
 
-        try await database.runEvictionTransaction(
-            currentAccountId: currentAccountId,
-            accounts: accounts,
-            syncedAtByAccount: syncedAtByAccount,
-            nowMillis: now,
-            accountMaxIdleMillis: Self.accountMaxIdleMillis,
-            subjectsPolicy: Self.subjectsPolicy,
-            sectionsPolicy: Self.sectionsPolicy,
-            searchFirstPagesPolicy: Self.searchFirstPagesPolicy,
-            usersPolicy: Self.usersPolicy
-        )
+        // 与身份替换共用锁，收集活动期间若已换号则整轮放弃。
+        try await tokenStore.commitForSession(session) { [extraActivity] in
+            try await self.database.runEvictionTransaction(
+                currentAccountId: currentAccountId,
+                accounts: accounts,
+                syncedAtByAccount: extraActivity,
+                nowMillis: now,
+                accountMaxIdleMillis: Self.accountMaxIdleMillis,
+                subjectsPolicy: Self.subjectsPolicy,
+                sectionsPolicy: Self.sectionsPolicy,
+                searchFirstPagesPolicy: Self.searchFirstPagesPolicy,
+                usersPolicy: Self.usersPolicy
+            )
+        }
     }
 }
