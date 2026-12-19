@@ -944,7 +944,7 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
         let afterStaleReturn = await notifyRepo.unreadCount()
         XCTAssertEqual(afterStaleReturn, 0, "清已读前发起的迟到读取绝不能把未读数倒灌回 5")
 
-        // 3. PmRepository：按人查会话（默认头像同名试读 + 校验 peerId）、HTML->BBCode、UTC+9 时刻、广播已读与触发未读刷新
+        // 3. 默认头像未读会话不自动试读；主动打开后验证正文、时区和已读广播。
         let readStream = await pmRepo.conversationsRead()
         let firstReadTask = Task { () -> Int? in
             for await cid in readStream { return cid }
@@ -957,7 +957,10 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
             }
             return -1
         }
-        let foundValue = try await pmRepo.findConversation(peer: UserBo(id: 88, username: "bob_name", nickname: "Bob")).valueOrNil ?? nil
+        let lookup = try await pmRepo.findConversation(peer: UserBo(id: 88, username: "bob_name", nickname: "Bob"))
+        XCTAssertEqual(lookup, .success(nil))
+        XCTAssertEqual(pmCount.withLock { $0 }, 2)
+        let foundValue = try await pmRepo.conversation(id: 70).valueOrNil ?? nil
         let found = try XCTUnwrap(foundValue)
         XCTAssertEqual(found.id, 70)
         XCTAssertEqual(found.peer.username, "bob_name")
@@ -1011,6 +1014,7 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
         let inboxHits = Mutex(0)
         let lastSendReferer = Mutex<String?>(nil)
         let lastSendBody = Mutex<String?>(nil)
+        let unreadProbes = Mutex(0)
         let aliceConvDeleted = Mutex(false)
         let transport = Batch3BDataStubTransport { request, _ in
             let path = request.url?.path ?? ""
@@ -1040,6 +1044,11 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
                 let html = """
                 <html><script>var CHOBITS_UID = 7;</script>
                 <div id="contentPM"><div class="pm-conversation-list">
+                  <a href="/pm/conversation/302.chii?page=1" class="pm-conversation-item">
+                    <span class="pm-conversation-name">Alice</span>
+                    <span class="pm-conversation-unread">2</span>
+                    <span class="pm-conversation-desc">未读同名他人</span>
+                  </a>
                   <a href="/pm/conversation/301.chii?page=1" class="pm-conversation-item">
                     <span class="avatarNeue" style="background-image:url('//lain.bgm.tv/pic/user/l/icon.jpg')"></span>
                     <span class="pm-conversation-name">Alice</span>
@@ -1050,6 +1059,10 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
                 </div></div></html>
                 """
                 return (Data(html.utf8), Batch3BDataStubTransport.response(request))
+            }
+            if path == "/pm/conversation/302.chii" {
+                unreadProbes.withLock { $0 += 1 }
+                return (Data(), Batch3BDataStubTransport.response(request, status: 404))
             }
             if path == "/pm/conversation/301.chii" {
                 let html = """
@@ -1183,11 +1196,15 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
         )
 
         // 1. 默认头像 + 自定义用户名：跳过同名异人 301 命中正主 303，且不写 peerId == 0 桶、不触发 /user/ 重定向
+        var reads = await pmRepo.conversationsRead().makeAsyncIterator()
         let matchedOutcome = try await pmRepo.findConversation(
             peer: UserBo(id: 400100, username: "alice-dev", nickname: "Alice")
         )
         let matched = try XCTUnwrap(matchedOutcome.valueOrNil ?? nil)
         XCTAssertEqual(matched.id, 303)
+        let firstRead = await reads.next()
+        XCTAssertEqual(firstRead, 303)
+        XCTAssertEqual(unreadProbes.withLock { $0 }, 0)
         XCTAssertEqual(matched.peer.id, 0)
         XCTAssertEqual(matched.peer.username, "alice-dev")
         XCTAssertEqual(matched.replyReceiver, "alice-dev")
