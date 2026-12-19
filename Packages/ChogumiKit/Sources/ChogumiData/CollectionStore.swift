@@ -342,7 +342,8 @@ public final class CollectionStore: Sendable {
                     subjectType: subjectType.rawValue,
                     type: type?.rawValue,
                     records: incomingRows + protectedRows,
-                    subjectSnapshots: snapshots
+                    subjectSnapshots: snapshots,
+                    syncedAtMillis: now
                 )
             }
         }
@@ -532,7 +533,9 @@ public final class CollectionStore: Sendable {
             }
             try await self.tokenStore.commitForSession(expectedSession) {
                 await self.holds.markWritten(subjectId: subjectId)
-                try await self.database.deleteUserCollectionAndWatchStates(accountId: accountId, subjectId: subjectId)
+                try await self.database.deleteUserCollectionAndWatchStates(
+                    accountId: accountId, subjectId: subjectId, at: self.clock.nowMillis()
+                )
             }
             self.notifyLocalChange()
         }
@@ -667,7 +670,7 @@ public final class CollectionStore: Sendable {
                             updatedAtMillis: self.clock.nowMillis(),
                             detailsLoaded: true
                         )
-                        try await self.database.upsertUserCollection(next)
+                        try await self.database.saveCollectionWithActivity(next, at: next.updatedAtMillis)
                     }
                 }
                 self.notifyLocalChange()
@@ -754,7 +757,7 @@ public final class CollectionStore: Sendable {
             _ = try await database.mergeSubjects([slim.toSnapshot(updatedAtMillis: clock.nowMillis())])
         }
         let record = UserCollectionRecord.fromDomain(dto.toDomain(), accountId: accountId, detailsLoaded: true)
-        try await database.upsertUserCollection(record)
+        try await database.saveCollectionWithActivity(record, at: clock.nowMillis())
         notifyLocalChange()
         let subject = try await database.subject(id: dto.subjectId)?.toBo()
         return record.toBo(subject: subject)

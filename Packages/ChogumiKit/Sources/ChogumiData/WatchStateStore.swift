@@ -216,7 +216,8 @@ public final class WatchStateStore: Sendable {
                     try await self.database.replaceEpisodeWatchStates(
                         accountId: accountId,
                         subjectId: subjectId,
-                        records: rows
+                        records: rows,
+                        syncedAtMillis: self.clock.nowMillis()
                     )
                     return true
                 }
