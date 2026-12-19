@@ -4,6 +4,9 @@ import Synchronization
 /// 相同键的并发请求合并：在途时后到的调用方共享同一次网络往返；
 /// 发起方被取消时，等待中的调用方不会跟着失败，而是自动重新发起新一轮请求。
 public actor SharedFetch<Key: Hashable & Sendable, Value: Sendable> {
+    // 只有明确退出的发起者才能让仍在等待的调用方接手。底层取消原样传播。
+    private struct LeaderExited: Error {}
+
     private struct InFlightEntry {
         let entryID: UUID
         let leaderWaiterID: UUID
@@ -52,9 +55,8 @@ public actor SharedFetch<Key: Hashable & Sendable, Value: Sendable> {
                         await self.handleWaiterCancelled(key: key, waiterID: waiterID)
                     }
                 }
-            } catch is CancellationError {
-                // 若当前调用方自身未取消，说明仅发起方取消了原在途任务，自己重新发起一轮。
-                try Task.checkCancellation()
+            } catch is LeaderExited {
+                continue
             }
         }
     }
@@ -111,7 +113,7 @@ public actor SharedFetch<Key: Hashable & Sendable, Value: Sendable> {
             entries.removeValue(forKey: key)
             entry.leaderTask.cancel()
             for token in entry.waiters.values {
-                token.resolve()?.resume(throwing: CancellationError())
+                token.resolve()?.resume(throwing: LeaderExited())
             }
         } else {
             entries[key] = entry

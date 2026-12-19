@@ -324,6 +324,81 @@ final class PagingAndCacheTests: XCTestCase {
         XCTAssertEqual(attempts.withLock { $0 }, 2)
     }
 
+    func testSharedFetchPropagatesOperationCancellationWithoutRetry() async throws {
+        let fetch = SharedFetch<Int, Int>()
+        let calls = Mutex(0)
+        do {
+            _ = try await fetch.fetch(for: 1) {
+                let count = calls.withLock { $0 += 1; return $0 }
+                if count == 1 { throw CancellationError() }
+                return count
+            }
+            XCTFail("底层取消不应自动重发")
+        } catch is CancellationError {}
+        XCTAssertEqual(calls.withLock { $0 }, 1)
+        let next = try await fetch.fetch(for: 1) { 42 }
+        XCTAssertEqual(next, 42)
+    }
+
+    @MainActor
+    func testPagerRestoresWithCurrentFilterAndPreservesRefreshSnapshot() async {
+        var list = PagedList<Int>()
+        var blocked = false
+        let pager = Pager<Int, Int>(
+            read: { list }, write: { $0(&list) },
+            idOf: { $0 }, present: { items in items.filter { !blocked || $0 != 2 } },
+            fetchPage: { offset in
+                .success(PagedResult(items: offset == 0 ? [1, 2] : [2, 3], total: 3, nextOffset: offset == 0 ? 2 : nil))
+            }
+        )
+        pager.show("A")
+        await pager.waitForIdle()
+        pager.show("B")
+        await pager.waitForIdle()
+        blocked = true
+        pager.represent()
+        pager.show("A")
+        XCTAssertEqual(list.items, [1])
+        pager.refresh(keepItems: true)
+        pager.show("B")
+        blocked = false
+        pager.show("A")
+        XCTAssertEqual(list.items, [1, 2])
+        XCTAssertEqual(list.nextOffset, 2)
+        pager.edit { $0.filter { $0 != 1 } }
+        XCTAssertEqual(list.items, [2])
+        pager.loadMore()
+        await pager.waitForIdle()
+        XCTAssertEqual(list.items, [2, 3])
+    }
+
+    @MainActor
+    func testFailedRefreshRetainsFilteredRawItemsAndCursor() async {
+        var list = PagedList<Int>()
+        var hidden = true
+        let first = Mutex(true)
+        let pager = Pager<Int, Int>(
+            read: { list }, write: { $0(&list) },
+            present: { hidden ? [] : $0 },
+            fetchPage: { _ in
+                if first.withLock({ flag in defer { flag = false }; return flag }) {
+                    return .success(PagedResult(items: [1], total: 2, nextOffset: 1))
+                }
+                return .failed(.badResponse)
+            }
+        )
+        pager.show("A")
+        await pager.waitForIdle()
+        XCTAssertTrue(list.items.isEmpty)
+        pager.refresh(keepItems: true)
+        await pager.waitForIdle()
+        hidden = false
+        pager.represent()
+        XCTAssertEqual(list.items, [1])
+        XCTAssertEqual(list.nextOffset, 1)
+        XCTAssertFalse(list.isRefreshing)
+    }
+
     func testWriteFenceDiscardsPreWriteReadResults() async throws {
         let fence = WriteFence<String>()
         let session = AccountSession(generation: 1, userId: 42, username: "albert", hasToken: true)
