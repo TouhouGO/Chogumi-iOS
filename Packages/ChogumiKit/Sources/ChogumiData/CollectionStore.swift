@@ -538,6 +538,35 @@ public final class CollectionStore: Sendable {
         }
     }
 
+    /// 写请求可能已到达服务端。在同一条目写锁内回读，仅向原会话发布。
+    func reconcileCollection(
+        subjectId: Int,
+        session: AccountSession,
+        localPublish: LocalPublish = .immediate,
+        onReconciled: @escaping @Sendable () -> Void = {}
+    ) async throws {
+        guard let accountId = session.userId, let username = session.username else { throw Failure.notLoggedIn }
+        try await tokenStore.requireCurrent(session)
+        let readBack = try await outcomeOf {
+            let token = try await self.tokenStore.token(for: session)
+            return try await self.collectionAPI.getCollection(
+                username: username,
+                subjectId: subjectId,
+                accessToken: token
+            )
+        }
+        try await self.tokenStore.requireCurrent(session)
+        if case .success(let reconciledDTO) = readBack, reconciledDTO.subjectId == subjectId {
+            try await localPublish.publish {
+                try await self.tokenStore.commitForSession(session) {
+                    await self.holds.markWritten(subjectId: subjectId)
+                    _ = try await self.saveSingle(dto: reconciledDTO, accountId: accountId)
+                    onReconciled()
+                }
+            }
+        }
+    }
+
     /// 创建或部分更新收藏。
     public func updateCollection(
         subjectId: Int,
@@ -611,24 +640,9 @@ public final class CollectionStore: Sendable {
             if case .failed(let failure) = written {
                 try await self.tokenStore.requireCurrent(session)
                 if failure.mayHaveReachedServer {
-                    let readBack = try await outcomeOf {
-                        let token = try await self.tokenStore.token(for: session)
-                        return try await self.collectionAPI.getCollection(
-                            username: username,
-                            subjectId: subjectId,
-                            accessToken: token
-                        )
-                    }
-                    try await self.tokenStore.requireCurrent(session)
-                    if case .success(let reconciledDTO) = readBack {
-                        try await localPublish.publish {
-                            try await self.tokenStore.commitForSession(session) {
-                                await self.holds.markWritten(subjectId: subjectId)
-                                _ = try await self.saveSingle(dto: reconciledDTO, accountId: accountId)
-                                onReconciled()
-                            }
-                        }
-                    }
+                    try await self.reconcileCollection(
+                        subjectId: subjectId, session: session, localPublish: localPublish, onReconciled: onReconciled
+                    )
                 }
                 throw failure
             }

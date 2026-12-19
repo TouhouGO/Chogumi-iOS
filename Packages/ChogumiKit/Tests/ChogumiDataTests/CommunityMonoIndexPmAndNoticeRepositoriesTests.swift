@@ -56,6 +56,59 @@ final class CommunityMonoIndexPmAndNoticeRepositoriesTests: XCTestCase {
     <html><script>var CHOBITS_UID = 7;</script><input type="hidden" name="formhash" value="fh7"></html>
     """
 
+    func testCancelledMarkReconcilesAndAllowsSameTargetRetry() async throws {
+        let db = try CacheDatabase(location: .inMemory)
+        let tokens = TokenStore(backend: InMemoryTokenStorageBackend(
+            initial: StoredTokenSnapshot(generation: 1, accessToken: "tok", userId: 7, username: "u7")
+        ))
+        let writes = Mutex(0)
+        let reads = Mutex(0)
+        let transport = Batch3BDataStubTransport { request, _ in
+            if request.httpMethod == "PATCH" {
+                writes.withLock { $0 += 1 }
+                throw CancellationError()
+            }
+            let read = reads.withLock { $0 += 1; return $0 }
+            if read == 1 { throw CancellationError() }
+            let type = read == 2 ? 1 : 3
+            let body = #"{"subject_id":42,"subject_type":2,"type":\#(type)}"#
+            return (Data(body.utf8), Batch3BDataStubTransport.response(request))
+        }
+        let api = APIClient(transport: transport, userAgent: "Chogumi/test")
+        let collections = CollectionStore(
+            collectionAPI: CollectionAPI(client: api), subjectAPI: SubjectAPI(client: api),
+            database: db, tokenStore: tokens,
+            webSessions: WebSessionRepository(tokenStore: tokens, cipher: Batch3BPassthroughCipher(), api: WebSessionAPI(transport: transport))
+        )
+        let watch = WatchStateStore(collectionAPI: CollectionAPI(client: api), database: db, tokenStore: tokens)
+        let episodes = SubjectEpisodesRepository(subjectAPI: SubjectAPI(client: api), database: db, tokenStore: tokens)
+        try await db.upsertUserCollection(UserCollectionRecord(accountId: 7, subjectId: 42, subjectType: 2, type: 1))
+        let coordinator = CollectionMarkCoordinator(
+            collectionStore: collections, tokenStore: tokens,
+            progressOrchestrator: ProgressOrchestrator(episodesRepository: episodes, watchStateStore: watch),
+            awaitCommit: { _ in }
+        )
+        let session = try await tokens.requireSession()
+        // 依次模拟回读也取消、服务端未收到修改、服务端已落库。
+        for attempt in 1...3 {
+            coordinator.mark(origin: MarkOrigin(), subjectId: 42, type: .doing, expectedSession: session)
+            let expected: CollectionType = attempt < 3 ? .wish : .doing
+            let deadline = ContinuousClock.now + .seconds(2)
+            while ContinuousClock.now < deadline {
+                let marks = await coordinator.currentMarks()
+                let row = try await db.userCollection(accountId: 7, subjectId: 42)
+                if reads.withLock({ $0 }) == attempt, marks.types[42] == expected, row?.type == expected.rawValue { break }
+                await Task.yield()
+            }
+            let marks = await coordinator.currentMarks()
+            let row = try await db.userCollection(accountId: 7, subjectId: 42)
+            XCTAssertEqual(writes.withLock { $0 }, attempt)
+            XCTAssertEqual(reads.withLock { $0 }, attempt)
+            XCTAssertEqual(marks.types[42], expected)
+            XCTAssertEqual(row?.type, expected.rawValue)
+        }
+    }
+
     // MARK: - CommunityRepository & k-way mergeNewest
 
     func testCommunityMergeNewestPartialFailureDedupAndSessionChangedAbort() async throws {
