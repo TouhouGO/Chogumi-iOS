@@ -96,6 +96,7 @@
 
 ### 1.1 分页游标与一次取全
 
+- `Pager` 切回已访问的条件时，保留原始页和下一页游标，按当前屏蔽名单重新执行 `present`。`refresh(keepItems: true)` 复用 `reload`，新首屏成功前始终保留可编辑的旧快照，续页请求排在刷新之后。
 - bgm.tv 分页接口在服务端先按 `limit / offset` 切数据库结果集，再跳过注销账号、不可见条目或 NSFW 内容；单页不足 `limit` 甚至整页为空，都不代表已经到达末页。
 - 下一页 `offset` 一律由 `PagedCursor.nextOffset` 按 `responseLimit > 0 ? responseLimit : requestedLimit` 与过滤前 `total` 计算；仅当 `total <= 0` 时退化为空页终止。
 - 一次取全（`fetchAllPages`）在第一页拿到 `total > 0` 后并发拉取其余所有页（支持并发上限控制）；若相邻两页非空数据完全相同，说明翻页未前进，立即抛出 `Failure.badResponse`。
@@ -128,7 +129,7 @@
 ### 1.6 SWR 缓存与 SQLite 升降级策略
 
 - `cachedNetworkStream` 采用按需拉取序列：`settled()` 在取到第一拍有效缓存后立即退出，即使缓存已过期也不额外触发后台网络请求；完整订阅时按 `CacheTTL` 决定是否异步回写更新。
-- 并发同键请求经 `SharedFetch` 合并，发起方取消时仅取消该等待者并让其余等待者自动重发；账号级读写通过 `WriteFence` 按写代数隔离，丢弃写操作期间在途的陈旧读结果。
+- 并发同键请求经 `SharedFetch` 合并，发起者退出时其余等待者重新竞争发起请求。底层操作自身抛出 `CancellationError` 时所有等待者直接收到取消结果；账号级读写通过 `WriteFence` 按写代数隔离，丢弃写操作期间在途的陈旧读结果。
 - `CacheDatabase` 开启 WAL 并以 `PRAGMA user_version` 管理表结构；高版本降级打开时直接清理旧库并按当前目标版本重建。
 
 ### 1.7 搜索、分类与标签三路分流及目录缓存
@@ -144,6 +145,8 @@
 
 ### 1.8 收藏改写、逐集进度与条目级写保护
 
+- `CollectionMarkCoordinator` 按提交序号清理在途状态。传输层取消时在同一条目锁内按原会话回读，回读失败则撤下乐观状态并保留本地记录。
+- 收藏与逐集分页必须包含数组 `data` 和非负整数 `total`。任一页结构异常时返回 `.badResponse`，不替换该分区。过滤后的合法空页仍按 `total` 推进。
 - 收藏差量与字段约束：
   - `CollectionModify.changedFrom` 对已有收藏仅保留实际变动的字段，防止改状态在时间线重发未改动的旧吐槽；新建收藏时剔除为 `0` 的 `epStatus` / `volStatus`，避免服务端多发「读到 0 话 0 卷」动态。
   - `PATCH /v0/users/-/collections/{subject_id}` 的 `ep_status` 与 `vol_status` 仅对书籍条目合法（非书籍条目服务端返回 400）；`CollectionStore.updateCollection` 按 `EpisodeTracking.tracksCounts` 自动剥离（本地尚无条目元数据时先向服务端解析条目类型，不默认按非书籍丢弃书籍进度），并在剥离后无字段时跳过空 PATCH。
@@ -194,6 +197,7 @@
 
 ### 1.14 社区帖子流、小组、屏蔽/置顶与编辑器草稿
 
+- 小组发帖、发布动态与动态回复使用 `ReaderDraftPersistenceGate.restore` 区分读取失败与确实无稿。失败保留原稿，提示可重试。只有会话、目标与恢复代数仍一致且没有新编辑时才接受重试结果。
 - **「我加入的小组新帖」实时 k 路归并**：服务端 `GET /p1/groups/-/topics?mode=joined` 的回复数、最后回复时间与加入名单均有长时缓存（最高 24h / 1h）；`CommunityRepository.getGroupFeed` 绝不调用 `mode=joined`，而是先经 `GroupRepository.getJoinedGroups` 拉取实时加入列表，再由 `mergeNewestGroupTopics` 以并发上限 4 按小组逐路取页并按最后回复时间倒序合成一页（单路失败保留 `nextOffset` 并记入 `failedRuns` 不拖垮整页；遇 `SessionChanged` 立即中止；全路失败无结果抛出首个失败；`GroupFeedCursor.seenKeys` 跨页保留已返回帖子的 `topic.key` 防止翻页途中顶帖在下一页重复出现）。超展开「小组」分类同样走可翻页的全站小组新帖流，其余分类一次取满上限 `200` 无下一页。
 - **小组加入 / 退出与本机置顶/屏蔽**：开放接口无加入/退出端点，`GroupRepository.setJoined` 通过网页会话打开 `/group/{name}` 匹配 `/group/{name}/join|bye` 链接并跟随确认表单提交，随后回读 `GET /p1/groups/{name}` 验证 `membership.role >= 0` 是否匹配目标状态（不匹配或链接缺失返回 `.groupMembershipUnavailable`）。本机置顶名单（`pinned_groups`）与屏蔽小组名单（`muted_groups`）按账号存于 SQLite。
 - **账号绑定草稿与暂存区**：`DraftRepository` 通过 `bind()` 捕获编辑起点的 `AccountSession` 生成 `DraftOwner`，话题回复草稿（`topic_reply_drafts`）与通用草稿（`post_drafts`，含按 `timelineReplyDraftKey(timelineId:postId:)` 隔离的动态回复）统一经 `draftLock` 与内存 `PendingPayload` 暂存区提供读己所写并严格写回原归属账号，空白内容自动删除；350ms 防抖、`ChogumiApp` 监听 `scenePhase != .active` 全局 `flushPending()`、未绑定早打字缓冲以及 `ownerGeneration` / `editingSession` 会话校验保证切后台、快退或切换账号时不丢字也不串号。
@@ -214,10 +218,11 @@
 ### 1.17 社区通知、双源未读代数同步与网页站内私信
 
 - **通知语义与双源未读**：`GET /p1/notify` 无论是否传 `unread` 参数，其返回的 `total` 均恒为当前账号全部未读通知数（`chiiUsers.user_new_notify`）；`NoticeKind` 严格按站点链接表映射（`3/4` 为条目讨论、`7/8` 为日志、`16` 未定义）。未读私信读取网页顶栏 `/json/notify` 的 `pm_count`（无网页会话恒为 0、不发请求）。`NotificationRepository` 以 `CommunityFeatureGate` 与 `session.isAuthenticated` 为唯二闸门，并用 `accessGeneration` / `writeGeneration` / `readGeneration` / `messagesEpoch` 保证清已读或换号期间迟到的旧读数不倒灌覆盖。
-- **纯网页站内私信与 HTML → BBCode**：开放接口无私信能力，`PmRepository` 全部走旧站网页会话：列表页按 `page = position + 1` 分页直至空页；`PmPageParsers.conversation` 完整兼容自定义非纯数字用户名与无回复表单的只读/系统会话——从 `form#pmReplyForm input[name=msg_receivers]` 提取可选字符串 `replyReceiver`，对 `/user/` 路径做百分号解码，`.pm-chat-title strong` 无 `<a>` 子节点时回退取 `strong` 文本保留「系统通知」等会话标题，无有效收件人时置 `replyThreadId = nil` 且不抛 `.badResponse`。领域层经 `userKeyOrNull(username:uid:)` 阻断系统会话 `uid == 0` 产出 `"0"`；`PmReplyTarget.resolveForChat` 在已知正数 `receiverId` 时沿用 `"<uid>/<threadId>"` 草稿键兼容既有草稿，未知数字 UID（默认头像自定义用户名）时回退用户名键防止落入 `"0/..."` 串稿，只读或不可回复会话返回 `nil`；`PmRepository` 以双索引 `PeerMemo`（正数 `peerId` + 小写 `username`，严禁写入 `peerId <= 0`）维护会话映射，对非数字 `peerKey` 与空 `peerId` 跳过 `/user/{id}` 重定向探针，并在删光末封导致会话消失时同步清理双索引。读取会话页即视为已读，按 `AccountMe.webTimeZone` 解释网页发送时刻、经 `PmPageParsers.bbcodeOfHtml` 将旧站 HTML 还原为 BBCode（字面 `[`、`(bgm`、`&` 统一复用 `BBCodeParser.literal` 插入 `U+2060` 保护防止二次解析）、广播 `conversationsRead` 并异步触发 `NotificationRepository.messagesChanged()`；发信（`PmOutgoing` / `WebSessionAPI.sendMessage`）支持非纯数字收件人字符串并在未知数字 UID 时回退 `/pm/compose.chii`（`PmRecipientFilter.isValidUsername` 同步放行连字符 `-`），以 3xx 跳转至 `/pm/conversation/{id}.chii` 确认成功，2xx 停留写信页按 `span.alarm` 区分 `.pmReceiverNotFound` 与 `.pmNotSent`；删信走 `/pm/erase/{id}.chii?gh=` 后重读会话确认该封已不在列，否则报 `.pmDeleteUnavailable`。
+- **纯网页站内私信与 HTML → BBCode**：开放接口无私信能力，`PmRepository` 全部走旧站网页会话：列表页按 `page = position + 1` 分页直至空页；`PmPageParsers.conversation` 完整兼容自定义非纯数字用户名与无回复表单的只读/系统会话——从 `form#pmReplyForm input[name=msg_receivers]` 提取可选字符串 `replyReceiver`，对 `/user/` 路径做百分号解码，`.pm-chat-title strong` 无 `<a>` 子节点时回退取 `strong` 文本保留「系统通知」等会话标题，无有效收件人时置 `replyThreadId = nil` 且不抛 `.badResponse`。领域层经 `userKeyOrNull(username:uid:)` 阻断系统会话 `uid == 0` 产出 `"0"`；`PmReplyTarget.resolveForChat` 在已知正数 `receiverId` 时沿用 `"<uid>/<threadId>"` 草稿键兼容既有草稿，未知数字 UID（默认头像自定义用户名）时回退用户名键防止落入 `"0/..."` 串稿，只读或不可回复会话返回 `nil`；`PmRepository` 以双索引 `PeerMemo`（正数 `peerId` + 小写 `username`，严禁写入 `peerId <= 0`）维护会话映射，对非数字 `peerKey` 与空 `peerId` 跳过 `/user/{id}` 重定向探针，并在删光末封导致会话消失时同步清理双索引。仅凭昵称不能自动打开未读会话。已读同名候选按 UID 或用户名核实，只有匹配成功或直接打开指定会话才发布已读事件。按 `AccountMe.webTimeZone` 解释网页发送时刻、经 `PmPageParsers.bbcodeOfHtml` 将旧站 HTML 还原为 BBCode（字面 `[`、`(bgm`、`&` 统一复用 `BBCodeParser.literal` 插入 `U+2060` 保护防止二次解析）、广播 `conversationsRead` 并异步触发 `NotificationRepository.messagesChanged()`；发信（`PmOutgoing` / `WebSessionAPI.sendMessage`）支持非纯数字收件人字符串并在未知数字 UID 时回退 `/pm/compose.chii`（`PmRecipientFilter.isValidUsername` 同步放行连字符 `-`），以 3xx 跳转至 `/pm/conversation/{id}.chii` 确认成功，2xx 停留写信页按 `span.alarm` 区分 `.pmReceiverNotFound` 与 `.pmNotSent`；删信走 `/pm/erase/{id}.chii?gh=` 后重读会话确认该封已不在列，否则报 `.pmDeleteUnavailable`。
 
 ### 1.18 BBCode 解析、站内路由、缓存淘汰与跨页操作协调
 
+- 账号活动时间随收藏分区同步、逐集同步与本地进度写入在同一事务更新，独立于服务端记录时间。淘汰时取 `account_progress_activity`、首页、近期收藏与逐集记录、可选外部同步记录中的最新值。旧服务端时间不能单独证明本机闲置。删除前在会话提交锁内复核身份，换号则放弃本轮。
 - **BBCode 旧站语义与单源字面保护**：`BBCodeParser` 遵循 bgm.tv 旧站治愈式嵌套策略（交叠或手误已知闭合标签隐式收口，不按 next 站 fail-raw 泄漏源码），`[code]` 逐字捕获，未知标签经预建闭合标签索引二分查找消除指数级回溯；配对标签（`mask`、`url`、`user`、`subject`）校验剩余闭合标签计数不足以闭合当前栈深时退回字面文本避免吞掉后续正文，`[img]` / `[photo]` 经懒建单趟 `ImageBoundaries` 二分校验单行叶子闭合（拒绝内部换行、`[/` 与同种开标签，保证海量未闭合标签下维持线性耗时）；`[subject=id]` 生成语义节点 `.subjectLink(id, children)`，表情路径与图片 URL 归一归属 `ChogumiNetwork/BgmWeb`，`PmPageParsers` 直接复用 `BBCodeParser.literal` / `literalText`。
 - **偏好隔离、统计布局与缓存淘汰**：`PreferencesRepository` 独立落盘 `ChogumiPreferences/chogumi_preferences.json`（保留系统备份，不含 NSFW 开关与令牌），并实现 `CommunityFeatureGate`；`LocalCacheJanitor` 在单事务内按 90 天清理闲置旧账号进度（保留当前登录账号与未知活跃时刻账号）、按 30 天 / 上限淘汰非受保护条目及从属章节/子模块（当前收藏作品的 `CHARACTERS` / `PERSONS` 阵容受查看者视角保护）、按 7 天 / 200 条清理搜索首屏缓存及 30 天 / 1,000 人清理用户缓存。
 - **生涯统计与他人收藏边界**：`LocalCareerStatistics` 与 `OtherUserCollectionsCache` 共用唯一纯函数 `StatisticsInput.calculateCollectionStatistics()`；他人公开收藏仅存进程内 3 用户 LRU 缓存并随 `AccountSession` 切换作废，绝不写入本地 `user_collections` 表。
