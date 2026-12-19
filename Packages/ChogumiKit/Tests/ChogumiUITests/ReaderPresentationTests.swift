@@ -1,3 +1,4 @@
+import ChogumiData
 import ChogumiModel
 @testable import ChogumiUI
 import SwiftUI
@@ -56,6 +57,51 @@ final class ReaderPresentationTests: XCTestCase {
         var newlineState = ReaderReplyComposerState(text: "前文\n")
         newlineState.appendMaskSnippet()
         XCTAssertEqual(newlineState.text, "前文\n[mask]剧透内容[/mask]")
+    }
+
+    func testDraftStorageFailureThenDismissalPreservesOriginal() async throws {
+        let db = try CacheDatabase(location: .inMemory)
+        let tokens = TokenStore(backend: InMemoryTokenStorageBackend(
+            initial: StoredTokenSnapshot(generation: 1, accessToken: "tok", userId: 7, username: "u7")
+        ))
+        let repo = DraftRepository(database: db, tokenStore: tokens)
+        let binding = try await repo.bind()
+        let owner = try XCTUnwrap(binding.valueOrNil)
+        for (kind, key) in [(PostDraftKind.groupTopic, "test"), (.timeline, ""), (.timelineReply, "42/1")] {
+            let saved = try await repo.savePostDraft(owner: owner, kind: kind, key: key, text: "原稿")
+            XCTAssertNil(saved.failureOrNil)
+            try await db.executeStatement("ALTER TABLE post_drafts RENAME TO paused_drafts")
+            let result = try await repo.loadPostDraft(owner: owner, kind: kind, key: key)
+            var gate = ReaderDraftPersistenceGate()
+            var text = ""
+            XCTAssertEqual(gate.restore(result) { text = $0?.text ?? "" }, .storage)
+            try await db.executeStatement("ALTER TABLE paused_drafts RENAME TO post_drafts")
+            if gate.canPersistCurrent {
+                _ = try await repo.savePostDraft(owner: owner, kind: kind, key: key, text: text)
+            }
+            _ = try await repo.flushPending()
+            let retry = try await repo.loadPostDraft(owner: owner, kind: kind, key: key)
+            XCTAssertNil(gate.restore(retry) { text = $0?.text ?? "" })
+            XCTAssertEqual(text, "原稿")
+        }
+    }
+
+    func testDraftReadFailureBlocksDismissalUntilRetryOrRealEdit() {
+        var gate = ReaderDraftPersistenceGate()
+        let failure = gate.restore(Outcome<String?>.failed(.storage)) { _ in XCTFail("读取失败不能写入占位") }
+        XCTAssertEqual(failure, .storage)
+        XCTAssertFalse(gate.canPersistCurrent)
+        XCTAssertFalse(gate.beginTargetTransition())
+
+        var text = ""
+        XCTAssertNil(gate.restore(.success("原稿")) { text = $0 })
+        XCTAssertEqual(text, "原稿")
+        XCTAssertTrue(gate.beginTargetTransition())
+        gate.markUserEdited()
+        XCTAssertNil(gate.restore(.success("旧稿")) { _ in XCTFail("迟到的恢复不能覆盖输入") })
+        XCTAssertTrue(gate.beginTargetTransition())
+        XCTAssertNil(gate.restore(Outcome<String?>.success(nil)) { XCTAssertNil($0) })
+        XCTAssertTrue(gate.canPersistCurrent)
     }
 
     func testDraftPersistenceGatePreventsDeletingUnrestoredDraftOnRapidTargetSwitch() {

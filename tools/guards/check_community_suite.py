@@ -140,7 +140,9 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("friendsRepository.changes()", "TimelineViewModel must observe FriendsRepository.changes() for all-site friend badges"),
         ("TimelineScanBudget.shouldInvokeLoadMore(", "TimelineViewModel scan loop must use TimelineScanBudget.shouldInvokeLoadMore so explicit retries clear loadMoreError"),
         ("detailSessionGeneration", "TimelineViewModel must isolate async detail reply and reaction completions via detailSessionGeneration"),
+        ("statusDraftGate.restore(result)", "Use statusDraftGate.restore(result) to prevent failed draft reads from enabling writes"),
         ("replyDraftGate.reset()", "TimelineViewModel must reset replyDraftGate after targeted reply submit before restoring main draft"),
+        ("replyDraftGate.restore(result)", "Use replyDraftGate.restore(result) to prevent failed draft reads from enabling writes"),
         ("restoreReplyDraft(", "TimelineViewModel must restore the main direct-reply draft after targeted reply submit"),
         ("DraftRepository.timelineReplyDraftKey(", "TimelineViewModel must key reply drafts by per-postId DraftRepository.timelineReplyDraftKey"),
         ("func dismissStatusComposer()", "TimelineViewModel must flush status drafts when cancelling the status composer"),
@@ -150,6 +152,7 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
     "Chogumi/Features/Community/GroupTopicComposerSheet.swift": [
         ("struct GroupTopicComposerSheet", "shared group topic composer must be decoupled in GroupTopicComposerSheet.swift"),
         ("TurnstileChallengeSheet", "GroupTopicComposerSheet must complete visible TurnstileChallengeSheet"),
+        ("draftGate.restore(result)", "Use draftGate.restore(result) to prevent failed draft reads from enabling writes"),
         ("ReaderDraftPersistenceGate", "GroupTopicComposerSheet must serialize draft persistence via ReaderDraftPersistenceGate"),
         ("openSelectable(", "GroupTopicComposerSheet must support selecting a target joined group from CircleScreen"),
         ("mayHaveReachedServer", "GroupTopicComposerSheet must reconcile caller feeds on ambiguous publish failures"),
