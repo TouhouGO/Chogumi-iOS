@@ -1047,7 +1047,7 @@ public struct BBCodeRenderDocument: Sendable, Equatable, Hashable {
                 for node in list {
                     switch node {
                     case .text(let raw):
-                        emitTextSplittingParagraphs(raw, style: style)
+                        emitTextPreservingNewlines(raw, style: style)
                     case .bold(let children):
                         var next = style
                         next.isBold = true
@@ -1122,7 +1122,7 @@ public struct BBCodeRenderDocument: Sendable, Equatable, Hashable {
                         }
                         if children.isEmpty {
                             if let rawURL, !rawURL.isEmpty {
-                                emitTextSplittingParagraphs(rawURL, style: next)
+                                emitTextPreservingNewlines(rawURL, style: next)
                             }
                         } else {
                             emit(children, style: next)
@@ -1132,7 +1132,7 @@ public struct BBCodeRenderDocument: Sendable, Equatable, Hashable {
                         next.link = .route(.subject(id: id))
                         next.color = nil
                         if children.isEmpty {
-                            emitTextSplittingParagraphs("条目 #\(String(id))", style: next)
+                            emitTextPreservingNewlines("条目 #\(String(id))", style: next)
                         } else {
                             emit(children, style: next)
                         }
@@ -1149,7 +1149,7 @@ public struct BBCodeRenderDocument: Sendable, Equatable, Hashable {
                         if blocks.count == startBlockCount,
                            inlineSegments.count == startInlineCount,
                            !trimmed.isEmpty {
-                            emitTextSplittingParagraphs("@\(trimmed)", style: next)
+                            emitTextPreservingNewlines("@\(trimmed)", style: next)
                         }
                     case .smiley(let code):
                         stripLeadingNewlinesAfterBlock = false
@@ -1173,12 +1173,12 @@ public struct BBCodeRenderDocument: Sendable, Equatable, Hashable {
                     case .unknown(_, _, let children, _):
                         let opening = node.openingLiteral
                         if !opening.isEmpty {
-                            emitTextSplittingParagraphs(opening, style: style)
+                            emitTextPreservingNewlines(opening, style: style)
                         }
                         emit(children, style: style)
                         let closing = node.closingLiteral
                         if !closing.isEmpty {
-                            emitTextSplittingParagraphs(closing, style: style)
+                            emitTextPreservingNewlines(closing, style: style)
                         }
                     }
                 }
@@ -1188,7 +1188,7 @@ public struct BBCodeRenderDocument: Sendable, Equatable, Hashable {
                 ch == "\n" || ch == "\r\n" || ch == "\r"
             }
 
-            func emitTextSplittingParagraphs(_ raw: String, style: BBCodeInlineStyle) {
+            func emitTextPreservingNewlines(_ raw: String, style: BBCodeInlineStyle) {
                 guard !raw.isEmpty else { return }
                 var source = raw
                 if stripLeadingNewlinesAfterBlock {
@@ -1211,13 +1211,9 @@ public struct BBCodeRenderDocument: Sendable, Equatable, Hashable {
                             newlineCount += 1
                             index += 1
                         }
-                        if newlineCount >= 2 {
-                            if !buffer.isEmpty {
-                                inlineSegments.append(.text(BBCodeTextRun(text: buffer, style: style)))
-                                buffer.removeAll(keepingCapacity: true)
-                            }
-                            flushInline()
-                        } else {
+                        for _ in 0..<newlineCount {
+                            // A CRLF cluster is one logical newline. Normalize it to LF while
+                            // retaining every explicit line break for the inline line breaker.
                             buffer.append("\n")
                         }
                     } else {

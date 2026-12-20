@@ -803,6 +803,42 @@ final class BBCodeViewTests: XCTestCase {
         XCTAssertTrue(crossRunUnbounded.indices.contains(1) && crossRunUnbounded[1] == .blankLine)
     }
 
+    @MainActor
+    func testTopLevelNewlineRunsPreserveEveryExplicitLineBreak() {
+        let context = EnvironmentValues().fontResolutionContext
+        let source = "第一段\n\n\n第二段"
+        let document = BBCodeRenderDocument.build(from: source)
+
+        guard document.blocks.count == 1,
+              case .paragraph(let segments) = document.blocks.first else {
+            return XCTFail("Expected one paragraph retaining the explicit newline run, got \(document.blocks)")
+        }
+        let renderedText = segments.compactMap { segment -> String? in
+            if case .text(let run) = segment { return run.text }
+            return nil
+        }.joined()
+        XCTAssertEqual(renderedText, source)
+
+        let visualLineCount = BBCodeInlineLineBreaker.visualLineCount(
+            segments: segments,
+            maxWidth: .infinity,
+            textSize: .standard,
+            fontContext: context,
+            isRenderableSmiley: { $0.normalizedCode != nil }
+        )
+        XCTAssertEqual(visualLineCount, 4, "Three explicit newlines must produce two blank rows")
+
+        let crlfDocument = BBCodeRenderDocument.build(from: "第一段\r\n\r\n第二段")
+        guard case .paragraph(let crlfSegments) = crlfDocument.blocks.first else {
+            return XCTFail("Expected CRLF source to remain a paragraph")
+        }
+        let normalizedCRLF = crlfSegments.compactMap { segment -> String? in
+            if case .text(let run) = segment { return run.text }
+            return nil
+        }.joined()
+        XCTAssertEqual(normalizedCRLF, "第一段\n\n第二段")
+    }
+
     // MARK: - Whole-Line & Single-Intact-Image Collapse Projection
 
     @MainActor
@@ -870,7 +906,7 @@ final class BBCodeViewTests: XCTestCase {
             XCTFail("Expected truncated paragraph with whole-line maxLines")
         }
 
-        // 2. 多段跨 6 行边界：前段完整保留，边界段分配剩余整行数，后续段落隐藏。
+        // 2. 含显式空行的长文按真实视觉行数跨过 6 行边界，末尾整行截断。
         let multiPara = """
         第一段第一行
         第一段第二行
@@ -894,13 +930,11 @@ final class BBCodeViewTests: XCTestCase {
             fontContext: context
         )
         XCTAssertTrue(multiProjection.summary.isTruncated)
-        XCTAssertEqual(multiProjection.blocks.count, 2)
-        if case .paragraph(_, let firstCap) = multiProjection.blocks[0],
-           case .paragraph(_, let secondCap) = multiProjection.blocks[1] {
-            XCTAssertNil(firstCap)
-            XCTAssertEqual(secondCap, 4)
+        XCTAssertEqual(multiProjection.blocks.count, 1)
+        if case .paragraph(_, let maxLines) = multiProjection.blocks[0] {
+            XCTAssertEqual(maxLines, CommentFloorMetrics.collapsedBodyLineLimit)
         } else {
-            XCTFail("Expected first paragraph intact and second capped to remaining 4 whole lines")
+            XCTFail("Expected one newline-preserving paragraph capped to the whole-line budget")
         }
 
         // 3. 含行内表情长段落按视觉整行裁剪，且末尾不拆分表情与剧透遮罩。
@@ -1626,7 +1660,7 @@ final class BBCodeViewTests: XCTestCase {
 
     @MainActor
     func testCollapsedAndExpandedBBCodeKeepPrefixGlyphAndSmileyPositionsIdentical() throws {
-        // 1. 视频 2 真实复现样本：第 3 行在显式换行前被折叠截断时，顿号「、」后的「本组主要谈论…」不得发生任何水平压缩位移。
+        // 1. 视频 2 真实复现样本：显式空行后的正文行在折叠与展开之间不得发生水平压缩位移。
         let groupIntro = """
         本小组欢迎对各种技术有一定了解的人，
         比如像橘花热衷杀人技术......
@@ -1634,7 +1668,7 @@ final class BBCodeViewTests: XCTestCase {
         不过、本组主要谈论ＰＣ软硬件方面，
         想了解相关知识，结识可怕的技术宅，请进。
         """
-        let policy = BBCodeCollapsePolicy(maxLines: 3, maxImages: 1)
+        let policy = BBCodeCollapsePolicy(maxLines: 4, maxImages: 1)
         let width: CGFloat = 353
 
         func renderIntro(isExpanded: Bool) throws -> CGImage {
@@ -1711,14 +1745,14 @@ final class BBCodeViewTests: XCTestCase {
         let expandedImg = try renderIntro(isExpanded: true)
         XCTAssertGreaterThan(expandedImg.height, collapsedImg.height)
 
-        let line3Y = max(0, collapsedImg.height - 36)..<max(1, collapsedImg.height - 4)
-        let collapsedLine3Runs = Array(darkColumnRuns(in: collapsedImg, yRange: line3Y, maxX: 360).prefix(12))
-        let expandedLine3Runs = Array(darkColumnRuns(in: expandedImg, yRange: line3Y, maxX: 360).prefix(12))
-        XCTAssertGreaterThanOrEqual(collapsedLine3Runs.count, 8)
+        let lastVisibleLineY = max(0, collapsedImg.height - 36)..<max(1, collapsedImg.height - 4)
+        let collapsedLastLineRuns = Array(darkColumnRuns(in: collapsedImg, yRange: lastVisibleLineY, maxX: 360).prefix(12))
+        let expandedLastLineRuns = Array(darkColumnRuns(in: expandedImg, yRange: lastVisibleLineY, maxX: 360).prefix(12))
+        XCTAssertGreaterThanOrEqual(collapsedLastLineRuns.count, 8)
         XCTAssertEqual(
-            collapsedLine3Runs,
-            expandedLine3Runs,
-            "点击展开前后既有第 3 行『不过、本组…』字形水平坐标必须 0px 零跳动"
+            collapsedLastLineRuns,
+            expandedLastLineRuns,
+            "点击展开前后既有正文行的字形水平坐标必须 0px 零跳动"
         )
 
         // 2. 含行内 Bangumi 表情与中文标点的段落：点击「展开」前后，既有行的字形边沿与表情包围盒均 0px 恒等。
