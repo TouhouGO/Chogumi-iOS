@@ -1423,6 +1423,31 @@ final class BBCodeViewTests: XCTestCase {
 
     // MARK: - BBCode 图片自然排版、徽章并排、长图裁切与失败态缓存
 
+    @MainActor
+    func testFullWidthImageGroupRespectsProposedColumnBeforeAndAfterLoading() throws {
+        let cache = BBCodeImageAspectRatioCache()
+        let url = "https://example.invalid/timeline.jpg"
+        let image = "[img]\(url)[/img]"
+        let column: CGFloat = 314
+
+        func renderedWidth(_ source: String) throws -> Int {
+            let view = BBCodeView(source: source, imageAspectCache: cache)
+                .environment(\.chogumiMediaURLResolver, StubSmileyMediaResolver())
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            // 只提议可用宽度，外层固定 frame 会掩盖子视图撑宽整行的问题。
+            renderer.proposedSize = ProposedViewSize(width: column, height: nil)
+            return try XCTUnwrap(renderer.cgImage).width
+        }
+
+        let status = "今年的年鉴\n" + image
+        XCTAssertEqual(try renderedWidth(status), Int(column), "加载占位应服从正文栏宽")
+        cache.record(naturalSize: CGSize(width: 1206, height: 2622), isVector: false, forKey: url)
+        XCTAssertEqual(try renderedWidth(status), Int(column), "缓存长图不能撑宽动态")
+        XCTAssertEqual(try renderedWidth("[quote]\(image)[/quote]"), Int(column), "引用内的图片还要扣除引用缩进")
+        XCTAssertEqual(try renderedWidth(image + image), Int(column), "多图共用同一栏宽")
+    }
+
     func testBBCodeImageLayoutPreservesNaturalBadgeSizeGroupsBadgesAndMarksLongImages() {
         // 1. 单枚商店徽章（119.66×40）保持自然尺寸，绝不拉满 390pt 栏宽
         let badgeRows = BBCodeImageLayout.rows(

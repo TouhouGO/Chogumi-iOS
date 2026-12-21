@@ -5696,7 +5696,8 @@ private struct BBCodeImageWidthMeasurementModifier: ViewModifier {
     func body(content: Content) -> some View {
         let framed = Group {
             if expandsToFullWidth {
-                content.frame(maxWidth: .infinity, alignment: alignment)
+                // 允许外框收窄到父栏宽度，避免把占位图或上一次布局的固定宽度当成新的栏宽。
+                content.frame(minWidth: 0, maxWidth: .infinity, alignment: alignment)
             } else {
                 content
             }
