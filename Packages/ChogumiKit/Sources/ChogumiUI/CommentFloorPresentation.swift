@@ -29,6 +29,13 @@ public enum CommentFloorMetrics {
     public nonisolated static let replyIndent: CGFloat = ChogumiReadingMetrics.replyIndent
     public nonisolated static let initialVisibleReplies: Int = 2
 
+    /// 阅读列表的主楼和楼中楼分别扣除实际使用的两侧边距和回复缩进。
+    public nonisolated static func bodyWidth(columnWidth: CGFloat?, isReply: Bool) -> CGFloat? {
+        guard let columnWidth, columnWidth.isFinite else { return nil }
+        let width = columnWidth - horizontalPadding * 2 - (isReply ? replyIndent : 0)
+        return width > 1 ? width : nil
+    }
+
     public nonisolated static let collapsedBodyLineLimit: Int = 6
     public nonisolated static let collapsedBodyMaxImages: Int = 1
     public nonisolated static let collapsedImageLineCost: Int = 3
@@ -161,19 +168,30 @@ public struct CommentFloorHeaderPresentation: Sendable, Equatable, Hashable {
     public let avatarSeed: Int
     public let isOP: Bool
     public let collectionStatusLabel: String?
-    public let timeText: String
+    private let createdAtMillis: Int64
     public let isReply: Bool
     public let topRightRatingText: String?
     public let floorNumberText: String?
 
+    public nonisolated func timeText(
+        nowMillis: Int64,
+        timeZone: TimeZone = BangumiSite.displayTimeZone
+    ) -> String {
+        ChogumiTextFormatting.relativeTimeText(
+            millis: createdAtMillis,
+            nowMillis: nowMillis,
+            timeZone: timeZone
+        )
+    }
+
     /// 楼中楼将时间并入第一行昵称尾部。
     public nonisolated var showsInlineTime: Bool {
-        isReply && !timeText.isEmpty
+        isReply && createdAtMillis > 0
     }
 
     /// 主楼将时间放在昵称正下方第二行。
     public nonisolated var showsSublineTime: Bool {
-        !isReply && !timeText.isEmpty
+        !isReply && createdAtMillis > 0
     }
 
     public nonisolated init(
@@ -183,9 +201,7 @@ public struct CommentFloorHeaderPresentation: Sendable, Equatable, Hashable {
         floorNumber: Int? = nil,
         replyIndex: Int? = nil,
         isReply: Bool = false,
-        publicRatings: Bool = false,
-        nowMillis: Int64,
-        timeZone: TimeZone = BangumiSite.displayTimeZone
+        publicRatings: Bool = false
     ) {
         self.userName = userDisplayNameOf(
             username: item.creatorUsername,
@@ -206,11 +222,7 @@ public struct CommentFloorHeaderPresentation: Sendable, Equatable, Hashable {
             self.collectionStatusLabel = nil
         }
 
-        self.timeText = ChogumiTextFormatting.relativeTimeText(
-            millis: item.createdAtMillis,
-            nowMillis: nowMillis,
-            timeZone: timeZone
-        )
+        self.createdAtMillis = item.createdAtMillis
         self.isReply = isReply
 
         if publicRatings, let collection = item.collection, collection.rate > 0 {

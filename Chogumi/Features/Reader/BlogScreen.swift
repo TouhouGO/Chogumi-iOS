@@ -350,11 +350,10 @@ struct BlogScreen: View {
     // MARK: - 社论抬头与关联作品书签
 
     private func articleMasthead(_ details: BlogDetailsBo) -> some View {
-        let metaParts = BlogReadingPresentation.headerMetaParts(
+        let metadata = BlogArticleMetadataLabel(
             createdAtMillis: details.createdAtMillis,
-            rawContent: details.content,
-            nowMillis: container.appTime.nowMillis,
-            timeZone: BangumiSite.displayTimeZone
+            readingMinutes: BlogReadingPresentation.estimatedReadingMinutes(for: details.content),
+            appTime: container.appTime
         )
 
         return VStack(alignment: .leading, spacing: ChogumiSpacing.sm) {
@@ -396,12 +395,7 @@ struct BlogScreen: View {
                                 .foregroundStyle(ChogumiColors.inkPrimary)
                                 .lineLimit(1)
 
-                            MetaText(
-                                metaParts,
-                                font: ChogumiTypography.meta.monospacedDigit(),
-                                color: ChogumiColors.inkSecondary,
-                                lineLimit: 1
-                            )
+                            metadata
                         }
 
                         Spacer(minLength: 0)
@@ -409,13 +403,8 @@ struct BlogScreen: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-            } else if !metaParts.isEmpty {
-                MetaText(
-                    metaParts,
-                    font: ChogumiTypography.meta.monospacedDigit(),
-                    color: ChogumiColors.inkSecondary,
-                    lineLimit: 1
-                )
+            } else {
+                metadata
             }
         }
         .padding(.horizontal, ChogumiReadingMetrics.horizontalMargin)
@@ -687,6 +676,7 @@ struct BlogScreen: View {
                             .id(floor.thread.anchor.id)
                         }
                     }
+                    .modifier(CommentFloorColumnLayout())
                 }
             }
         }

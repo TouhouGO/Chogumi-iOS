@@ -196,14 +196,16 @@ final class ReaderPresentationTests: XCTestCase {
 
         XCTAssertEqual(BlogReadingPresentation.estimatedReadingMinutes(for: ""), 1)
         let longArticle = "[b]" + String(repeating: "文", count: 720) + "[/b]"
-        XCTAssertEqual(BlogReadingPresentation.estimatedReadingMinutes(for: longArticle), 3)
+        let minutes = BlogReadingPresentation.estimatedReadingMinutes(for: longArticle)
+        XCTAssertEqual(minutes, 3)
 
         let parts = BlogReadingPresentation.headerMetaParts(
             createdAtMillis: 1_700_000_000_000,
-            rawContent: longArticle,
+            readingMinutes: minutes,
             nowMillis: 1_700_003_600_000
         )
         XCTAssertEqual(parts.count, 2)
+        XCTAssertEqual(parts.first, "1 小时前")
         XCTAssertEqual(parts.last, "阅读约 3 分钟")
         XCTAssertTrue(parts.allSatisfy { !$0.contains("·") })
     }

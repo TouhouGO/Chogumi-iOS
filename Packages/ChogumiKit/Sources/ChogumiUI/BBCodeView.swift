@@ -3686,14 +3686,14 @@ private struct BBCodeSmileyView: View {
                     .accessibilityAddTraits(.isButton)
             } else if let resolvedURL {
                 let maxPx = Int(ceil(max(box.width, box.height) * 3))
-                CachedAsyncImage(url: resolvedURL, maxPixelSize: maxPx) { image in
-                    image
-                        .resizable()
-                        .interpolation(smiley.scale == .small ? .none : .high)
-                        .scaledToFit()
-                } placeholder: {
-                    Color.clear
-                }
+                CachedAsyncImage(
+                    url: resolvedURL,
+                    maxPixelSize: maxPx,
+                    renderer: .decoded { decoded in
+                        InlineSmileyImage(decoded: decoded, pixelated: smiley.scale == .small)
+                    },
+                    phasePlaceholder: { _ in Color.clear }
+                )
                 .frame(width: box.width, height: box.height)
                 .clipShape(ChogumiCornerShape(radius: ChogumiRadius.xs))
                 .accessibilityLabel(Text(verbatim: smiley.accessibilityLabel))

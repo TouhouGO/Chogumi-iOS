@@ -423,9 +423,7 @@ private struct CommentFloorItemView: View {
             floorNumber: floorNumber,
             replyIndex: replyIndex,
             isReply: isReply,
-            publicRatings: publicRatingsEnabled,
-            nowMillis: container.appTime.nowMillis,
-            timeZone: BangumiSite.displayTimeZone
+            publicRatings: publicRatingsEnabled
         )
 
         Group {
@@ -515,6 +513,7 @@ private struct CommentFloorItemView: View {
         return VStack(alignment: .leading, spacing: 0) {
             CommentFloorHeaderRowView(
                 header: header,
+                appTime: container.appTime,
                 opBadgeTitle: opBadgeTitle,
                 onOpenUser: {
                     onOpenUser(header.userKey)
@@ -523,6 +522,7 @@ private struct CommentFloorItemView: View {
 
             CommentFloorBodySectionView(
                 item: item,
+                isReply: isReply,
                 contentKeyPrefix: contentKeyPrefix,
                 textSize: container.preferences?.readingTextSize ?? .standard,
                 readingRole: isOpeningPost ? .article : .comment,
@@ -910,6 +910,7 @@ private struct CommentFloorGestureModifier: ViewModifier {
 
 private struct CommentFloorHeaderRowView: View {
     let header: CommentFloorHeaderPresentation
+    let appTime: AppTime
     var opBadgeTitle: String = "楼主"
     let onOpenUser: @MainActor () -> Void
 
@@ -962,7 +963,7 @@ private struct CommentFloorHeaderRowView: View {
                     }
 
                     if header.showsInlineTime {
-                        Text(verbatim: header.timeText)
+                        CommentFloorTimeLabel(header: header, appTime: appTime)
                             .font(ChogumiTypography.meta)
                             .foregroundStyle(ChogumiColors.inkTertiary)
                             .lineLimit(1)
@@ -972,7 +973,7 @@ private struct CommentFloorHeaderRowView: View {
                 }
 
                 if header.showsSublineTime {
-                    Text(verbatim: header.timeText)
+                    CommentFloorTimeLabel(header: header, appTime: appTime)
                         .font(ChogumiTypography.meta)
                         .foregroundStyle(ChogumiColors.inkTertiary)
                         .lineLimit(1)
@@ -1012,7 +1013,10 @@ private struct CommentFloorHeaderRowView: View {
 // MARK: - 楼层正文区（折叠状态 + 引用条 + BBCode 整行与完整首图折叠）
 
 private struct CommentFloorBodySectionView: View {
+    @Environment(\.commentFloorColumnWidth) private var columnWidth
+
     let item: CommentItemBo
+    let isReply: Bool
     let contentKeyPrefix: String
     let textSize: ReadingTextSize
     var readingRole: ChogumiReadingRole = .comment
@@ -1076,6 +1080,7 @@ private struct CommentFloorBodySectionView: View {
                         readingRole: readingRole,
                         collapsePolicy: neverCollapseBody ? nil : BBCodeCollapsePolicy.commentFloor,
                         isExpanded: neverCollapseBody || isExpanded,
+                        measuredWidth: CommentFloorMetrics.bodyWidth(columnWidth: columnWidth, isReply: isReply),
                         maskStore: container.bbCodeMaskStore,
                         imageAspectCache: container.bbCodeImageAspectCache,
                         blockPlugin: blockPlugin,

@@ -3,6 +3,7 @@ import ChogumiModel
 import CoreGraphics
 import Foundation
 import ImageIO
+import QuartzCore
 import SwiftUI
 import Synchronization
 import UniformTypeIdentifiers
@@ -130,6 +131,31 @@ final class MediaHeroAndGaugeTests: XCTestCase {
         XCTAssertTrue(firstAtStart === frames[0].cgImage)
         XCTAssertTrue(secondAtMid === frames[1].cgImage)
         XCTAssertTrue(wrappedToFirst === frames[0].cgImage)
+    }
+
+    @MainActor
+    func testAnimatedSmileyPreservesFrameDurationsAndReusesDecodedImages() throws {
+        let red = try makeSolidCGImage(width: 2, height: 2, r: 255, g: 0, b: 0)
+        let blue = try makeSolidCGImage(width: 2, height: 2, r: 0, g: 0, b: 255)
+        let frames = [
+            DecodedImageFrame(cgImage: red, duration: 0.005),
+            DecodedImageFrame(cgImage: blue, duration: 0.08)
+        ]
+        XCTAssertNil(InlineSmileyImage.animation(for: []))
+        XCTAssertNil(InlineSmileyImage.animation(for: [frames[0]]))
+        let animation = try XCTUnwrap(InlineSmileyImage.animation(for: frames))
+        XCTAssertEqual(animation.calculationMode, .discrete)
+        XCTAssertEqual(animation.repeatCount, .infinity)
+        XCTAssertEqual(animation.duration, 0.10, accuracy: 0.0001)
+        let keyTimes = try XCTUnwrap(animation.keyTimes)
+        XCTAssertEqual(keyTimes.count, 3)
+        XCTAssertEqual(keyTimes.first, 0)
+        XCTAssertEqual(keyTimes[1].doubleValue, 0.2, accuracy: 0.0001)
+        XCTAssertEqual(keyTimes.last, 1)
+        let images = try XCTUnwrap(animation.values as? [CGImage])
+        XCTAssertEqual(images.count, 2)
+        XCTAssertTrue(images[0] === red)
+        XCTAssertTrue(images[1] === blue)
     }
 
     func testDecodeInvalidOrEmptyDataReturnsNil() {
