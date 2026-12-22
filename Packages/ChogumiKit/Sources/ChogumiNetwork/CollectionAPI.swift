@@ -10,6 +10,19 @@ public struct CollectionNotCollectedError: Error, Sendable, Equatable {
 ///
 /// 写接口强制要求显式传入非空 `accessToken`，防止匿名发出后触发无意义的 401。
 public final class CollectionAPI: Sendable {
+    // 整分区替换必须明确给出 data 和 total，过滤后空页仍可有正数 total。
+    private struct CollectionPage<Item: Decodable & Sendable>: Decodable {
+        let data: [Item]
+        let total: Int
+        let limit: Int?
+        let offset: Int?
+
+        func validated() throws -> V0PagedDTO<Item> {
+            guard total >= 0 else { throw Failure.badResponse }
+            return V0PagedDTO(data: data, total: total, limit: limit ?? 0, offset: offset ?? 0)
+        }
+    }
+
     private let client: APIClient
 
     public init(client: APIClient) {
@@ -41,8 +54,9 @@ public final class CollectionAPI: Sendable {
                     .appending(path: "collections"),
                 queryItems: queryItems,
                 accessToken: accessToken
-            )
-        )
+            ),
+            as: CollectionPage<V0UserCollectionDTO>.self
+        ).validated()
     }
 
     public func getCollection(
@@ -154,7 +168,8 @@ public final class CollectionAPI: Sendable {
                     URLQueryItem(name: "offset", value: String(offset)),
                 ],
                 accessToken: accessToken
-            )
-        )
+            ),
+            as: CollectionPage<V0UserEpisodeCollectionDTO>.self
+        ).validated()
     }
 }

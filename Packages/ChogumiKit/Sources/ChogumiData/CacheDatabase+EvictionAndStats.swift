@@ -173,6 +173,7 @@ extension CacheDatabase {
             let nextEp = epStatus ?? existing.epStatus
             let nextVol = volStatus ?? existing.volStatus
             guard nextEp != existing.epStatus || nextVol != existing.volStatus else { return }
+            try database.recordProgressActivity(accountId: accountId, at: nowMillis)
             try database.upsertUserCollection(
                 UserCollectionRecord(
                     accountId: existing.accountId,
@@ -203,7 +204,9 @@ extension CacheDatabase {
             UNION
             SELECT DISTINCT account_id FROM home_progress
             UNION
-            SELECT DISTINCT account_id FROM home_progress_meta;
+            SELECT DISTINCT account_id FROM home_progress_meta
+            UNION
+            SELECT account_id FROM account_progress_activity;
             """
         let stmt = try Self.prepare(db: handle, sql: sql)
         defer { sqlite3_finalize(stmt) }
@@ -217,13 +220,32 @@ extension CacheDatabase {
         return accounts
     }
 
-    func homeProgressTouches() throws -> [Int: Int64] {
-        let handle = try requireDB()
-        let stmt = try Self.prepare(
-            db: handle,
-            sql: "SELECT account_id, updated_at_ms FROM home_progress_meta;"
-        )
+    // 服务器给出的条目更新时间可能远早于本机同步时间，单独记录本机活动。
+    func recordProgressActivity(accountId: Int, at millis: Int64) throws {
+        let stmt = try Self.prepare(db: requireDB(), sql: """
+            INSERT INTO account_progress_activity (account_id, updated_at_ms) VALUES (?1, ?2)
+            ON CONFLICT(account_id) DO UPDATE SET updated_at_ms = MAX(updated_at_ms, excluded.updated_at_ms);
+            """)
         defer { sqlite3_finalize(stmt) }
+        guard sqlite3_bind_int64(stmt, 1, Int64(accountId)) == SQLITE_OK,
+              sqlite3_bind_int64(stmt, 2, millis) == SQLITE_OK,
+              sqlite3_step(stmt) == SQLITE_DONE else { throw Failure.storage }
+    }
+
+    // 老版本没有活动表，仍需保护已有的近期收藏和逐集记录。
+    // 旧的服务端时间不能证明本机闲置。没有本机活动依据时只用近期记录保护缓存。
+    private func progressTouches(since cutoff: Int64) throws -> [Int: Int64] {
+        let stmt = try Self.prepare(db: requireDB(), sql: """
+            SELECT account_id, MAX(updated_at_ms) FROM (
+                SELECT account_id, updated_at_ms FROM account_progress_activity
+                UNION ALL SELECT account_id, updated_at_ms FROM home_progress_meta
+                UNION ALL SELECT account_id, MAX(updated_at_ms) AS updated_at_ms FROM home_progress WHERE updated_at_ms > ?1 GROUP BY account_id
+                UNION ALL SELECT account_id, MAX(updated_at_ms) AS updated_at_ms FROM user_collections WHERE updated_at_ms > ?1 GROUP BY account_id
+                UNION ALL SELECT account_id, MAX(updated_at_ms) AS updated_at_ms FROM episode_watch_states WHERE updated_at_ms > ?1 GROUP BY account_id
+            ) GROUP BY account_id;
+            """)
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_bind_int64(stmt, 1, cutoff) == SQLITE_OK else { throw Failure.storage }
         var result: [Int: Int64] = [:]
         while true {
             let step = sqlite3_step(stmt)
@@ -373,7 +395,7 @@ extension CacheDatabase {
         usersPolicy: CacheEvictionPolicy
     ) throws {
         try inTransaction { db in
-            let touches = try db.homeProgressTouches()
+            let touches = try db.progressTouches(since: nowMillis - accountMaxIdleMillis)
             var lastActive: [Int: Int64] = [:]
             for accountId in accounts {
                 lastActive[accountId] = max(syncedAtByAccount[accountId] ?? 0, touches[accountId] ?? 0)
@@ -444,6 +466,7 @@ extension CacheDatabase {
             try deleteByIntColumn(table: "user_collections", column: "account_id", values: chunk)
             try deleteByIntColumn(table: "episode_watch_states", column: "account_id", values: chunk)
             try deleteByIntColumn(table: "home_progress", column: "account_id", values: chunk)
+            try deleteByIntColumn(table: "account_progress_activity", column: "account_id", values: chunk)
             try deleteByIntColumn(table: "home_progress_meta", column: "account_id", values: chunk)
         }
     }

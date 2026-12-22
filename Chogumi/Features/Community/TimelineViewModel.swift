@@ -1044,7 +1044,7 @@ final class TimelineViewModel {
             await persistToAwait?.value
             guard let self, !Task.isCancelled else { return }
             guard let owner = try? await self.statusDraftHelper.bindIfNeeded(expectedSession: expectedSession).valueOrNil else { return }
-            let loaded: ComposerDraft? = (try? await self.statusDraftHelper.loadPostDraft(owner: owner, key: "").valueOrNil) ?? nil
+            guard case .success(let loaded) = try? await self.statusDraftHelper.loadPostDraft(owner: owner, key: "") else { return }
             guard !Task.isCancelled,
                   gen == self.statusDraftGeneration,
                   owner.session.sessionState == self.container.sessionState else {
@@ -1066,18 +1066,27 @@ final class TimelineViewModel {
             await persistToAwait?.value
             guard let self, !Task.isCancelled else { return }
             guard let owner = try? await self.statusDraftHelper.bindIfNeeded(expectedSession: expectedSession).valueOrNil else { return }
-            let loaded: ComposerDraft? = (try? await self.statusDraftHelper.loadPostDraft(owner: owner, key: "").valueOrNil) ?? nil
+            guard let result = try? await self.statusDraftHelper.loadPostDraft(owner: owner, key: "") else { return }
             guard !Task.isCancelled,
                   gen == self.statusDraftGeneration,
                   owner.session.sessionState == self.container.sessionState else {
                 return
             }
-            if !self.statusDraftGate.canPersistCurrent {
+            let failure = self.statusDraftGate.restore(result) { loaded in
                 let restored = loaded?.text ?? ""
                 self.statusComposerText = restored
                 self.hasSavedStatusDraft = !restored.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                self.statusDraftGate.markRestored()
                 self.statusEditingSession = owner.session.sessionState
+            }
+            if let failure {
+                self.container.failureNotices.post(failure: failure) { [weak self] in
+                    guard let self,
+                          self.isStatusComposerPresented,
+                          self.statusDraftGeneration == gen,
+                          self.container.sessionState == owner.session.sessionState,
+                          !self.statusDraftGate.canPersistCurrent else { return }
+                    self.restoreStatusDraft()
+                }
             }
         }
     }
@@ -1115,7 +1124,7 @@ final class TimelineViewModel {
             await persistToAwait?.value
             guard let self, !Task.isCancelled else { return }
             guard let owner = try? await self.replyDraftHelper.bindIfNeeded(expectedSession: expectedSession).valueOrNil else { return }
-            let loaded: ComposerDraft? = (try? await self.replyDraftHelper.loadPostDraft(owner: owner, key: key).valueOrNil) ?? nil
+            guard let result = try? await self.replyDraftHelper.loadPostDraft(owner: owner, key: key) else { return }
             guard !Task.isCancelled,
                   gen == self.replyDraftGeneration,
                   expectedSessionGen == self.detailSessionGeneration,
@@ -1124,10 +1133,21 @@ final class TimelineViewModel {
                   owner.session.sessionState == self.container.sessionState else {
                 return
             }
-            if !self.replyDraftGate.canPersistCurrent {
+            let failure = self.replyDraftGate.restore(result) { loaded in
                 self.detailReplyComposer.text = loaded?.text ?? ""
-                self.replyDraftGate.markRestored()
                 self.replyEditingSession = owner.session.sessionState
+            }
+            if let failure {
+                self.container.failureNotices.post(failure: failure) { [weak self] in
+                    guard let self,
+                          self.detailSessionGeneration == expectedSessionGen,
+                          self.detailState.id == timelineId,
+                          (self.detailReplyComposer.replyTarget?.postId ?? 0) == postId,
+                          self.replyDraftGeneration == gen,
+                          self.container.sessionState == owner.session.sessionState,
+                          !self.replyDraftGate.canPersistCurrent else { return }
+                    self.restoreReplyDraft(timelineId: timelineId, postId: postId, expectedSessionGen: expectedSessionGen)
+                }
             }
         }
     }

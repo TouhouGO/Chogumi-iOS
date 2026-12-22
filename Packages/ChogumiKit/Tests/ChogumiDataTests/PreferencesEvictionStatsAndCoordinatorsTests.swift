@@ -120,6 +120,58 @@ final class PreferencesEvictionStatsAndCoordinatorsTests: XCTestCase {
 
     // MARK: - LocalCacheJanitor
 
+    func testLocalCacheJanitorUsesPersistentSyncAndWriteTimesAfterReopen() async throws {
+        let day: Int64 = 86_400_000
+        let now = 200 * day
+        let dir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let url = dir.appending(path: "cache.sqlite")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        do {
+            let db = try CacheDatabase(location: .file(url))
+            for id in [10, 20] {
+                try await db.executeStatement("INSERT INTO home_progress_meta VALUES (\(id), \(now - 120 * day));")
+            }
+            let old = UserCollectionRecord(accountId: 10, subjectId: 1, subjectType: 2, type: 2, updatedAtMillis: day)
+            try await db.replaceUserCollectionPartition(
+                accountId: 10, subjectType: 2, type: nil, records: [old], subjectSnapshots: [], syncedAtMillis: now
+            )
+            try await db.upsertWatchStatesAndSyncCount(
+                accountId: 20, subjectId: 2, target: [3: .done], nowMillis: now, updatedAtMillisByEpisode: [3: day]
+            )
+        }
+        let reopened = try CacheDatabase(location: .file(url))
+        let tokens = TokenStore(backend: InMemoryTokenStorageBackend())
+        for age in [0, 91] {
+            let clock = FixedTestClock(nowMillis: now + Int64(age) * day)
+            try await LocalCacheJanitor(database: reopened, tokenStore: tokens, clock: clock).evict()
+            let collection = try await reopened.userCollection(accountId: 10, subjectId: 1)
+            let rows = try await reopened.episodeWatchStates(accountId: 20, subjectId: 2)
+            XCTAssertEqual(collection != nil, age == 0)
+            XCTAssertEqual(!rows.isEmpty, age == 0)
+        }
+    }
+
+    func testLocalCacheJanitorAbortsWhenAccountChangesDuringScan() async throws {
+        struct SwitchAccount: SyncActivityProviding {
+            let tokens: TokenStore
+            func lastSyncedAtMillis(accountId: Int) async -> Int64? {
+                if let pending = try? await tokens.beginSession(accessToken: "tok") {
+                    _ = try? await tokens.completeSession(pending, userId: accountId, username: "new")
+                }
+                return nil
+            }
+        }
+        let db = try CacheDatabase(location: .inMemory)
+        let tokens = TokenStore(backend: InMemoryTokenStorageBackend())
+        try await db.upsertUserCollection(UserCollectionRecord(accountId: 20, subjectId: 2, subjectType: 2, type: 1))
+        try await db.executeStatement("INSERT INTO home_progress_meta VALUES (20, 1);")
+        let janitor = LocalCacheJanitor(database: db, tokenStore: tokens, syncActivity: SwitchAccount(tokens: tokens))
+        let result = try await janitor.runOnce()
+        XCTAssertEqual(result.failureOrNil, .sessionChanged)
+        let row = try await db.userCollection(accountId: 20, subjectId: 2)
+        XCTAssertNotNil(row)
+    }
+
     func testLocalCacheJanitorProtectsActiveAccountAndCollectedLineups() async throws {
         let day: Int64 = 86_400_000
         let now: Int64 = 200 * day
@@ -142,6 +194,16 @@ final class PreferencesEvictionStatsAndCoordinatorsTests: XCTestCase {
             UserCollectionRecord(accountId: 200, subjectId: 2, subjectType: 2, type: 2, updatedAtMillis: now - 120 * day),
         ])
         try await db.executeStatement("INSERT INTO home_progress_meta (account_id, updated_at_ms) VALUES (200, \(now - 120 * day));")
+
+        try await db.upsertUserCollection(
+            UserCollectionRecord(accountId: 300, subjectId: 4, subjectType: 2, type: 3, updatedAtMillis: now)
+        )
+        try await db.executeStatement("INSERT INTO home_progress_meta VALUES (300, \(now - 120 * day));")
+
+        // 升级前只有旧服务端时间、没有本机活动依据时仍视为未知。
+        try await db.upsertUserCollection(
+            UserCollectionRecord(accountId: 400, subjectId: 5, subjectType: 2, type: 3, updatedAtMillis: day)
+        )
 
         // 作品 1 的阵容子模块（viewerId = 100）虽然超过 30 天仍受收藏保护；RECS 超过 30 天应淘汰
         try await db.writeSubjectSection(subjectId: 1, section: .characters, viewerId: 100, json: "[]", nowMillis: now - 40 * day)
@@ -172,6 +234,10 @@ final class PreferencesEvictionStatsAndCoordinatorsTests: XCTestCase {
         XCTAssertNil(s3)
         let oldAccountCols = try await db.userCollections(accountId: 200, subjectIds: [2])
         XCTAssertTrue(oldAccountCols.isEmpty)
+        let recent = try await db.userCollection(accountId: 300, subjectId: 4)
+        XCTAssertNotNil(recent)
+        let unknown = try await db.userCollection(accountId: 400, subjectId: 5)
+        XCTAssertNotNil(unknown)
 
         // 作品 1 收藏阵容 CHARACTERS 受保护，RECS 已淘汰
         let keptLineup = try await db.subjectSection(subjectId: 1, section: .characters, viewerId: 100)

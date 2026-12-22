@@ -86,11 +86,11 @@ final class GroupTopicComposerModel {
             await persistToAwait?.value
             guard let self, !Task.isCancelled else { return }
             guard let owner = await self.bindDraftOwnerIfNeeded() else { return }
-            let loaded: ComposerDraft? = (try? await self.container.draftRepository.loadPostDraft(
+            guard case .success(let loaded) = try? await self.container.draftRepository.loadPostDraft(
                 owner: owner,
                 kind: .groupTopic,
                 key: groupName
-            ).valueOrNil) ?? nil
+            ) else { return }
             guard !Task.isCancelled,
                   gen == self.draftGeneration,
                   owner.session.sessionState == self.container.sessionState else {
@@ -519,11 +519,11 @@ final class GroupTopicComposerModel {
             await persistToAwait?.value
             guard let self, !Task.isCancelled else { return }
             guard let owner = await self.bindDraftOwnerIfNeeded() else { return }
-            let loaded: ComposerDraft? = (try? await self.container.draftRepository.loadPostDraft(
+            guard let result = try? await self.container.draftRepository.loadPostDraft(
                 owner: owner,
                 kind: .groupTopic,
                 key: groupName
-            ).valueOrNil) ?? nil
+            ) else { return }
             guard !Task.isCancelled,
                   gen == self.draftGeneration,
                   expectedComposerGen == self.composerGeneration,
@@ -531,14 +531,25 @@ final class GroupTopicComposerModel {
                   owner.session.sessionState == self.container.sessionState else {
                 return
             }
-            if !self.draftGate.canPersistCurrent {
+            let failure = self.draftGate.restore(result) { loaded in
                 self.title = loaded?.title ?? ""
                 self.text = loaded?.text ?? ""
                 let hasAny = !self.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || !self.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 self.hasSavedDraft = hasAny
-                self.draftGate.markRestored()
                 self.editingSession = owner.session.sessionState
+            }
+            if let failure {
+                self.container.failureNotices.post(failure: failure) { [weak self] in
+                    guard let self,
+                          self.isPresented,
+                          self.composerGeneration == expectedComposerGen,
+                          self.selectedGroupName == groupName,
+                          self.draftGeneration == gen,
+                          self.container.sessionState == owner.session.sessionState,
+                          !self.draftGate.canPersistCurrent else { return }
+                    self.restoreDraft(for: groupName, expectedComposerGen: expectedComposerGen)
+                }
             }
         }
     }

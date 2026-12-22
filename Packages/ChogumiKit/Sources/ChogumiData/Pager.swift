@@ -136,10 +136,12 @@ public final class Pager<RawItem: Sendable, ShownItem: Sendable> {
             reloadState = nil
             generation += 1
             replaceFetched(with: back.fetched)
-            write { $0 = back.list }
+            var restored = back.list
+            restored.items = present(fetched)
+            write { $0 = restored }
             return
         }
-        restart(keepItems: keepItems, firstShow: true)
+        restart(firstShow: true)
     }
 
     /// 作废在途请求并清空当前展示列表（仍记住离开的已落定条件）。
@@ -156,7 +158,11 @@ public final class Pager<RawItem: Sendable, ShownItem: Sendable> {
 
     /// 清空已展示条目（`keepItems: true` 时新结果到手前保留旧条目防高度跳动）并重取首屏。
     public func refresh(keepItems: Bool = false) {
-        restart(keepItems: keepItems, firstShow: false)
+        if keepItems {
+            reload(showIndicator: false)
+        } else {
+            restart(firstShow: false)
+        }
     }
 
     /// 同一账号取得新凭据后仅重试在途（或因该换代失败）的请求，保留已落定的列表与游标。
@@ -198,8 +204,8 @@ public final class Pager<RawItem: Sendable, ShownItem: Sendable> {
         onFailure: (@MainActor (Failure) -> Void)? = nil
     ) {
         let current = read()
-        if current.isLoading || current.items.isEmpty {
-            refresh()
+        if current.isLoading || (fetched.isEmpty && current.nextOffset == nil) {
+            restart(firstShow: false)
             return
         }
         generation += 1
@@ -208,9 +214,7 @@ public final class Pager<RawItem: Sendable, ShownItem: Sendable> {
         let state = ReloadState(generation: gen, onFailure: onFailure)
         reloadState = state
         write { list in
-            if showIndicator {
-                list.isRefreshing = true
-            }
+            list.isRefreshing = showIndicator
             list.isLoadingMore = false
             list.loadMoreError = nil
         }
@@ -275,23 +279,13 @@ public final class Pager<RawItem: Sendable, ShownItem: Sendable> {
         remembered.setValue(Remembered(list: settled, fetched: fetched), forKey: key)
     }
 
-    private func restart(keepItems: Bool, firstShow: Bool) {
+    private func restart(firstShow: Bool) {
         generation += 1
         let gen = generation
         activeTask?.cancel()
         reloadState = nil
         replaceFetched(with: [])
-        write { list in
-            if keepItems && !list.items.isEmpty {
-                list.nextOffset = nil
-                list.isLoadingMore = false
-                list.loadMoreError = nil
-                list.error = nil
-                list.isRefreshing = false
-            } else {
-                list = PagedList<ShownItem>(isLoading: true)
-            }
-        }
+        write { $0 = PagedList<ShownItem>(isLoading: true) }
         activeTask = Task { [weak self] in
             guard let self else { return }
             _ = await self.load(offset: 0, generation: gen, firstShow: firstShow)

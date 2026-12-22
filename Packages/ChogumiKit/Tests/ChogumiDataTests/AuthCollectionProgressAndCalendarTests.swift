@@ -760,6 +760,60 @@ final class AuthCollectionProgressAndCalendarTests: XCTestCase {
         XCTAssertEqual(requestCountAfter, requestCountBefore)
     }
 
+    func testMalformedCollectionPagesPreserveBothPartitions() async throws {
+        let backend = InMemoryTokenStorageBackend(
+            initial: StoredTokenSnapshot(generation: 1, accessToken: "tok", userId: 7, username: "self_user")
+        )
+        let tokenStore = TokenStore(backend: backend)
+        let db = try CacheDatabase(location: .inMemory)
+        let transport = DataStubTransport()
+        let clock = MutableClock(1_000_000)
+        let apiClient = APIClient(transport: transport, userAgent: "Chogumi/test")
+        let store = CollectionStore(
+            collectionAPI: CollectionAPI(client: apiClient),
+            subjectAPI: SubjectAPI(client: apiClient),
+            database: db,
+            tokenStore: tokenStore,
+            clock: clock,
+            webSessions: WebSessionRepository(
+                tokenStore: tokenStore,
+                cipher: PlainTestCipher(),
+                api: WebSessionAPI(transport: transport)
+            )
+        )
+
+        let watch = WatchStateStore(collectionAPI: CollectionAPI(client: apiClient), database: db, tokenStore: tokenStore)
+        let domain = try XCTUnwrap(SubjectType.contentDomains.first)
+        try await db.upsertUserCollection(UserCollectionRecord(accountId: 7, subjectId: 42, subjectType: domain.rawValue, type: 3))
+        try await db.replaceEpisodeWatchStates(accountId: 7, subjectId: 42, records: [
+            EpisodeWatchStateRecord(accountId: 7, subjectId: 42, episodeId: 101, status: 2, updatedAtMillis: 100)
+        ])
+        for body in ["{}", #"{"total":0}"#, #"{"data":[]}"#, #"{"total":1,"data":null}"#, #"{"total":-1,"data":[]}"#] {
+            await transport.enqueue(statusCode: 200, body: body)
+            let states = try await watch.refreshEpisodeWatchStates(subjectId: 42)
+            XCTAssertEqual(states, .failed(.badResponse))
+            await transport.enqueue(statusCode: 200, body: body)
+            let synced = try await store.syncAllUserCollections(force: true)
+            assertOutcomeFailed(synced, expected: .badResponse)
+        }
+        // 过滤造成首屏为空，第二页损坏时也不能提交前半份快照。
+        await transport.enqueue(statusCode: 200, body: #"{"total":51,"data":[]}"#)
+        await transport.enqueue(statusCode: 200, body: #"{"total":51}"#)
+        let partial = try await store.syncAllUserCollections(force: true)
+        assertOutcomeFailed(partial, expected: .badResponse)
+        let complete = await store.hasCompletedFullSync()
+        XCTAssertFalse(complete)
+        let collection = try await db.userCollection(accountId: 7, subjectId: 42)
+        let rows = try await db.episodeWatchStates(accountId: 7, subjectId: 42)
+        XCTAssertEqual(collection?.type, 3)
+        XCTAssertEqual(rows.map(\.episodeId), [101])
+
+        await transport.enqueue(statusCode: 200, body: #"{"total":3,"data":[]}"#)
+        let page = try await CollectionAPI(client: apiClient).getUserCollections(username: "u", subjectType: 2)
+        XCTAssertEqual(page.total, 3)
+        XCTAssertTrue(page.data.isEmpty)
+    }
+
     func testSyncAllUserCollectionsMarksCompletenessRespectsTTLAndLeavesIncompleteOnFailure() async throws {
         let backend = InMemoryTokenStorageBackend(
             initial: StoredTokenSnapshot(generation: 1, accessToken: "tok", userId: 7, username: "self_user")

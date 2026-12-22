@@ -228,6 +228,10 @@ public actor CacheDatabase {
         );
         CREATE INDEX IF NOT EXISTS idx_home_progress_account_updated
             ON home_progress(account_id, updated_at_ms DESC);
+        CREATE TABLE IF NOT EXISTS account_progress_activity (
+            account_id INTEGER PRIMARY KEY,
+            updated_at_ms INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS home_progress_meta (
             account_id INTEGER PRIMARY KEY,
             updated_at_ms INTEGER NOT NULL DEFAULT 0
