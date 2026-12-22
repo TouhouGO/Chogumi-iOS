@@ -11,6 +11,7 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
     public var showPublicRatings: Bool
     public var showCoverScores: Bool
     public var showFriendMarks: Bool
+    public var showDollars: Bool
     public var toWatchLimit: Int
     public var readingTextSize: ReadingTextSize
     public var progressDefaultType: SubjectType?
@@ -33,6 +34,7 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
         showPublicRatings: Bool = true,
         showCoverScores: Bool = true,
         showFriendMarks: Bool = true,
+        showDollars: Bool = false,
         toWatchLimit: Int = ToWatchLimit.default,
         readingTextSize: ReadingTextSize = ReadingTextSize.default,
         progressDefaultType: SubjectType? = .anime,
@@ -54,6 +56,7 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
         self.showPublicRatings = showPublicRatings
         self.showCoverScores = showCoverScores
         self.showFriendMarks = showFriendMarks
+        self.showDollars = showDollars
         self.toWatchLimit = ToWatchLimit.coerceOr(toWatchLimit)
         self.readingTextSize = readingTextSize
         self.progressDefaultType = progressDefaultType.flatMap { SubjectType.contentDomains.contains($0) ? $0 : nil }
@@ -75,7 +78,8 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
             mode: experienceMode,
             showPublicRatings: showPublicRatings,
             showCoverScores: showCoverScores,
-            showFriendMarks: showFriendMarks
+            showFriendMarks: showFriendMarks,
+            showDollars: showDollars
         )
     }
 
@@ -86,6 +90,7 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
         case showPublicRatings
         case showCoverScores
         case showFriendMarks
+        case showDollars
         case toWatchLimit
         case readingTextSize
         case progressDefaultType
@@ -114,6 +119,7 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
         self.showPublicRatings = (try? container.decodeIfPresent(Bool.self, forKey: .showPublicRatings)) ?? true
         self.showCoverScores = (try? container.decodeIfPresent(Bool.self, forKey: .showCoverScores)) ?? true
         self.showFriendMarks = (try? container.decodeIfPresent(Bool.self, forKey: .showFriendMarks)) ?? true
+        self.showDollars = (try? container.decodeIfPresent(Bool.self, forKey: .showDollars)) ?? false
         let rawLimit = try? container.decodeIfPresent(Int.self, forKey: .toWatchLimit)
         self.toWatchLimit = ToWatchLimit.coerceOr(rawLimit)
         self.readingTextSize = (try? container.decodeIfPresent(String.self, forKey: .readingTextSize))
@@ -162,6 +168,7 @@ public struct AppPreferencesSnapshot: Codable, Sendable, Equatable {
         try container.encode(showPublicRatings, forKey: .showPublicRatings)
         try container.encode(showCoverScores, forKey: .showCoverScores)
         try container.encode(showFriendMarks, forKey: .showFriendMarks)
+        try container.encode(showDollars, forKey: .showDollars)
         try container.encode(toWatchLimit, forKey: .toWatchLimit)
         try container.encode(readingTextSize, forKey: .readingTextSize)
         if let progressDefaultType, SubjectType.contentDomains.contains(progressDefaultType) {
@@ -423,6 +430,10 @@ public final class PreferencesRepository: CommunityFeatureGate, Sendable {
 
     public func setShowFriendMarks(_ value: Bool) async throws {
         _ = try await store.update { $0.showFriendMarks = value }
+    }
+
+    public func setShowDollars(_ value: Bool) async throws {
+        _ = try await store.update { $0.showDollars = value }
     }
 
     public func setToWatchLimit(_ value: Int) async throws {

@@ -87,9 +87,10 @@ struct DollarsScreen: View {
                     messages: history.messages, sent: model.sent,
                     textSize: container.preferences?.readingTextSize ?? .standard,
                     navigation: navigation, nowMillis: appTime?.nowMillis ?? container.appTime.nowMillis
-                ) { name in
+                ) { message in
                     guard !model.isSending else { return }
-                    model.text += "@\(name) "
+                    smileys = false
+                    model.text = message.appendingMention(to: model.text)
                     focused = true
                 }
             }
@@ -119,7 +120,7 @@ private struct DollarsStream: View {
     let textSize: ReadingTextSize
     let navigation: MessagesNavigationActions
     let nowMillis: Int64
-    let mention: (String) -> Void
+    let mention: (DollarsMessage) -> Void
     @State private var atBottom = true
 
     var body: some View {
@@ -157,16 +158,11 @@ private struct DollarsStream: View {
             if message.mine {
                 Spacer(minLength: ChogumiSpacing.xxl)
             } else {
-                Button {
-                    mention(message.name)
-                } label: {
-                    MonoCircularAvatarView(
-                        rawURL: message.avatar, name: message.name, seed: message.uid,
-                        size: InboxLayoutMetrics.pmBubbleAvatarSize, quality: .auto
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(Text(verbatim: "提及 \(message.name)"))
+                DollarsAuthorAvatar(
+                    message: message,
+                    openProfile: { navigation.onOpenUser(message.userKey) },
+                    insertMention: { mention(message) }
+                )
             }
 
             VStack(alignment: message.mine ? .trailing : .leading, spacing: ChogumiSpacing.xxs) {
@@ -191,5 +187,37 @@ private struct DollarsStream: View {
             }
             if !message.mine { Spacer(minLength: 0) }
         }
+    }
+}
+
+private struct DollarsAuthorAvatar: View {
+    let message: DollarsMessage
+    let openProfile: () -> Void
+    let insertMention: () -> Void
+    @State private var lastLongPressNanos: UInt64 = 0
+
+    var body: some View {
+        Button {
+            guard !ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress(
+                lastLongPressNanos: lastLongPressNanos, nowNanos: CommitClock.nowNanos()
+            ) else { return }
+            openProfile()
+        } label: {
+            MonoCircularAvatarView(
+                rawURL: message.avatar, name: message.name, seed: message.uid,
+                size: InboxLayoutMetrics.pmBubbleAvatarSize, quality: .auto
+            )
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .chogumiScrollSafeLongPress(
+            onBegan: { _ in
+                lastLongPressNanos = CommitClock.nowNanos()
+                insertMention()
+            },
+            onEnded: { lastLongPressNanos = CommitClock.nowNanos() }
+        )
+        .accessibilityLabel(Text(verbatim: "查看 \(message.name) 的主页"))
+        .accessibilityAction(named: Text(verbatim: "提及 \(message.name)")) { insertMention() }
     }
 }

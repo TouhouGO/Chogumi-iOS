@@ -11,7 +11,7 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
     def test_dollars_is_one_authenticated_community_shortcut(self) -> None:
         source = """
         private var quickMenuItems: [SidebarMenuItem] {
-            [
+            let all = [
                 SidebarMenuItem(id: "friendsFeed", title: "好友动态"
                 ),
                 SidebarMenuItem(id: "dollars", title: "Dollars", destination: .dollars,
@@ -20,6 +20,12 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
                 SidebarMenuItem(id: "fullSchedule", title: "每日放送"
                 )
             ]
+            return all.filter { item in
+                if case .push(let destination) = item.action {
+                    return destination.isAvailable(in: container.resolvedFeatures)
+                }
+                return true
+            }
         }
         """
 
@@ -32,9 +38,25 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
         self.assertTrue(violations(source.replace("requiresCommunity: true", "requiresCommunity: false")))
         self.assertTrue(violations(source.replace("friendsFeed", "other")))
         self.assertTrue(violations(source + source))
+        self.assertTrue(violations(source.replace("destination.isAvailable(in: container.resolvedFeatures)", "true")))
         bad = check_file_content("Chogumi/Features/Messages/DollarsScreen.swift", "struct DollarsScreen {}")
         for token in ("ChatBubble(", "ChatComposerRow(", "所有人可见", "scenePhase == .active", "loginGate.run"):
             self.assertTrue(any(token in hit for hit in bad), bad)
+
+    def test_dollars_requires_profile_long_press_and_settings(self) -> None:
+        screen = "Chogumi/Features/Messages/DollarsScreen.swift"
+        settings = "Chogumi/Features/Settings/SettingsRatingsCommunityView.swift"
+        router = "Chogumi/Navigation/AppRouter.swift"
+        for file, token in (
+            (screen, "insertMention: { mention(message) }"),
+            (screen, "ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress("),
+            (screen, "navigation.onOpenUser(message.userKey)"),
+            (settings, "container.selectShowDollars(nextValue)"),
+            (router, "if case .dollars = self { return features.dollars }"),
+        ):
+            with self.subTest(file=file, token=token):
+                self.assertTrue(any(token in e for e in check_file_content(file, "// " + token)))
+                self.assertFalse(any(token in e for e in check_file_content(file, token)))
 
     def test_message_routes_keep_the_tab_and_writes_capture_the_tap_session(self) -> None:
         registry = "Chogumi/Navigation/AppDestinationRegistry.swift"

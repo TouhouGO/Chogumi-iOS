@@ -54,6 +54,14 @@ struct SettingsRatingsCommunityView: View {
                         )
                 }
                 .disabled(!features.community)
+
+                Toggle(isOn: showDollarsBinding(snapshot: snapshot, enabled: features.community)) {
+                    Text(verbatim: "显示 Dollars")
+                        .foregroundStyle(
+                            features.community ? ChogumiColors.inkPrimary : ChogumiColors.inkTertiary
+                        )
+                }
+                .disabled(!features.community)
             } header: {
                 Text(verbatim: "社区")
             }
@@ -108,6 +116,19 @@ struct SettingsRatingsCommunityView: View {
             set: { nextValue in
                 guard enabled, nextValue != snapshot.showFriendMarks else { return }
                 container.selectShowFriendMarks(nextValue)
+            }
+        )
+    }
+
+    private func showDollarsBinding(
+        snapshot: AppPreferencesSnapshot,
+        enabled: Bool
+    ) -> Binding<Bool> {
+        Binding(
+            get: { snapshot.features.dollars },
+            set: { nextValue in
+                guard enabled, nextValue != snapshot.showDollars else { return }
+                container.selectShowDollars(nextValue)
             }
         )
     }

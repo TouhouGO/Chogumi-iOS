@@ -120,7 +120,21 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("ChogumiColors.onAccent", "ChatBubble outgoing bubbles must render high-contrast onAccent foreground and links"),
         ("PmBubbleCornerRadii.resolve(", "ChatBubble must compute grouped continuous bubble corners via PmBubbleCornerRadii"),
     ],
+    "Chogumi/Features/Settings/SettingsRatingsCommunityView.swift": [
+        ('Text(verbatim: "显示 Dollars")', "Dollars must remain an opt-in in ratings and community"),
+        ("snapshot.features.dollars", "The switch follows the effective community setting"),
+        ("container.selectShowDollars(nextValue)", "Save the choice through the settings coordinator"),
+    ],
+    "Chogumi/Navigation/AppRouter.swift": [
+        ("if case .dollars = self { return features.dollars }", "Dollars requires the dedicated opt-in"),
+        ("guard destination.isAvailable(in: features)", "Do not restore a disabled chat through navigation"),
+    ],
     "Chogumi/Features/Messages/DollarsScreen.swift": [
+        ("navigation.onOpenUser(message.userKey)", "Open the author profile by UID"),
+        ("ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress(", "A long press must not also open the profile"),
+        (".chogumiScrollSafeLongPress(", "Use the shared scroll-safe long press for mentions"),
+        ("insertMention: { mention(message) }", "Long press inserts a mention"),
+        (".accessibilityAction(named:", "Expose the mention action to VoiceOver"),
         ("ChatBubble(", "Dollars uses the shared BBCode bubble"),
         ("ChatComposerRow(", "Dollars uses the shared chat input"),
         ('MetaText(["公共聊天室", "所有人可见"]', "Public visibility must be explicit before sending"),
@@ -212,6 +226,7 @@ def _check_dollars_placement(rel: str, source: str) -> list[str]:
         names.count("dollars") != 1
         or names[names.index("dollars") - 1 : names.index("dollars") + 2] != ["friendsFeed", "dollars", "fullSchedule"]
         or source.count("destination: .dollars") != 1
+        or "destination.isAvailable(in: container.resolvedFeatures)" not in block
         or not all(token in entry for token in (
             'title: "Dollars"', "destination: .dollars", "requiresAuth: true", "requiresCommunity: true"
         ))

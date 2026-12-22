@@ -305,6 +305,12 @@ nonisolated enum AppRouteDestination: Hashable, Sendable {
         }
     }
 
+    /// 侧栏与返回栈共用同一访问条件，避免关闭入口后从旧页面恢复轮询。
+    func isAvailable(in features: AppFeatures) -> Bool {
+        if case .dollars = self { return features.dollars }
+        return features.community || !requiresCommunity
+    }
+
     /// 是否属于社区功能路由；在专注模式（`AppFeatures.community == false`）下不可进入且会被清理。
     var requiresCommunity: Bool {
         switch self {
@@ -559,7 +565,7 @@ final class AppRouter {
         Binding(
             get: { self.paths[tab] ?? [] },
             set: { newValue in
-                let sanitized = self.features.community ? newValue : newValue.filter { !$0.requiresCommunity }
+                let sanitized = newValue.filter { $0.isAvailable(in: self.features) }
                 if sanitized != (self.paths[tab] ?? []) {
                     self.hasUserInteractedDuringLaunch = true
                     if self.pendingRePushTab == tab {
@@ -627,7 +633,15 @@ final class AppRouter {
     /// 若用户正在社区标签（如圈子）内推入的独立设置页中开启专注模式，经 `SettingsNavigationStackPolicy` 平滑迁移当前设置子栈至回退标签，避免把用户踢出设置页。
     func applyFeatures(_ features: AppFeatures) {
         self.features = features
-        guard !features.community else { return }
+        if features.community {
+            if !features.dollars {
+                for tab in AppTab.allCases {
+                    guard let stack = paths[tab], stack.contains(.dollars) else { continue }
+                    paths[tab] = stack.filter { $0.isAvailable(in: features) }
+                }
+            }
+            return
+        }
         cancelPendingRePush()
 
         let activeTabWasCommunity = selectedTab.descriptor.requiresCommunity
@@ -866,7 +880,7 @@ final class AppRouter {
 
     /// 向指定（默认当前）标签导航栈推入新页面，专注模式下自动屏蔽社区路由。
     func push(_ destination: AppRouteDestination, on tab: AppTab? = nil) {
-        guard features.community || !destination.requiresCommunity else { return }
+        guard destination.isAvailable(in: features) else { return }
         let targetTab = tab ?? selectedTab
         guard features.community || !targetTab.descriptor.requiresCommunity else { return }
         let isCrossStack = activeSearchContext != nil || isSidebarOpen || targetTab != selectedTab
@@ -916,7 +930,7 @@ final class AppRouter {
     /// 推入作品详情页：收起搜索浮层与个人侧栏；同栈离散卡片入口自动绑定连续缩放源，跨栈或行内入口走原生 120Hz 侧推。
     func openSubject(id: Int, fromRootOf rootTab: AppTab? = nil) {
         let destination: AppRouteDestination = .subject(id: id)
-        guard features.community || !destination.requiresCommunity else { return }
+        guard destination.isAvailable(in: features) else { return }
         let isCrossStack = activeSearchContext != nil || isSidebarOpen
         hasUserInteractedDuringLaunch = true
         activeSearchContext = nil
@@ -936,7 +950,7 @@ final class AppRouter {
             id: id,
             sourceSubjectId: type == .character ? sourceSubjectId : nil
         )
-        guard features.community || !destination.requiresCommunity else { return }
+        guard destination.isAvailable(in: features) else { return }
         let isCrossStack = activeSearchContext != nil || isSidebarOpen
         hasUserInteractedDuringLaunch = true
         activeSearchContext = nil
@@ -951,7 +965,7 @@ final class AppRouter {
     /// 调度站内强类型 `InAppRoute`：收起侧栏/搜索浮层并推入当前选中标签返回栈。
     func openInAppRoute(_ route: InAppRoute) {
         let destination = AppRouteDestination(inAppRoute: route)
-        guard features.community || !destination.requiresCommunity else { return }
+        guard destination.isAvailable(in: features) else { return }
         let isCrossStack = activeSearchContext != nil || isSidebarOpen
         hasUserInteractedDuringLaunch = true
         activeSearchContext = nil

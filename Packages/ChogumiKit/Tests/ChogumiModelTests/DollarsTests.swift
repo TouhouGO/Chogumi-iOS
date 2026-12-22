@@ -6,6 +6,14 @@ final class DollarsTests: XCTestCase {
         DollarsMessage(id: "reused", uid: mine ? 42 : 7, nickname: "昵称", avatar: nil, timestamp: stamp, body: body, mine: mine)
     }
 
+    func testAvatarUsesUIDForProfileAndNicknameForMentions() {
+        let author = message("你好", at: 10, mine: false)
+        XCTAssertEqual(author.userKey, "7")
+        XCTAssertEqual(author.appendingMention(to: ""), "@昵称 ")
+        XCTAssertEqual(author.appendingMention(to: "你好"), "你好 @昵称 ")
+        XCTAssertEqual(author.appendingMention(to: "你好\n"), "你好\n@昵称 ")
+    }
+
     func testSameSecondOverlapAndConfirmation() {
         let old = message("旧", at: 100)
         let previous = DollarsHistory().merging([old])

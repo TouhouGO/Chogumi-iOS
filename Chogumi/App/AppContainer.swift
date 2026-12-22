@@ -1034,6 +1034,21 @@ final class AppContainer {
         )
     }
 
+    func selectShowDollars(_ value: Bool) {
+        preferencesMutationCoordinator.submit(
+            currentSnapshot: preferences,
+            optimistic: { snapshot in
+                guard snapshot.showDollars != value else { return false }
+                snapshot.showDollars = value
+                return true
+            },
+            persist: { try await $0.setShowDollars(value) },
+            retry: { [weak self] in
+                self?.selectShowDollars(value)
+            }
+        )
+    }
+
     /// 同步乐观更新正文与楼层阅读字号档位，并串行落盘；失败时自动回滚并经全局唯一失败通道提示。
     func selectReadingTextSize(_ size: ReadingTextSize) {
         preferencesMutationCoordinator.submit(

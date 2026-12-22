@@ -5,6 +5,27 @@ import Testing
 
 struct PreferencesThemePresetTests {
     @Test
+    func dollarsOptInSurvivesPreferencesRoundTrip() async throws {
+        let legacy = try JSONDecoder().decode(AppPreferencesSnapshot.self, from: Data("{}".utf8))
+        #expect(!legacy.showDollars)
+        #expect(!legacy.features.dollars)
+        let tempDir = FileManager.default.temporaryDirectory.appending(path: "Dollars-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let fileURL = tempDir.appending(path: "prefs.json")
+        let repo = PreferencesRepository(backend: FilePreferencesStorageBackend(fileURL: fileURL))
+        try await repo.setShowDollars(true)
+        let restarted = PreferencesRepository(backend: FilePreferencesStorageBackend(fileURL: fileURL))
+        #expect(try await restarted.snapshot().features.dollars)
+        try await restarted.setExperienceMode(.focus)
+        let focused = try await restarted.snapshot()
+        #expect(focused.showDollars && !focused.features.dollars)
+        try await restarted.setExperienceMode(.full)
+        #expect(try await restarted.snapshot().features.dollars)
+        try await restarted.setShowDollars(false)
+        #expect(try await !restarted.snapshot().features.dollars)
+    }
+
+    @Test
     func legacySnapshotWithoutThemePresetAndUnknownPresetFallBackToCobalt() throws {
         let legacyJSON = """
         {
