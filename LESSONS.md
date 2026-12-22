@@ -496,7 +496,8 @@ Chogumi iOS 的代码由 agent 写、审、合。每批合入之后复盘一次�
 > **所有挂载于 `NavigationStack` 内的根滚动视图（`ScrollView` 与 `List`）必须显式声明 `.scrollEdgeEffectStyle(.soft, for: .top)`，自定义顶栏居中标题与跳转胶囊文字统一采用 `ChogumiTypography.navigationTitle`，且阅读页正文字号归位 `⋯` 菜单、关联条目采用无框细发丝社论行、单集讨论一律推入独立二级页。** iOS 26 滚动顶边默认走 `.automatic`，当顶栏存在裸文字标题或较多操作控件时会自动切回带平直切边线的 `.hard` 硬边磨砂玻璃条而非渐进羽化出血；而在 `ToolbarItem(placement: .principal)` 临时套用 `badge` 小字阶（`12pt`）或给自带水平内边距的 `ChogumiCommentFloorDivider` 再次叠加外层水平内边距，都会造成顶栏文字偏小与细发丝线双倍缩进。
 > - 出事：#34 合入后实测日志、话题、目录与单集讨论顶栏均出现硬边磨砂切线（漏写 `.scrollEdgeEffectStyle(.soft, for: .top)`），话题顶栏所属作品跳转文字使用 `badge` 过小，日志顶栏外置 `Aa` 挤宽右侧胶囊且正文上方关联作品采用白底小卡片显突兀，单集讨论仍以半屏抽屉弹出
 > - 修好：为全量阅读页与作品详情二级纵深页补齐 `.scrollEdgeEffectStyle(.soft, for: .top)`；在 `ChogumiTypography` 新增 `navigationTitle` 唯一顶栏字阶常数并统一收口 `TopicScreen` / `IndexScreen` / `SubjectDetailScreen` / `MonoScreen`；日志页移除外置 `Aa`、将 `正文字号` 子菜单收进 `⋯` 并将关联作品改为上下细发丝分隔的无框社论行；作品详情与全量章节长按单集改为直推 `EpisodeDiscussionScreen` 并移除 `EpisodeDiscussionSheet`；同步在 `tools/guards/check_reader_suite.py` 与 `ReaderPresentationTests.swift` 锁死上述契约
-> - Seen 1×（2026-11-28）
+> - 复发：Dollars 的主消息列表漏掉顶部软边，实机与模拟器均能看到标题下的横向切线。补齐与短信会话相同的 `.soft`，在消息门禁覆盖缺失、硬边和错误方向。
+> - Seen 2×（2026-11-28，2026-12-22）
 
 > **收藏五态状态机语义图标与色彩必须从具体展示组件（如 `ChogumiCoverCollectionOrb`）中解耦为独立共享原语（`ChogumiCollectionStatusSymbol` / `ChogumiCollectionStatusIcon`），供封面圆标、详情页底部拇指坞与收藏编辑弹窗状态选择器统一复用，严禁各组件硬编码单态 `"checkmark"` 或退回纯文字分段。** 把五态符号映射绑死在 `22pt` 海报圆标里会让后续业务控件各自硬编码固定勾号或省去图标，割裂用户对 `想看 / 在看 / 看过 / 搁置 / 抛弃` 五态状态机的跨页面视觉一致性；同时分段滑块使用 `.matchedGeometryEffect` 时必须对 `accessibilityReduceMotion` 显式分支以防缩时位移动画。
 > - 出事：实测作品详情页底部收藏胶囊对所有已收藏状态（含「在看」）一律渲染绿色 `"checkmark"`，展开后的 `CollectionEditSheet` 顶部五态选择条仅有纯文字未展示对应状态机图标

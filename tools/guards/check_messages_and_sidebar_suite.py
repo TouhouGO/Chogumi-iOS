@@ -132,6 +132,7 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
     "Chogumi/Features/Messages/DollarsScreen.swift": [
         ("navigation.onOpenUser(message.userKey)", "Open the author profile by UID"),
         (".defaultScrollAnchor(atBottom ? .bottom : nil, for: .sizeChanges)", "Follow keyboard resizing only at the end of the chat"),
+        (".scrollEdgeEffectStyle(.soft, for: .top)", "Dollars messages must fade under the navigation bar"),
         ("ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress(", "A long press must not also open the profile"),
         (".chogumiScrollSafeLongPress(", "Use the shared scroll-safe long press for mentions"),
         ("insertMention: { mention(message) }", "Long press inserts a mention"),

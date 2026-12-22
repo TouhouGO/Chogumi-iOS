@@ -43,6 +43,14 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
         for token in ("ChatBubble(", "ChatComposerRow(", "所有人可见", "scenePhase == .active", "loginGate.run"):
             self.assertTrue(any(token in hit for hit in bad), bad)
 
+    def test_dollars_stream_requires_soft_top_edge(self) -> None:
+        path = "Chogumi/Features/Messages/DollarsScreen.swift"
+        soft = ".scrollEdgeEffectStyle(.soft, for: .top)"
+        for edge in ("", ".scrollEdgeEffectStyle(.hard, for: .top)", ".scrollEdgeEffectStyle(.soft, for: .bottom)", "// " + soft, soft):
+            with self.subTest(edge=edge):
+                errors = check_file_content(path, "ScrollView { messages }\n" + edge)
+                self.assertEqual(any(soft in error for error in errors), edge != soft)
+
     def test_dollars_requires_profile_long_press_and_settings(self) -> None:
         screen = "Chogumi/Features/Messages/DollarsScreen.swift"
         settings = "Chogumi/Features/Settings/SettingsRatingsCommunityView.swift"
