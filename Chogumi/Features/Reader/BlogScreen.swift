@@ -25,7 +25,7 @@ struct BlogScreen: View {
     @State private var titleTuck = ChogumiScrollTuckModel()
     @State private var mastheadCollapseThreshold: CGFloat = ReaderLayoutMetrics.indexMastheadCollapseThreshold
     @State private var lastScrollOffsetY: CGFloat = 0
-    @State private var readingProgress: Double = 0
+    @State private var readingProgress = BlogReadingProgress()
     @State private var floorAnchorController = ReaderFloorAnchorController()
     @Namespace private var replyDockNamespace
 
@@ -252,10 +252,7 @@ struct BlogScreen: View {
                 )
             } action: { previousMetrics, nextMetrics in
                 lastScrollOffsetY = nextMetrics.offsetY
-                let nextProgress = nextMetrics.readingProgress
-                if abs(nextProgress - readingProgress) >= 0.005 || nextProgress == 0 || nextProgress == 1 {
-                    readingProgress = nextProgress
-                }
+                readingProgress.update(nextMetrics.readingProgress)
                 titleTuck.update(
                     progress: ChogumiScrollTuckTitleMetrics.progress(
                         scrollOffsetY: nextMetrics.offsetY,
@@ -271,7 +268,7 @@ struct BlogScreen: View {
                 }
             }
             .overlay(alignment: .top) {
-                readingProgressRail
+                BlogReadingProgressRail(progress: readingProgress)
             }
             .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollEdgeEffectHidden(true, for: .bottom)
@@ -331,20 +328,6 @@ struct BlogScreen: View {
                 model.cancelTurnstile()
             }
         )
-    }
-
-    private var readingProgressRail: some View {
-        GeometryReader { proxy in
-            Rectangle()
-                .fill(ChogumiColors.accent)
-                .frame(
-                    width: max(0, proxy.size.width * readingProgress),
-                    height: ReaderLayoutMetrics.readingProgressRailHeight
-                )
-        }
-        .frame(height: ReaderLayoutMetrics.readingProgressRailHeight)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     // MARK: - 社论抬头与关联作品书签
