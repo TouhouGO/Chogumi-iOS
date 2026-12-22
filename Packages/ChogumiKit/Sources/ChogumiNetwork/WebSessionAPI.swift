@@ -398,6 +398,42 @@ public final class WebSessionAPI: Sendable {
         }
     }
 
+    public func dollars(session: WebSession, since: Int64) async throws -> [DollarsRow] {
+        let request = try dollarsRequest(session: session, url: BgmWeb.dollarsUpdatesURL(since: since))
+        return try DollarsRow.parse(await dollarsResponse(request))
+    }
+
+    public func postDollars(
+        session: WebSession,
+        text: String,
+        beforeSend: @Sendable () async throws -> Void
+    ) async throws {
+        var request = try dollarsRequest(session: session, url: BgmWeb.dollarsPostURL)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        request.httpBody = formUrlEncodedBody([FormField(name: "message", value: text)])
+        try await beforeSend()
+        _ = try await dollarsResponse(request)
+    }
+
+    private func dollarsRequest(session: WebSession, url: URL) throws -> URLRequest {
+        var request = URLRequest(url: try requireBgmSite(url), cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue(NetworkConstants.webUserAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(session.cookie, forHTTPHeaderField: "Cookie")
+        request.setValue(BgmWeb.dollarsURL.absoluteString, forHTTPHeaderField: "Referer")
+        request.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        return request
+    }
+
+    private func dollarsResponse(_ request: URLRequest) async throws -> Data {
+        let (data, response) = try await transport.perform(request, followRedirects: false)
+        if (300...399).contains(response.statusCode) { throw Failure.rejected(.webLoginRequired) }
+        guard (200...299).contains(response.statusCode) else {
+            throw HTTPStatusError(statusCode: response.statusCode, body: data)
+        }
+        return data
+    }
+
     public func requireBgmSite(_ url: URL) throws -> URL {
         guard url.scheme?.lowercased() == "https",
               url.host?.lowercased() == BangumiSite.webBaseURL.host?.lowercased() else {

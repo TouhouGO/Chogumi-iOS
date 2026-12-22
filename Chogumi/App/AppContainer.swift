@@ -92,6 +92,7 @@ final class AppContainer {
     let monoRepository: MonoRepository
     let indexRepository: IndexRepository
     let notificationRepository: NotificationRepository
+    let dollarsRepository: DollarsRepository
     let pmRepository: PmRepository
     let statsLayoutRepository: StatsLayoutRepository
     let localCareerStatistics: LocalCareerStatistics
@@ -615,6 +616,7 @@ final class AppContainer {
         self.monoRepository = monoRepository
         self.indexRepository = indexRepository
         self.notificationRepository = notificationRepository
+        self.dollarsRepository = DollarsRepository(tokenStore: tokenStore, webSessions: webSessionRepository)
         self.pmRepository = pmRepository
         self.statsLayoutRepository = statsLayoutRepository
         self.localCareerStatistics = localCareerStatistics

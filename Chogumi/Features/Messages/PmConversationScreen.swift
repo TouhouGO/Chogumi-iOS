@@ -92,20 +92,7 @@ struct PmConversationScreen: View {
                         .padding(.horizontal, ChogumiSpacing.sm)
                         .padding(.vertical, ChogumiSpacing.xs)
 
-                    ChogumiSmileyPicker(
-                        height: SmileyPickerLayoutMetrics.minPanelHeight,
-                        isDisabled: model.isSending || !isSmileyPickerOpen
-                    ) { code in
-                        model.draftBody += smileyTextOf(code)
-                    }
-                    .opacity(isSmileyPickerOpen ? 1 : 0)
-                    .frame(
-                        height: isSmileyPickerOpen ? SmileyPickerLayoutMetrics.minPanelHeight : 0,
-                        alignment: .top
-                    )
-                    .clipped()
-                    .allowsHitTesting(isSmileyPickerOpen)
-                    .accessibilityHidden(!isSmileyPickerOpen)
+                    ChatSmileys(text: $model.draftBody, isSmileyPickerOpen: isSmileyPickerOpen, isSending: model.isSending)
                 }
             } else if model.isReadOnlyConversation {
                 ChogumiPmReadOnlyNoticeBar()
@@ -118,13 +105,6 @@ struct PmConversationScreen: View {
                 isComposerFocused = false
                 isSmileyPickerOpen = false
                 isExpandedComposerPresented = false
-            }
-        }
-        .onChange(of: isComposerFocused) { _, focused in
-            if focused, isSmileyPickerOpen {
-                withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)) {
-                    isSmileyPickerOpen = false
-                }
             }
         }
         .sheet(isPresented: $isExpandedComposerPresented) {
@@ -312,7 +292,7 @@ struct PmConversationScreen: View {
             Divider()
 
             Button {
-                openExternal(model.webURL)
+                navigation.openExternal(model.webURL, fallback: openURL)
             } label: {
                 SwiftUI.Label {
                     Text(verbatim: "在浏览器中打开")
@@ -338,7 +318,7 @@ struct PmConversationScreen: View {
         case .failed(let failure):
             if failure == .rejected(.webLoginRequired) {
                 WebSessionRecoveryStage(container: container) {
-                    openExternal(model.webURL)
+                    navigation.openExternal(model.webURL, fallback: openURL)
                 }
             } else {
                 PageStateScrollStage(canvasColor: ChogumiColors.canvas) {
@@ -548,11 +528,6 @@ struct PmConversationScreen: View {
         endsRun: Bool,
         maxBubbleWidth: CGFloat
     ) -> some View {
-        let radii = PmBubbleCornerRadii.resolve(mine: message.mine, startsRun: startsRun, endsRun: endsRun)
-        let bubbleShape = UnevenRoundedRectangle(
-            cornerRadii: radii.rectangleCornerRadii,
-            style: .continuous
-        )
         let timeText = endsRun
             ? ChogumiTextFormatting.relativeTimeText(
                 millis: message.sentAtMillis,
@@ -586,40 +561,11 @@ struct PmConversationScreen: View {
                     }
                 }
 
-                let maxBubbleContentWidth = max(
-                    1,
-                    maxBubbleWidth - InboxLayoutMetrics.pmBubbleHorizontalPadding * 2
+                ChatBubble(
+                    source: message.body, contentKey: "pm:\(message.id)", mine: message.mine,
+                    startsRun: startsRun, endsRun: endsRun, maxBubbleWidth: maxBubbleWidth,
+                    readingTextSize: readingTextSize, navigation: navigation
                 )
-                PmBubbleMaxWidthLayout(maxWidth: maxBubbleWidth) {
-                    BBCodeView(
-                        source: message.body,
-                        contentKey: "pm:\(message.id)",
-                        textSize: readingTextSize,
-                        readingRole: .compact,
-                        foregroundColor: message.mine ? ChogumiColors.onAccent : nil,
-                        linkColor: message.mine ? ChogumiColors.onAccent : nil,
-                        expandsToFullWidth: false,
-                        measuredWidth: maxBubbleContentWidth,
-                        onRoute: navigation.onOpenRoute,
-                        onOpenExternalURL: openExternal
-                    )
-                    .padding(.horizontal, InboxLayoutMetrics.pmBubbleHorizontalPadding)
-                    .padding(.vertical, InboxLayoutMetrics.pmBubbleVerticalPadding)
-                }
-                .background {
-                    if message.mine {
-                        bubbleShape
-                            .fill(ChogumiColors.accent)
-                    } else {
-                        bubbleShape
-                            .fill(ChogumiColors.surface)
-                            .strokeBorder(
-                                ChogumiColors.strokeSubtle,
-                                lineWidth: ChogumiControlMetrics.strokeHairlineWidth
-                            )
-                    }
-                }
-                .contentShape(bubbleShape)
                 .contextMenu {
                     if model.canCompose {
                         Button {
@@ -724,34 +670,11 @@ struct PmConversationScreen: View {
                 )
             }
 
-            HStack(alignment: .bottom, spacing: ChogumiSpacing.xs) {
-                Button(action: toggleSmileyPicker) {
-                    Image(systemName: isSmileyPickerOpen ? "keyboard" : "face.smiling")
-                        .font(ChogumiTypography.bodyReading)
-                        .foregroundStyle(isSmileyPickerOpen ? ChogumiColors.accent : ChogumiColors.inkSecondary)
-                        .frame(
-                            width: InboxLayoutMetrics.pmComposerSendOrbSize,
-                            height: InboxLayoutMetrics.pmComposerSendOrbSize
-                        )
-                        .contentShape(.circle)
-                }
-                .buttonStyle(.plain)
-                .disabled(model.isSending)
-                .accessibilityLabel(Text(verbatim: isSmileyPickerOpen ? "切换回键盘" : "打开表情面板"))
-
-                TextField(
-                    "",
-                    text: $model.draftBody,
-                    prompt: Text(verbatim: "输入站内短信…").foregroundStyle(ChogumiColors.inkTertiary),
-                    axis: .vertical
-                )
-                .font(ChogumiTypography.bodyReading)
-                .foregroundStyle(ChogumiColors.inkPrimary)
-                .lineLimit(1...5)
-                .disabled(model.isSending)
-                .focused($isComposerFocused)
-                .frame(minHeight: InboxLayoutMetrics.pmComposerFieldMinHeight)
-
+            ChatComposerRow(
+                text: $model.draftBody, isSmileyPickerOpen: $isSmileyPickerOpen, focus: $isComposerFocused,
+                prompt: "输入站内短信…", sendLabel: "发送短信", isSending: model.isSending,
+                canSend: model.canSend, send: { model.send() }
+            ) {
                 Button {
                     isComposerFocused = false
                     withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)) {
@@ -773,8 +696,6 @@ struct PmConversationScreen: View {
                 .buttonStyle(.plain)
                 .disabled(model.isSending)
                 .accessibilityLabel(Text(verbatim: "展开完整 BBCode 编辑器"))
-
-                sendOrbButton
             }
 
             if model.trimmedBodyLength >= 850 {
@@ -828,33 +749,6 @@ struct PmConversationScreen: View {
         }
     }
 
-    private var sendOrbButton: some View {
-        Button {
-            model.send()
-        } label: {
-            Group {
-                if model.isSending {
-                    ProgressView()
-                        .controlSize(.small)
-                        .tint(ChogumiColors.onAccent)
-                } else {
-                    Image(systemName: "arrow.up")
-                        .font(.system(.callout, design: .default, weight: .bold))
-                        .foregroundStyle(ChogumiColors.onAccent)
-                }
-            }
-            .frame(
-                width: InboxLayoutMetrics.pmComposerSendOrbSize,
-                height: InboxLayoutMetrics.pmComposerSendOrbSize
-            )
-            .background(ChogumiColors.accent, in: .circle)
-            .opacity(model.canSend || model.isSending ? 1.0 : 0.34)
-        }
-        .buttonStyle(.plain)
-        .disabled(!model.canSend)
-        .accessibilityLabel(Text(verbatim: "发送短信"))
-    }
-
     // MARK: - 骨架屏与辅助
 
     private var conversationSkeleton: some View {
@@ -880,33 +774,10 @@ struct PmConversationScreen: View {
         .accessibilityHidden(true)
     }
 
-    private func toggleSmileyPicker() {
-        let animation = ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)
-        if isSmileyPickerOpen {
-            withAnimation(animation) {
-                isSmileyPickerOpen = false
-            }
-            isComposerFocused = true
-        } else {
-            isComposerFocused = false
-            withAnimation(animation) {
-                isSmileyPickerOpen = true
-            }
-        }
-    }
-
     private func copyMessageBody(_ body: String) {
         #if canImport(UIKit)
         UIPasteboard.general.string = copyTextOf(body)
         #endif
-    }
-
-    private func openExternal(_ url: URL) {
-        if let custom = navigation.onOpenExternalURL {
-            custom(url)
-        } else {
-            openURL(url)
-        }
     }
 }
 

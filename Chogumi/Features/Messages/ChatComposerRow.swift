@@ -1,0 +1,123 @@
+import ChogumiModel
+import ChogumiUI
+import SwiftUI
+
+/// 收发协议、字数限制、额外操作均由调用方提供。
+struct ChatComposerRow<Accessory: View>: View {
+    @Binding var text: String
+    @Binding var isSmileyPickerOpen: Bool
+    let focus: FocusState<Bool>.Binding
+    let prompt: String
+    let sendLabel: String
+    let isSending: Bool
+    let canSend: Bool
+    let send: () -> Void
+    @ViewBuilder let accessory: () -> Accessory
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: ChogumiSpacing.xs) {
+            Button(action: toggleSmileyPicker) {
+                Image(systemName: isSmileyPickerOpen ? "keyboard" : "face.smiling")
+                    .font(ChogumiTypography.bodyReading)
+                    .foregroundStyle(isSmileyPickerOpen ? ChogumiColors.accent : ChogumiColors.inkSecondary)
+                    .frame(
+                        width: InboxLayoutMetrics.pmComposerSendOrbSize,
+                        height: InboxLayoutMetrics.pmComposerSendOrbSize
+                    )
+                    .contentShape(.circle)
+            }
+            .buttonStyle(.plain)
+            .disabled(isSending)
+            .accessibilityLabel(Text(verbatim: isSmileyPickerOpen ? "切换回键盘" : "打开表情面板"))
+
+            TextField(
+                "",
+                text: $text,
+                prompt: Text(verbatim: prompt).foregroundStyle(ChogumiColors.inkTertiary),
+                axis: .vertical
+            )
+            .font(ChogumiTypography.bodyReading)
+            .foregroundStyle(ChogumiColors.inkPrimary)
+            .lineLimit(1...5)
+            .disabled(isSending)
+            .focused(focus)
+            .frame(minHeight: InboxLayoutMetrics.pmComposerFieldMinHeight)
+
+            accessory()
+            sendOrbButton
+        }
+        .onChange(of: focus.wrappedValue) { _, focused in
+            if focused, isSmileyPickerOpen {
+                withAnimation(ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)) {
+                    isSmileyPickerOpen = false
+                }
+            }
+        }
+    }
+
+    private var sendOrbButton: some View {
+        Button {
+            send()
+        } label: {
+            Group {
+                if isSending {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(ChogumiColors.onAccent)
+                } else {
+                    Image(systemName: "arrow.up")
+                        .font(.system(.callout, design: .default, weight: .bold))
+                        .foregroundStyle(ChogumiColors.onAccent)
+                }
+            }
+            .frame(
+                width: InboxLayoutMetrics.pmComposerSendOrbSize,
+                height: InboxLayoutMetrics.pmComposerSendOrbSize
+            )
+            .background(ChogumiColors.accent, in: .circle)
+            .opacity(canSend || isSending ? 1.0 : 0.34)
+        }
+        .buttonStyle(.plain)
+        .disabled(!canSend)
+        .accessibilityLabel(Text(verbatim: sendLabel))
+    }
+
+    private func toggleSmileyPicker() {
+        let animation = ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)
+        if isSmileyPickerOpen {
+            withAnimation(animation) {
+                isSmileyPickerOpen = false
+            }
+            focus.wrappedValue = true
+        } else {
+            focus.wrappedValue = false
+            withAnimation(animation) {
+                isSmileyPickerOpen = true
+            }
+        }
+    }
+}
+
+struct ChatSmileys: View {
+    @Binding var text: String
+    let isSmileyPickerOpen: Bool
+    let isSending: Bool
+
+    var body: some View {
+        ChogumiSmileyPicker(
+            height: SmileyPickerLayoutMetrics.minPanelHeight,
+            isDisabled: isSending || !isSmileyPickerOpen
+        ) { code in
+            text += smileyTextOf(code)
+        }
+        .opacity(isSmileyPickerOpen ? 1 : 0)
+        .frame(
+            height: isSmileyPickerOpen ? SmileyPickerLayoutMetrics.minPanelHeight : 0,
+            alignment: .top
+        )
+        .clipped()
+        .allowsHitTesting(isSmileyPickerOpen)
+        .accessibilityHidden(!isSmileyPickerOpen)
+    }
+}

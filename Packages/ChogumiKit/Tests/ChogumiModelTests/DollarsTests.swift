@@ -1,0 +1,26 @@
+import ChogumiModel
+import XCTest
+
+final class DollarsTests: XCTestCase {
+    private func message(_ body: String, at stamp: Int64, mine: Bool = true) -> DollarsMessage {
+        DollarsMessage(id: "reused", uid: mine ? 42 : 7, nickname: "昵称", avatar: nil, timestamp: stamp, body: body, mine: mine)
+    }
+
+    func testSameSecondOverlapAndConfirmation() {
+        let old = message("旧", at: 100)
+        let previous = DollarsHistory().merging([old])
+        let next = previous.merging([old, message("新", at: 100), message("旧", at: 100, mine: false)])
+        XCTAssertEqual(next.since, 99)
+        XCTAssertEqual(next.messages.map(\.body), ["旧", "新", "旧"])
+        XCTAssertEqual(next.merging(next.messages), next)
+        XCTAssertTrue(next.confirms(previous: previous, text: "新"))
+        XCTAssertFalse(next.confirms(previous: previous, text: "旧"))
+    }
+
+    func testChronologicalBound() {
+        let recent = DollarsHistory().merging((1...601).reversed().map { message("同文", at: Int64($0)) })
+        XCTAssertEqual(recent.messages.count, 500)
+        XCTAssertEqual(recent.messages.first?.timestamp, 102)
+        XCTAssertEqual(recent.since, 600)
+    }
+}

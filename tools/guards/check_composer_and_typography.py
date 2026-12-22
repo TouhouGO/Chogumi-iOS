@@ -188,9 +188,14 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         (".chogumiComposerSheetPresentation()", "MonoReplyComposerSheet must lock .large detent via chogumiComposerSheetPresentation()"),
         ("TurnstileChallengeSheet(", "MonoReplyComposerSheet must present TurnstileChallengeSheet before submitting"),
     ],
+    "Chogumi/Features/Messages/ChatBubble.swift": [
+        ("readingRole: .compact", "Both chat surfaces must use .compact reading role"),
+    ],
+    "Chogumi/Features/Messages/ChatComposerRow.swift": [
+        ("ChogumiSmileyPicker(", "The shared quick dock must embed ChogumiSmileyPicker"),
+    ],
     "Chogumi/Features/Messages/PmConversationScreen.swift": [
-        ("readingRole: .compact", "PmConversationScreen message bubbles must use .compact reading role"),
-        ("ChogumiSmileyPicker(", "PmConversationScreen quick dock must embed shared ChogumiSmileyPicker"),
+        ("ChatSmileys(", "The quick dock must keep the shared smiley panel"),
         ("ChogumiComposerSheet(", "PmConversationScreen must support expanding into unified ChogumiComposerSheet"),
         (".chogumiComposerSheetPresentation()", "PmConversationScreen expanded composer sheet must lock .large detent via chogumiComposerSheetPresentation()"),
     ],

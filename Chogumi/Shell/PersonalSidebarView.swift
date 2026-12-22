@@ -413,6 +413,14 @@ struct PersonalSidebarView: View {
                 requiresCommunity: true
             ),
             SidebarMenuItem(
+                id: "dollars",
+                title: "Dollars",
+                systemImage: "ellipsis.bubble",
+                destination: .dollars,
+                requiresAuth: true,
+                requiresCommunity: true
+            ),
+            SidebarMenuItem(
                 id: "fullSchedule",
                 title: "每日放送",
                 systemImage: "calendar",

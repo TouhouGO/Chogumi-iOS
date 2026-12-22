@@ -8,6 +8,34 @@ from tools.guards.check_messages_and_sidebar_suite import check_file_content
 
 
 class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
+    def test_dollars_is_one_authenticated_community_shortcut(self) -> None:
+        source = """
+        private var quickMenuItems: [SidebarMenuItem] {
+            [
+                SidebarMenuItem(id: "friendsFeed", title: "好友动态"
+                ),
+                SidebarMenuItem(id: "dollars", title: "Dollars", destination: .dollars,
+                    requiresAuth: true, requiresCommunity: true
+                ),
+                SidebarMenuItem(id: "fullSchedule", title: "每日放送"
+                )
+            ]
+        }
+        """
+
+        def violations(code: str) -> list[str]:
+            return [error for error in check_file_content("Chogumi/Shell/PersonalSidebarView.swift", code)
+                    if "Dollars" in error]
+
+        self.assertFalse(violations(source))
+        self.assertTrue(violations(source.replace("requiresAuth: true", "requiresAuth: false")))
+        self.assertTrue(violations(source.replace("requiresCommunity: true", "requiresCommunity: false")))
+        self.assertTrue(violations(source.replace("friendsFeed", "other")))
+        self.assertTrue(violations(source + source))
+        bad = check_file_content("Chogumi/Features/Messages/DollarsScreen.swift", "struct DollarsScreen {}")
+        for token in ("ChatBubble(", "ChatComposerRow(", "所有人可见", "scenePhase == .active", "loginGate.run"):
+            self.assertTrue(any(token in hit for hit in bad), bad)
+
     def test_message_routes_keep_the_tab_and_writes_capture_the_tap_session(self) -> None:
         registry = "Chogumi/Navigation/AppDestinationRegistry.swift"
         bad = 'func sessionScopedViewId() -> String { "uid-\\(container.accountSession?.generation)" }'
@@ -113,13 +141,16 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
         pm_hits = check_file_content("Chogumi/Features/Messages/PmConversationScreen.swift", bad_pm)
         self.assertTrue(any("removing" in h for h in pm_hits), pm_hits)
         self.assertTrue(any("maxBubbleWidth" in h for h in pm_hits), pm_hits)
-        self.assertTrue(any("BBCodeView(" in h for h in pm_hits), pm_hits)
-        self.assertTrue(any("expandsToFullWidth: false" in h for h in pm_hits), pm_hits)
-        self.assertTrue(any("measuredWidth:" in h for h in pm_hits), pm_hits)
-        self.assertTrue(any("PmBubbleMaxWidthLayout(" in h for h in pm_hits), pm_hits)
-        self.assertTrue(any("ChogumiColors.accent" in h for h in pm_hits), pm_hits)
-        self.assertTrue(any("ChogumiColors.onAccent" in h for h in pm_hits), pm_hits)
-        self.assertTrue(any("PmBubbleCornerRadii.resolve(" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("ChatBubble(" in h for h in pm_hits), pm_hits)
+        self.assertTrue(any("ChatComposerRow(" in h for h in pm_hits), pm_hits)
+        bubble_hits = check_file_content("Chogumi/Features/Messages/ChatBubble.swift", bad_pm)
+        self.assertTrue(any("BBCodeView(" in h for h in bubble_hits), bubble_hits)
+        self.assertTrue(any("expandsToFullWidth: false" in h for h in bubble_hits), bubble_hits)
+        self.assertTrue(any("measuredWidth:" in h for h in bubble_hits), bubble_hits)
+        self.assertTrue(any("PmBubbleMaxWidthLayout(" in h for h in bubble_hits), bubble_hits)
+        self.assertTrue(any("ChogumiColors.accent" in h for h in bubble_hits), bubble_hits)
+        self.assertTrue(any("ChogumiColors.onAccent" in h for h in bubble_hits), bubble_hits)
+        self.assertTrue(any("PmBubbleCornerRadii.resolve(" in h for h in bubble_hits), bubble_hits)
         self.assertTrue(any(".safeAreaBar(edge: .bottom)" in h for h in pm_hits), pm_hits)
         self.assertTrue(any("ChogumiPmReadOnlyNoticeBar(" in h for h in pm_hits), pm_hits)
         self.assertTrue(any("model.isReadOnlyConversation" in h for h in pm_hits), pm_hits)

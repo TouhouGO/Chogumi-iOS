@@ -111,16 +111,28 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("PmConversationTimeline.buildRows(", "PmConversationViewModel must build message rows via PmConversationTimeline"),
         ("func handleSessionChange()", "PmConversationViewModel must flush drafts and reset state on session change"),
     ],
+    "Chogumi/Features/Messages/ChatBubble.swift": [
+        ("BBCodeView(", "ChatBubble bubbles must render body via shared BBCodeView"),
+        ("expandsToFullWidth: false", "ChatBubble bubbles must use intrinsic-width BBCodeView(expandsToFullWidth: false)"),
+        ("measuredWidth:", "ChatBubble bubbles must pass capped content width to BBCodeView for smiley/line wrapping"),
+        ("PmBubbleMaxWidthLayout(", "ChatBubble bubbles must cap width with PmBubbleMaxWidthLayout instead of expanding FlexFrame"),
+        ("ChogumiColors.accent", "ChatBubble outgoing bubbles must use ratified Theme Blue Solid fill"),
+        ("ChogumiColors.onAccent", "ChatBubble outgoing bubbles must render high-contrast onAccent foreground and links"),
+        ("PmBubbleCornerRadii.resolve(", "ChatBubble must compute grouped continuous bubble corners via PmBubbleCornerRadii"),
+    ],
+    "Chogumi/Features/Messages/DollarsScreen.swift": [
+        ("ChatBubble(", "Dollars uses the shared BBCode bubble"),
+        ("ChatComposerRow(", "Dollars uses the shared chat input"),
+        ('MetaText(["公共聊天室", "所有人可见"]', "Public visibility must be explicit before sending"),
+        (".safeAreaBar(edge: .bottom)", "The input belongs in the native bottom bar"),
+        ("scenePhase == .active", "Poll only while in the foreground"),
+        ("loginGate.run", "Gate public writes before submitting"),
+    ],
     "Chogumi/Features/Messages/PmConversationScreen.swift": [
         ("placement: .principal", "PmConversationScreen must display tappable peer header chip in .principal"),
         (".sharedBackgroundVisibility(.hidden)", "PmConversationScreen peer header chip must keep clean frameless principal placement"),
-        ("BBCodeView(", "PmConversationScreen bubbles must render body via shared BBCodeView"),
-        ("expandsToFullWidth: false", "PmConversationScreen bubbles must use intrinsic-width BBCodeView(expandsToFullWidth: false)"),
-        ("measuredWidth:", "PmConversationScreen bubbles must pass capped content width to BBCodeView for smiley/line wrapping"),
-        ("PmBubbleMaxWidthLayout(", "PmConversationScreen bubbles must cap width with PmBubbleMaxWidthLayout instead of expanding FlexFrame"),
-        ("ChogumiColors.accent", "PmConversationScreen outgoing bubbles must use ratified Theme Blue Solid fill"),
-        ("ChogumiColors.onAccent", "PmConversationScreen outgoing bubbles must render high-contrast onAccent foreground and links"),
-        ("PmBubbleCornerRadii.resolve(", "PmConversationScreen must compute grouped continuous bubble corners via PmBubbleCornerRadii"),
+        ("ChatBubble(", "PMs must share the measured chat bubble"),
+        ("ChatComposerRow(", "PMs must share the chat input row"),
         (".safeAreaBar(edge: .bottom)", "PmConversationScreen composer dock must mount via native iOS 26 safeAreaBar(edge: .bottom)"),
         ("ChogumiPmReadOnlyNoticeBar(", "PmConversationScreen must render ChogumiPmReadOnlyNoticeBar in .safeAreaBar(edge: .bottom) for read-only conversations"),
         ("model.isReadOnlyConversation", "PmConversationScreen must gate read-only notice bar on model.isReadOnlyConversation"),
@@ -130,6 +142,8 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ("confirmationDialog(", "PmConversationScreen erase action must confirm via destructive confirmationDialog"),
     ],
     "Chogumi/Navigation/AppDestinationRegistry.swift": [
+        ("case .dollars:", "The sidebar must reach the room"),
+        ("DollarsScreen(", "Use the native public chat screen"),
         ("InboxScreen(", "AppDestinationRegistry must wire .notifications and .pmInbox to InboxScreen"),
         ("PmConversationScreen(", "AppDestinationRegistry must wire .pmConversation and .pmPeerConversation to PmConversationScreen"),
         ("onOpenDirectMessage:", "AppDestinationRegistry must wire UserProfileScreen direct message action natively"),
@@ -186,6 +200,24 @@ def _extract_brace_block(text: str, open_idx: int) -> str:
             if depth == 0:
                 return text[open_idx : idx + 1]
     return text[open_idx:]
+
+
+def _check_dollars_placement(rel: str, source: str) -> list[str]:
+    menu = re.search(r"\bvar\s+quickMenuItems\b[^{}]*\{", source)
+    block = _extract_brace_block(source, menu.end() - 1) if menu else ""
+    items = re.findall(r'SidebarMenuItem\(\s*id:\s*"([^"]+)"(.*?)\n\s*\)', block, re.DOTALL)
+    names = [name for name, _ in items]
+    entry = dict(items).get("dollars", "")
+    if (
+        names.count("dollars") != 1
+        or names[names.index("dollars") - 1 : names.index("dollars") + 2] != ["friendsFeed", "dollars", "fullSchedule"]
+        or source.count("destination: .dollars") != 1
+        or not all(token in entry for token in (
+            'title: "Dollars"', "destination: .dollars", "requiresAuth: true", "requiresCommunity: true"
+        ))
+    ):
+        return [f"{rel}: Dollars must be a single authenticated community shortcut between friendsFeed and fullSchedule"]
+    return []
 
 
 def _check_sidebar_menu_row_contract(rel: str, code_only: str) -> list[str]:
@@ -270,6 +302,7 @@ def check_file_content(rel: str, text: str) -> list[str]:
 
     if rel == "Chogumi/Shell/PersonalSidebarView.swift":
         violations.extend(_check_sidebar_menu_row_contract(rel, code_only))
+        violations.extend(_check_dollars_placement(rel, prod_code))
 
     if rel == "Chogumi/Features/Messages/InboxScreen.swift":
         violations.extend(_check_inbox_segmented_toolbar_stability(rel, code_only))

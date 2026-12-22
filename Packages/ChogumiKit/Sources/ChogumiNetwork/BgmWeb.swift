@@ -136,6 +136,20 @@ public enum BgmWeb {
         "/index/\(id)/erase_collect?gh=\(formhash)"
     }
 
+    public static var dollarsURL: URL { BangumiSite.webBaseURL.appending(path: "dollars") }
+
+    public static func dollarsUpdatesURL(since: Int64) -> URL {
+        dollarsURL.appending(queryItems: [URLQueryItem(name: "since_id", value: String(since))])
+    }
+
+    public static var dollarsPostURL: URL {
+        dollarsURL.appending(queryItems: [URLQueryItem(name: "ajax", value: "1")])
+    }
+
+    public static func dollarsAvatar(_ path: String) -> String? {
+        path.isEmpty ? nil : "\(imageSiteOrigin)/pic/user/m/\(path)"
+    }
+
     public static func pmInboxURL(page: Int) -> URL {
         URL(string: "\(BangumiSite.webBaseURL.absoluteString)/pm/inbox.chii?page=\(page)")!
     }

@@ -195,6 +195,7 @@ nonisolated enum AppRouteDestination: Hashable, Sendable {
     case fullSchedule
     case notifications
     case pmInbox
+    case dollars
     case userArchives(ArchiveSectionKind)
     case userCollections(userKey: String, displayName: String, initialDomain: ProfileShelfDomain = .subject(.anime))
     case userTimeline(userKey: String, displayName: String)
@@ -278,6 +279,7 @@ nonisolated enum AppRouteDestination: Hashable, Sendable {
              .fullSchedule,
              .notifications,
              .pmInbox,
+             .dollars,
              .userArchives,
              .userCollections,
              .userTimeline,
@@ -315,6 +317,7 @@ nonisolated enum AppRouteDestination: Hashable, Sendable {
              .myTopics,
              .notifications,
              .pmInbox,
+             .dollars,
              .userFriends,
              .userBlogs,
              .subjectReviews,

@@ -218,6 +218,28 @@ public final class WebSessionRepository: Sendable {
         }
     }
 
+    func dollars(knownSession: AccountSession, since: Int64) async throws -> [DollarsRow] {
+        try await tokenStore.withSessionToken(knownSession: knownSession) { _, _ in
+            let session = if since == 0 {
+                try await self.verified(knownSession).0
+            } else {
+                try await self.stored(knownSession)
+            }
+            let rows = try await self.api.dollars(session: session, since: since)
+            try await self.tokenStore.requireCurrent(knownSession)
+            return rows
+        }
+    }
+
+    func postDollars(knownSession: AccountSession, text: String) async throws {
+        try await tokenStore.withSessionToken(knownSession: knownSession) { _, _ in
+            let (session, _) = try await self.verified(knownSession)
+            try await self.api.postDollars(session: session, text: text) {
+                try await self.tokenStore.requireCurrent(knownSession)
+            }
+        }
+    }
+
     /// 网页发送站内短信（新信/回复/新主题），返回网页跳转后的会话 ID。
     public func sendMessage(
         knownSession: AccountSession,
