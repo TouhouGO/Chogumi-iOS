@@ -813,6 +813,70 @@ final class UserSocialNsfwAndTimelineRepositoriesTests: XCTestCase {
         XCTAssertTrue(repo.currentState(for: allQuery).items.isEmpty)
     }
 
+    func testUserRepositoryResolvesDollarsUIDBeforeLoadingProfileAndChecksIdentity() async throws {
+        let db = try CacheDatabase(location: .inMemory)
+        let clock = Batch3AClock(200_000)
+        let opened = Mutex<[String]>([])
+        let transport = Batch3ADataStubTransport { request, followRedirects in
+            let path = request.url?.path ?? ""
+            opened.withLock { $0.append(path) }
+            let body: String
+            switch path {
+            case "/user/7", "/user/8":
+                XCTAssertFalse(followRedirects)
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                return (Data(), Batch3ADataStubTransport.response(request, status: 302, headers: ["Location": "/user/u7"]))
+            case "/user/11":
+                return (Data(), Batch3ADataStubTransport.response(request))
+            case "/v0/users/11", "/p1/users/11":
+                body = #"{"id":11,"username":"11","nickname":"Eleven"}"#
+            case "/v0/users/u7", "/p1/users/u7":
+                body = #"{"id":7,"username":"u7","nickname":"Seven"}"#
+            case "/p1/users/u7/indexes", "/p1/users/u7/collections/indexes", "/p1/users/u7/friends":
+                body = #"{"data":[],"total":3}"#
+            default:
+                return (Data(), Batch3ADataStubTransport.response(request, status: 404))
+            }
+            return (Data(body.utf8), Batch3ADataStubTransport.response(request))
+        }
+        let tokenStore = TokenStore(
+            backend: InMemoryTokenStorageBackend(
+                initial: StoredTokenSnapshot(generation: 1, accessToken: "tok9", userId: 9, username: "u9")
+            )
+        )
+        let client = APIClient(transport: transport, userAgent: "Chogumi/test")
+        let userAPI = UserAPI(client: client)
+        let webSessions = WebSessionRepository(
+            tokenStore: tokenStore,
+            cipher: Batch3APassthroughCipher(),
+            api: WebSessionAPI(transport: transport)
+        )
+        let repo = UserRepository(
+            userAPI: userAPI,
+            tokenStore: tokenStore,
+            database: db,
+            clock: clock,
+            webSessions: webSessions,
+            friends: FriendsRepository(backend: InMemorySocialListBackend(), userAPI: userAPI, tokenStore: tokenStore, clock: clock),
+            blocked: BlocklistRepository(backend: InMemorySocialListBackend(), userAPI: userAPI, tokenStore: tokenStore, webSessions: webSessions, clock: clock),
+            accountMe: AccountMe(userAPI: userAPI, tokenStore: tokenStore)
+        )
+
+        let profile = try await settled(await repo.getUser(username: "7"))
+        XCTAssertEqual(profile.valueOrNil?.username, "u7")
+        XCTAssertEqual(profile.valueOrNil?.friendCount, 3)
+        let paths = opened.withLock { $0 }
+        XCTAssertTrue(paths.contains("/p1/users/u7"))
+        XCTAssertTrue(paths.contains("/v0/users/u7"))
+        let cached = try await settled(await repo.getUser(username: "7"))
+        XCTAssertEqual(cached.valueOrNil?.username, "u7")
+        XCTAssertEqual(opened.withLock { $0 }, paths)
+        let numeric = try await settled(await repo.getUser(username: "11"))
+        XCTAssertEqual(numeric.valueOrNil?.username, "11")
+        let wrong = try await settled(await repo.getUser(username: "8"))
+        XCTAssertEqual(wrong, .failed(.badResponse))
+    }
+
     func testUserRepositoryWarmCachePreservesEnhancedFieldsAndNeverCachesIncompleteProfileAsFresh() async throws {
         let db = try CacheDatabase(location: .inMemory)
         let clock = Batch3AClock(200_000)

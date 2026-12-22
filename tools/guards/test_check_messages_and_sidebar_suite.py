@@ -51,6 +51,7 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
             (screen, "insertMention: { mention(message) }"),
             (screen, "ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress("),
             (screen, "navigation.onOpenUser(message.userKey)"),
+            (screen, ".defaultScrollAnchor(atBottom ? .bottom : nil, for: .sizeChanges)"),
             (settings, "container.selectShowDollars(nextValue)"),
             (router, "if case .dollars = self { return features.dollars }"),
         ):

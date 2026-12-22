@@ -116,7 +116,7 @@ public final class UserRepository: UserModeration, Sendable {
         )
     }
 
-    /// 按用户名查看他人资料（公开端点匿名可读；登录后带凭据获取 `isFriend` 等）。
+    /// Dollars 等入口只有 UID。资料接口需要用户名，打开时才在主页与生涯共享的请求里解析。
     public func getUser(username: String, refresh: Bool = false) async -> AsyncStream<Load<UserBo>> {
         let session: AccountSession
         do {
@@ -125,16 +125,30 @@ public final class UserRepository: UserModeration, Sendable {
             let failure = (try? classifyFailure(error)) ?? .unknown
             return Self.singleLoadStream(.failed(failure))
         }
+        let uid = Int(username).flatMap { $0 > 0 && String($0) == username ? $0 : nil }
         return cachedUser(
             session: session,
-            readCache: { try await self.database.user(viewerId: session.viewerId, username: username) },
+            readCache: {
+                if let uid { return try await self.database.user(viewerId: session.viewerId, id: uid) }
+                return try await self.database.user(viewerId: session.viewerId, username: username)
+            },
             refresh: refresh,
             fetch: {
                 try await self.tokenStore.withSessionToken(knownSession: session) { _, token in
                     let key = UserFetchKey(username: username, token: token)
                     return try await self.userFetches.fetch(for: key) {
-                        try await self.withProfile(username: username, token: token) {
-                            try await self.userAPI.getUser(username: username, accessToken: token)
+                        let name: String
+                        if let uid, let resolved = try await outcomeOf({
+                            try await self.webSessions.usernameOfId(uid)
+                        }).valueOrNil ?? nil {
+                            name = resolved
+                        } else {
+                            name = username
+                        }
+                        return try await self.withProfile(username: name, token: token) {
+                            let user = try await self.userAPI.getUser(username: name, accessToken: token)
+                            if let uid, user.id != uid { throw Failure.badResponse }
+                            return user
                         }
                     }
                 }

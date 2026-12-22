@@ -137,6 +137,7 @@ private struct DollarsStream: View {
                 }
                 .defaultScrollAnchor(.bottom, for: .initialOffset)
                 .defaultScrollAnchor(.bottom, for: .alignment)
+                .defaultScrollAnchor(atBottom ? .bottom : nil, for: .sizeChanges)
                 .scrollDismissesKeyboard(.interactively)
                 .onScrollGeometryChange(for: Bool.self) { scroll in
                     scroll.visibleRect.maxY >= scroll.contentSize.height - ChogumiSpacing.md
