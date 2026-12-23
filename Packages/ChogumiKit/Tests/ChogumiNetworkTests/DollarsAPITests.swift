@@ -27,14 +27,41 @@ final class DollarsAPITests: XCTestCase {
         XCTAssertEqual(String(decoding: requests.last?.httpBody ?? Data(), as: UTF8.self), "message=a%2Bb%26c")
     }
 
+    func testZeroUIDMessagesArePreservedInMixedBatches() async throws {
+        let body = """
+            [
+                {"id":"a","uid":"42","timestamp":100,"msg":"前"},
+                {"id":"bot_1","uid":0,"nickname":"Bangumi娘","timestamp":101,"msg":"(bgm38)","is_html":0},
+                {"id":"bot_2","uid":"0","nickname":"Bangumi娘","timestamp":101,"msg":"通知"},
+                {"id":"b","uid":7,"timestamp":102,"msg":"后"}
+            ]
+            """
+        let transport = StubHTTPTransport { request, _, _ in
+            (Data(body.utf8), StubHTTPTransport.response(url: request.url!, status: 200))
+        }
+        let api = WebSessionAPI(transport: transport)
+        let rows = try await api.dollars(session: WebSession(cookie: "chii_auth=test"), since: 0)
+        XCTAssertEqual(rows.map(\.uid), [42, 0, 0, 7])
+        XCTAssertEqual(rows.map(\.body), ["前", "(bgm38)", "通知", "后"])
+        XCTAssertEqual(rows[1].nickname, "Bangumi娘")
+    }
+
     func testWrongResponsesAndChangedSessionNeverAdvanceOrPost() async throws {
+        let invalid = [
+            "<html>登录</html>", "[{}]", "{}",
+            #"[{"id":"x","uid":-1,"timestamp":100,"msg":"x"}]"#,
+            #"[{"id":"x","uid":null,"timestamp":100,"msg":"x"}]"#,
+            #"[{"id":"x","timestamp":100,"msg":"x"}]"#,
+            #"[{"id":"x","uid":0,"timestamp":0,"msg":"x"}]"#,
+            #"[{"id":"x","uid":0,"timestamp":100,"msg":null}]"#
+        ]
         let transport = StubHTTPTransport { request, _, index in
-            let body = ["<html>登录</html>", "[{}]", "{}"][index]
+            let body = invalid[index]
             return (Data(body.utf8), StubHTTPTransport.response(url: request.url!, status: 200))
         }
         let api = WebSessionAPI(transport: transport)
         let session = WebSession(cookie: "chii_auth=test")
-        for _ in 0..<3 {
+        for _ in invalid {
             do {
                 _ = try await api.dollars(session: session, since: 0)
                 XCTFail("无效响应不应清空消息")
@@ -48,6 +75,6 @@ final class DollarsAPITests: XCTestCase {
         } catch {
             XCTAssertEqual(error as? Failure, .sessionChanged)
         }
-        XCTAssertEqual(transport.recordedRequests.count, 3)
+        XCTAssertEqual(transport.recordedRequests.count, invalid.count)
     }
 }

@@ -14,8 +14,8 @@ public struct DollarsMessage: Identifiable, Equatable, Sendable {
     public let avatar: String?
     public let mine: Bool
     public var uid: Int { id.uid }
-    /// Dollars 只返回数字 UID 与昵称。主页按 UID 寻址，提及沿用网页的可见昵称。
-    public var userKey: String { userKeyOf(username: "", uid: uid) }
+    /// 只为普通用户提供资料入口。UID 为 0 的站点消息没有可访问的主页。
+    public var userKey: String { userKeyOrNull(username: nil, uid: uid) ?? "" }
 
     public func appendingMention(to text: String) -> String {
         let separator = text.last?.isWhitespace == false ? " " : ""

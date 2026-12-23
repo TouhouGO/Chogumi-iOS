@@ -26,7 +26,8 @@ public struct DollarsRow: Sendable, Decodable {
         }
         id = try scalar(.id)
         guard !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let uid = Int(try scalar(.uid)), uid > 0,
+              // Bangumi娘使用 UID 0。缺失或损坏的 UID 仍是协议错误。
+              let uid = Int(try scalar(.uid)), uid >= 0,
               let seconds = Int64(try scalar(.timestamp)), (1...Int64.max / 1000).contains(seconds) else {
             throw Failure.badResponse
         }

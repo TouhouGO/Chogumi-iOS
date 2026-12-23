@@ -14,6 +14,19 @@ final class DollarsTests: XCTestCase {
         XCTAssertEqual(author.appendingMention(to: "你好\n"), "你好\n@昵称 ")
     }
 
+    func testZeroUIDHasNoProfileAndParticipatesInHistory() {
+        let bot = DollarsMessage(
+            id: "bot_1", uid: 0, nickname: "Bangumi娘", avatar: nil, timestamp: 101, body: "通知", mine: false
+        )
+        let previous = DollarsHistory().merging([message("前", at: 100)])
+        let next = previous.merging([bot, bot])
+        XCTAssertTrue(bot.userKey.isEmpty)
+        XCTAssertEqual(bot.name, "Bangumi娘")
+        XCTAssertEqual(next.messages.count, 2)
+        XCTAssertEqual(next.since, 100)
+        XCTAssertFalse(next.confirms(previous: previous, text: "通知"))
+    }
+
     func testSameSecondOverlapAndConfirmation() {
         let old = message("旧", at: 100)
         let previous = DollarsHistory().merging([old])

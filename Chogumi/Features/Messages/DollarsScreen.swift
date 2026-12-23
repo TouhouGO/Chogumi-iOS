@@ -198,28 +198,35 @@ private struct DollarsAuthorAvatar: View {
     let insertMention: () -> Void
     @State private var lastLongPressNanos: UInt64 = 0
 
-    var body: some View {
-        Button {
-            guard !ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress(
-                lastLongPressNanos: lastLongPressNanos, nowNanos: CommitClock.nowNanos()
-            ) else { return }
-            openProfile()
-        } label: {
-            MonoCircularAvatarView(
-                rawURL: message.avatar, name: message.name, seed: message.uid,
-                size: InboxLayoutMetrics.pmBubbleAvatarSize, quality: .auto
-            )
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .chogumiScrollSafeLongPress(
-            onBegan: { _ in
-                lastLongPressNanos = CommitClock.nowNanos()
-                insertMention()
-            },
-            onEnded: { lastLongPressNanos = CommitClock.nowNanos() }
+    private var avatar: some View {
+        MonoCircularAvatarView(
+            rawURL: message.avatar, name: message.name, seed: message.uid,
+            size: InboxLayoutMetrics.pmBubbleAvatarSize, quality: .auto
         )
-        .accessibilityLabel(Text(verbatim: "查看 \(message.name) 的主页"))
-        .accessibilityAction(named: Text(verbatim: "提及 \(message.name)")) { insertMention() }
+    }
+
+    var body: some View {
+        if message.userKey.isEmpty {
+            avatar.accessibilityHidden(true)
+        } else {
+            Button {
+                guard !ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress(
+                    lastLongPressNanos: lastLongPressNanos, nowNanos: CommitClock.nowNanos()
+                ) else { return }
+                openProfile()
+            } label: {
+                avatar.contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .chogumiScrollSafeLongPress(
+                onBegan: { _ in
+                    lastLongPressNanos = CommitClock.nowNanos()
+                    insertMention()
+                },
+                onEnded: { lastLongPressNanos = CommitClock.nowNanos() }
+            )
+            .accessibilityLabel(Text(verbatim: "查看 \(message.name) 的主页"))
+            .accessibilityAction(named: Text(verbatim: "提及 \(message.name)")) { insertMention() }
+        }
     }
 }
