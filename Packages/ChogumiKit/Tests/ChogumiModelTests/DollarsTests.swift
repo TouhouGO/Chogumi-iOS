@@ -2,6 +2,23 @@ import ChogumiModel
 import XCTest
 
 final class DollarsTests: XCTestCase {
+    func testComponentIdentityDoesNotReplaceAnotherPostInSameSecond() {
+        let a = message("早", at: 100)
+        let b = message("晚", at: 100)
+        let mapped = DollarsMessage(id: "reused", uid: 42, nickname: "昵称", avatar: nil, timestamp: 100, body: "早", mine: true, roomID: 42)
+        let room = DollarsHistory().merging([a, b]).merging([mapped, mapped])
+        XCTAssertEqual(room.messages, [mapped, b])
+        XCTAssertEqual(message("[user=42]小野[/user] 你好", at: 1).preview, "@小野 你好")
+        XCTAssertEqual(room.resolve(42), mapped)
+        XCTAssertEqual(message("听听\n[audio]https://up.ry.mk/test.m4a[/audio]", at: 3).displayBody, "听听")
+        XCTAssertNil(message("[mask][audio]https://up.ry.mk/test.m4a[/audio][/mask]", at: 3).audioURL)
+        XCTAssertNil(room.resolve(100))
+        XCTAssertEqual(DollarsHistory.resume(in: room.messages, anchor: a.id, read: b.id), a.id)
+        XCTAssertEqual(DollarsHistory.resume(in: room.messages, anchor: "expired", read: a.id), b.id)
+        XCTAssertNil(DollarsHistory.resume(in: room.messages, anchor: nil, read: b.id))
+        XCTAssertEqual(message("[mask]秘密[/mask]", at: 1).preview, "[剧透内容已隐藏]")
+    }
+
     private func message(_ body: String, at stamp: Int64, mine: Bool = true) -> DollarsMessage {
         DollarsMessage(id: "reused", uid: mine ? 42 : 7, nickname: "昵称", avatar: nil, timestamp: stamp, body: body, mine: mine)
     }

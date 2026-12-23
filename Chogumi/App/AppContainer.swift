@@ -616,7 +616,7 @@ final class AppContainer {
         self.monoRepository = monoRepository
         self.indexRepository = indexRepository
         self.notificationRepository = notificationRepository
-        self.dollarsRepository = DollarsRepository(tokenStore: tokenStore, webSessions: webSessionRepository)
+        self.dollarsRepository = DollarsRepository(tokenStore: tokenStore, webSessions: webSessionRepository, api: ReDollarsAPI(transport: httpTransport, download: fileDownloadTransport))
         self.pmRepository = pmRepository
         self.statsLayoutRepository = statsLayoutRepository
         self.localCareerStatistics = localCareerStatistics

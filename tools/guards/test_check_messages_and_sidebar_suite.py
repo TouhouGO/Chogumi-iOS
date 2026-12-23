@@ -56,6 +56,9 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
         settings = "Chogumi/Features/Settings/SettingsRatingsCommunityView.swift"
         router = "Chogumi/Navigation/AppRouter.swift"
         for file, token in (
+            (screen, ".modifier(RoomSwipe("),
+            (screen, "model.parent(ref)"),
+            (screen, ".onScrollTargetVisibilityChange("),
             (screen, "insertMention: { mention(message) }"),
             (screen, "ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress("),
             (screen, "navigation.onOpenUser(message.userKey)"),

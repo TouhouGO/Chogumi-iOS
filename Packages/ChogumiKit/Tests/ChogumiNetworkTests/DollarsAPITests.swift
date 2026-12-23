@@ -2,7 +2,90 @@ import ChogumiModel
 import ChogumiNetwork
 import XCTest
 
+private struct VoiceDownloadStub: HTTPFileDownloadTransport {
+    func download(
+        _ request: URLRequest, options: HTTPFileDownloadOptions,
+        onResponse: @escaping @Sendable (HTTPURLResponse, Int64?) -> Void,
+        onChunk: @escaping @Sendable (Data) throws -> Void
+    ) async throws -> HTTPURLResponse {
+        let url = try XCTUnwrap(request.url)
+        XCTAssertEqual(url.host(), "up.ry.mk")
+        XCTAssertFalse(request.httpShouldHandleCookies)
+        XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(options.maxRedirects, 0)
+        let response = StubHTTPTransport.response(url: url, status: 200)
+        onResponse(response, nil)
+        try onChunk(Data([1, 2]))
+        try onChunk(url.lastPathComponent == "large" ? Data(count: 4 * 1024 * 1024) : Data([3]))
+        return response
+    }
+}
+
 final class DollarsAPITests: XCTestCase {
+    func testVoiceAndReactionsUseOnlyComponentServices() async throws {
+        let transport = StubHTTPTransport { req, follow, index in
+            let url = try XCTUnwrap(req.url)
+            XCTAssertFalse(follow)
+            XCTAssertFalse(req.httpShouldHandleCookies)
+            XCTAssertEqual(req.httpMethod, "POST")
+            if index == 0 {
+                XCTAssertEqual(url.absoluteString, "https://rd.ry.mk/api/v1/messages/33/reactions")
+                XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+                return (Data(#"{"status":true}"#.utf8), StubHTTPTransport.response(url: url, status: 200))
+            }
+            XCTAssertEqual(url.absoluteString, "https://up.ry.mk/api/upload/file")
+            XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
+            return (Data(#"{"status":true,"data":{"url":"/clip.m4a"}}"#.utf8), StubHTTPTransport.response(url: url, status: 200))
+        }
+        let api = ReDollarsAPI(transport: transport, download: VoiceDownloadStub())
+        try await api.react(id: 33, emoji: "👀", token: "fixture", viewer: 42, nickname: "用户")
+        let tag = try await api.upload(Data([1]), audio: true, token: "fixture")
+        XCTAssertEqual(tag, "[audio]https://up.ry.mk/clip.m4a[/audio]")
+        let sample = try await api.voice(XCTUnwrap(URL(string: "https://up.ry.mk/clip.m4a")))
+        XCTAssertEqual(sample, Data([1, 2, 3]))
+        for address in ["https://other.example/clip.m4a", "https://up.ry.mk/large"] {
+            do {
+                _ = try await api.voice(XCTUnwrap(URL(string: address)))
+                XCTFail("应拒绝其他来源和超限文件")
+            } catch {
+                XCTAssertEqual(error as? Failure, .badResponse)
+            }
+        }
+    }
+
+    func testComponentIdentityAndAuthenticationStaySeparateFromTheSite() async throws {
+        let transport = StubHTTPTransport { request, follow, index in
+            XCTAssertFalse(follow)
+            XCTAssertFalse(request.httpShouldHandleCookies)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.host, "rd.ry.mk")
+            if index == 0 {
+                XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+                XCTAssertTrue(url.query?.contains("before_id=55") == true)
+                let row = #"[{"id":33,"bangumi_id":"00123","uid":"0","timestamp":"22","message":"[quote=4][/quote]好","reply_to_id":4,"reactions":[{"emoji":"👀","user_id":42}]}]"#
+                return (Data(row.utf8), StubHTTPTransport.response(url: url, status: 200))
+            }
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer fixture")
+            return (Data(#"{"status":true,"user":{"id":"42","nickname":"昵称"}}"#.utf8), StubHTTPTransport.response(url: url, status: 200))
+        }
+        let api = ReDollarsAPI(transport: transport)
+        let rows = try await api.messages(after: nil, before: 55)
+        XCTAssertEqual(rows.first?.id, "00123")
+        XCTAssertEqual(rows.first?.roomID, 33)
+        XCTAssertEqual(rows.first?.uid, 0)
+        XCTAssertEqual(rows.first?.replyTo, 4)
+        XCTAssertEqual(rows.first?.reactions[42], "👀")
+        let name = try await api.authorize(token: "fixture", viewer: 42)
+        XCTAssertEqual(name, "昵称")
+        do {
+            _ = try await api.authorize(token: "fixture", viewer: 7)
+            XCTFail("必须拒绝其他账号的令牌")
+        } catch {
+            XCTAssertEqual(error as? Failure, .badResponse)
+        }
+    }
+
     func testRawAndHTMLBatchesAndSingleFieldWrite() async throws {
         let first = #"[{"msg":"[b]你好[/b]\n\n(bgm38)","id":"12345678901234567","uid":"42","timestamp":99},{"id":12,"uid":7,"timestamp":99,"msg":"<span style=\"font-weight:bold\">文字</span>","is_html":1}]"#
         let transport = StubHTTPTransport { request, followRedirects, index in
