@@ -1046,7 +1046,13 @@ public struct CachedAsyncImage<Content: View, Placeholder: View>: View {
     private let onSizeResolved: ((CGSize) -> Void)?
     private let onImageResolved: ((DecodedImage) -> Void)?
     private let onLoadFailed: (@MainActor () -> Void)?
-    private let content: (Image) -> Content
+    /// 普通调用逐帧提供 Image，固定尺寸的渲染器也可以直接接收解码结果，自行播放。
+    enum Renderer {
+        case image((Image) -> Content)
+        case decoded((DecodedImage) -> Content)
+    }
+
+    private let renderer: Renderer
     private let phasePlaceholder: (CachedImagePlaceholderPhase) -> Placeholder
 
     @Environment(\.chogumiImageProvider) private var imageProvider
@@ -1067,14 +1073,16 @@ public struct CachedAsyncImage<Content: View, Placeholder: View>: View {
         @ViewBuilder content: @escaping (Image) -> Content,
         @ViewBuilder placeholder: @escaping () -> Placeholder
     ) {
-        self.url = url
-        self.placeholderCandidates = placeholderCandidates
-        self.maxPixelSize = maxPixelSize
-        self.onSizeResolved = onSizeResolved
-        self.onImageResolved = onImageResolved
-        self.onLoadFailed = onLoadFailed
-        self.content = content
-        self.phasePlaceholder = { _ in placeholder() }
+        self.init(
+            url: url,
+            placeholderCandidates: placeholderCandidates,
+            maxPixelSize: maxPixelSize,
+            onSizeResolved: onSizeResolved,
+            onImageResolved: onImageResolved,
+            onLoadFailed: onLoadFailed,
+            renderer: .image(content),
+            phasePlaceholder: { _ in placeholder() }
+        )
     }
 
     public init(
@@ -1087,13 +1095,35 @@ public struct CachedAsyncImage<Content: View, Placeholder: View>: View {
         @ViewBuilder content: @escaping (Image) -> Content,
         @ViewBuilder phasePlaceholder: @escaping (CachedImagePlaceholderPhase) -> Placeholder
     ) {
+        self.init(
+            url: url,
+            placeholderCandidates: placeholderCandidates,
+            maxPixelSize: maxPixelSize,
+            onSizeResolved: onSizeResolved,
+            onImageResolved: onImageResolved,
+            onLoadFailed: onLoadFailed,
+            renderer: .image(content),
+            phasePlaceholder: phasePlaceholder
+        )
+    }
+
+    init(
+        url: URL?,
+        placeholderCandidates: [URL] = [],
+        maxPixelSize: Int? = nil,
+        onSizeResolved: ((CGSize) -> Void)? = nil,
+        onImageResolved: ((DecodedImage) -> Void)? = nil,
+        onLoadFailed: (@MainActor () -> Void)? = nil,
+        renderer: Renderer,
+        @ViewBuilder phasePlaceholder: @escaping (CachedImagePlaceholderPhase) -> Placeholder
+    ) {
         self.url = url
         self.placeholderCandidates = placeholderCandidates
         self.maxPixelSize = maxPixelSize
         self.onSizeResolved = onSizeResolved
         self.onImageResolved = onImageResolved
         self.onLoadFailed = onLoadFailed
-        self.content = content
+        self.renderer = renderer
         self.phasePlaceholder = phasePlaceholder
     }
 
@@ -1106,7 +1136,12 @@ public struct CachedAsyncImage<Content: View, Placeholder: View>: View {
 
         Group {
             if let displayed {
-                DecodedImageDisplayView(decoded: displayed, content: content)
+                switch renderer {
+                case .image(let content):
+                    DecodedImageDisplayView(decoded: displayed, content: content)
+                case .decoded(let content):
+                    content(displayed)
+                }
             } else {
                 phasePlaceholder(placeholderPhase)
             }

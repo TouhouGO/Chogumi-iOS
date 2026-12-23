@@ -25,7 +25,7 @@ struct BlogScreen: View {
     @State private var titleTuck = ChogumiScrollTuckModel()
     @State private var mastheadCollapseThreshold: CGFloat = ReaderLayoutMetrics.indexMastheadCollapseThreshold
     @State private var lastScrollOffsetY: CGFloat = 0
-    @State private var readingProgress: Double = 0
+    @State private var readingProgress = BlogReadingProgress()
     @State private var floorAnchorController = ReaderFloorAnchorController()
     @Namespace private var replyDockNamespace
 
@@ -252,10 +252,7 @@ struct BlogScreen: View {
                 )
             } action: { previousMetrics, nextMetrics in
                 lastScrollOffsetY = nextMetrics.offsetY
-                let nextProgress = nextMetrics.readingProgress
-                if abs(nextProgress - readingProgress) >= 0.005 || nextProgress == 0 || nextProgress == 1 {
-                    readingProgress = nextProgress
-                }
+                readingProgress.update(nextMetrics.readingProgress)
                 titleTuck.update(
                     progress: ChogumiScrollTuckTitleMetrics.progress(
                         scrollOffsetY: nextMetrics.offsetY,
@@ -271,7 +268,7 @@ struct BlogScreen: View {
                 }
             }
             .overlay(alignment: .top) {
-                readingProgressRail
+                BlogReadingProgressRail(progress: readingProgress)
             }
             .scrollEdgeEffectStyle(.soft, for: .top)
             .scrollEdgeEffectHidden(true, for: .bottom)
@@ -333,28 +330,13 @@ struct BlogScreen: View {
         )
     }
 
-    private var readingProgressRail: some View {
-        GeometryReader { proxy in
-            Rectangle()
-                .fill(ChogumiColors.accent)
-                .frame(
-                    width: max(0, proxy.size.width * readingProgress),
-                    height: ReaderLayoutMetrics.readingProgressRailHeight
-                )
-        }
-        .frame(height: ReaderLayoutMetrics.readingProgressRailHeight)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
     // MARK: - 社论抬头与关联作品书签
 
     private func articleMasthead(_ details: BlogDetailsBo) -> some View {
-        let metaParts = BlogReadingPresentation.headerMetaParts(
+        let metadata = BlogArticleMetadataLabel(
             createdAtMillis: details.createdAtMillis,
-            rawContent: details.content,
-            nowMillis: container.appTime.nowMillis,
-            timeZone: BangumiSite.displayTimeZone
+            readingMinutes: BlogReadingPresentation.estimatedReadingMinutes(for: details.content),
+            appTime: container.appTime
         )
 
         return VStack(alignment: .leading, spacing: ChogumiSpacing.sm) {
@@ -396,12 +378,7 @@ struct BlogScreen: View {
                                 .foregroundStyle(ChogumiColors.inkPrimary)
                                 .lineLimit(1)
 
-                            MetaText(
-                                metaParts,
-                                font: ChogumiTypography.meta.monospacedDigit(),
-                                color: ChogumiColors.inkSecondary,
-                                lineLimit: 1
-                            )
+                            metadata
                         }
 
                         Spacer(minLength: 0)
@@ -409,13 +386,8 @@ struct BlogScreen: View {
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-            } else if !metaParts.isEmpty {
-                MetaText(
-                    metaParts,
-                    font: ChogumiTypography.meta.monospacedDigit(),
-                    color: ChogumiColors.inkSecondary,
-                    lineLimit: 1
-                )
+            } else {
+                metadata
             }
         }
         .padding(.horizontal, ChogumiReadingMetrics.horizontalMargin)
@@ -687,6 +659,7 @@ struct BlogScreen: View {
                             .id(floor.thread.anchor.id)
                         }
                     }
+                    .modifier(CommentFloorColumnLayout())
                 }
             }
         }
