@@ -71,6 +71,19 @@ public struct DollarsHistory: Equatable, Sendable {
     public private(set) var messages: [DollarsMessage] = []
     public var connected = false
     public var oldestReached = false
+    private var deletedKeys: [Int64: String] = [:]
+
+    private struct Origin: Hashable {
+        let id: String
+        let uid: Int
+        let timestamp: Int64
+
+        init(_ row: DollarsMessage) {
+            id = row.wireID
+            uid = row.uid
+            timestamp = row.timestamp
+        }
+    }
     public var since: Int64 { max(0, (messages.last?.timestamp ?? 0) - 1) }
     public var cursor: Int64? { messages.compactMap(\.roomID).max() }
 
@@ -92,25 +105,40 @@ public struct DollarsHistory: Equatable, Sendable {
         var keys = [String: Int]()
         var records = [Int64: Int]()
         for (index, row) in messages.enumerated() {
-            keys[row.id] = index
+            if !row.removed { keys[row.id] = index }
             if let room = row.roomID { records[room] = index }
         }
         for row in batch {
-            let index = row.roomID.flatMap { records[$0] } ?? keys[row.id]
-            if let index {
-                guard let room = row.roomID else { continue }
-                keys[next.messages[index].id] = nil
-                next.messages[index] = row
-                keys[row.id] = index
-                records[room] = index
-            } else {
-                keys[row.id] = next.messages.count
-                if let room = row.roomID { records[room] = next.messages.count }
-                next.messages.append(row)
+            let match = row.roomID.flatMap { records[$0] } ?? (row.removed ? nil : keys[row.id])
+            if match != nil && row.roomID == nil { continue }
+            if let match, !next.messages[match].removed {
+                let old = next.messages[match].id
+                keys[old] = nil
+                if row.removed, let room = row.roomID { next.deletedKeys[room] = old }
             }
+            let index = match ?? next.messages.count
+            if let room = row.roomID {
+                records[room] = index
+                if !row.removed { next.deletedKeys[room] = nil }
+            }
+            if !row.removed { keys[row.id] = index }
+            if let match { next.messages[match] = row } else { next.messages.append(row) }
+        }
+        // 已映射的删除只按原文摘要遮挡。未映射时按原站编号、作者与时间遮挡原站副本。
+        let hidden = Set(next.deletedKeys.values)
+        let unmapped = Set(next.messages.compactMap { row -> Origin? in
+            guard row.removed, let room = row.roomID, next.deletedKeys[room] == nil else { return nil }
+            return Origin(row)
+        })
+        next.messages.removeAll {
+            $0.roomID == nil && (hidden.contains($0.id) || unmapped.contains(Origin($0)))
         }
         next.messages.sort { $0.timestamp < $1.timestamp }
         if !older { next.messages = Array(next.messages.suffix(max(500, messages.count))) }
+        if !next.deletedKeys.isEmpty {
+            let kept = Set(next.messages.compactMap(\.roomID))
+            next.deletedKeys = next.deletedKeys.filter { kept.contains($0.key) }
+        }
         return next
     }
 

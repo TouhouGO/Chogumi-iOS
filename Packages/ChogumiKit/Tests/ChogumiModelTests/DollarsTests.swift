@@ -2,6 +2,30 @@ import ChogumiModel
 import XCTest
 
 final class DollarsTests: XCTestCase {
+    func testDeletionSuppressesAnUnmappedSiteCopyAndReplay() {
+        let site = message("已删除", at: 100)
+        let other = message("已删除", at: 100, mine: false)
+        let gone = message("", at: 100, roomID: 7, removed: true)
+        let next = DollarsHistory().merging([site, other]).merging([gone])
+        XCTAssertEqual(next.messages.filter { !$0.removed }, [other])
+        XCTAssertEqual(next.merging([site, other]), next)
+        XCTAssertNil(next.resolve(7))
+        XCTAssertEqual(next.cursor, 7)
+    }
+
+    func testMappedDeletionKeepsTheOtherPostAtTheSameSecond() {
+        let site = message("甲", at: 100)
+        let second = message("乙", at: 100)
+        let gone = message("", at: 100, roomID: 7, removed: true)
+        let first = DollarsHistory().merging([message("甲", at: 100, roomID: 7), second]).merging([gone, gone])
+        let replayed = first.merging([site, second])
+        XCTAssertEqual(replayed.messages.filter { !$0.removed }, [second])
+        XCTAssertEqual(first, replayed)
+        let both = replayed.merging([message("乙", at: 100, roomID: 8), message("", at: 100, roomID: 8, removed: true)])
+        XCTAssertTrue(both.merging([site, second]).messages.allSatisfy(\.removed))
+        XCTAssertEqual(both.cursor, 8)
+    }
+
     func testComponentIdentityDoesNotReplaceAnotherPostInSameSecond() {
         let a = message("早", at: 100)
         let b = message("晚", at: 100)
@@ -19,8 +43,8 @@ final class DollarsTests: XCTestCase {
         XCTAssertEqual(message("[mask]秘密[/mask]", at: 1).preview, "[剧透内容已隐藏]")
     }
 
-    private func message(_ body: String, at stamp: Int64, mine: Bool = true) -> DollarsMessage {
-        DollarsMessage(id: "reused", uid: mine ? 42 : 7, nickname: "昵称", avatar: nil, timestamp: stamp, body: body, mine: mine)
+    private func message(_ body: String, at stamp: Int64, mine: Bool = true, roomID: Int64? = nil, removed: Bool = false) -> DollarsMessage {
+        DollarsMessage(id: "reused", uid: mine ? 42 : 7, nickname: "昵称", avatar: nil, timestamp: stamp, body: body, mine: mine, roomID: roomID, removed: removed)
     }
 
     func testAvatarUsesUIDForProfileAndNicknameForMentions() {
