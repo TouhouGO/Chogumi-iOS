@@ -231,7 +231,7 @@ struct DollarsScreen: View {
             }
             .onChange(of: rows.last?.id) { _, last in
                 if reader.atBottom, let last {
-                    reader.position.scrollTo(edge: .bottom)
+                    reader.position.scrollTo(id: last, anchor: .bottom)
                     model.notes.read = last
                 }
             }

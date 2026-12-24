@@ -53,6 +53,7 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
             ("DollarsScreen", "GlassEffectContainer("),
             ("DollarsScreen", "reader.follow("),
             ("DollarsScreen", "reader.resize(height)"),
+            ("DollarsScreen", "reader.position.scrollTo(id: last, anchor: .bottom)"),
             ("RoomReader", "position.scrollTo(edge: .bottom)"),
             ("RoomReader", "atBottom, !tracking, trail.depth == 0"),
             ("DollarsScreen", ".frame(in: .named("),
@@ -72,10 +73,12 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
                     self.assertEqual(any(token in error for error in errors), expected)
 
     def test_room_must_not_seek_the_estimated_last_row_during_resize(self) -> None:
+        reader = "Chogumi/Features/Messages/RoomReader.swift"
         screen = "Chogumi/Features/Messages/DollarsScreen.swift"
-        line = "reader.position.scrollTo(id: last, anchor: .bottom)"
-        for source, expected in ((line, True), ("// " + line, False), (line.replace("last", "position"), False)):
-            errors = check_file_content(screen, source)
+        line = "position.scrollTo(id: last, anchor: .bottom)"
+        for file, source, expected in ((reader, line, True), (reader, "// " + line, False),
+                                       (reader, line.replace("last", "target.id"), False), (screen, line, False)):
+            errors = check_file_content(file, source)
             self.assertEqual(any("estimated last row" in hit for hit in errors), expected)
 
     def test_room_cannot_clear_media_on_late_receipt(self) -> None:

@@ -306,7 +306,8 @@ ROOM_CODE = {
     "Chogumi/Features/Messages/DollarsScreen.swift": (
         "DollarsLine.group(", "RoomReplyTile(", "GlassEffectContainer(", "reader.follow(",
         ".id(reader.bottomGeneration)", ".onChange(of: reader.bottomGeneration)", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)",
-        "if line.ends", "reader.resize(height)", ".frame(in: .named(", "media.consume(", "RoomActions(", ".scrollPosition($reader.position)",
+        "if line.ends", "reader.resize(height)", "reader.position.scrollTo(id: last, anchor: .bottom)",
+        ".frame(in: .named(", "media.consume(", "RoomActions(", ".scrollPosition($reader.position)",
     ),
     "Chogumi/Features/Messages/RoomBubble.swift": ("RoomReplyTile(", "RoomMessageStack", "parent?.preview"),
     "Chogumi/Features/Messages/RoomReader.swift": (
@@ -326,9 +327,10 @@ def check_file_content(rel: str, text: str) -> list[str]:
     for token in ROOM_CODE.get(rel, ()):
         if token not in code_only:
             violations.append(f"{rel}: missing room interaction `{token}`")
-    if rel == "Chogumi/Features/Messages/DollarsScreen.swift":
+    if rel == "Chogumi/Features/Messages/RoomReader.swift":
         if re.search(r"\.scrollTo\s*\(\s*id:\s*last\s*,\s*anchor:\s*\.bottom\s*\)", code_only):
             violations.append(f"{rel}: follow the bottom edge instead of the estimated last row")
+    if rel == "Chogumi/Features/Messages/DollarsScreen.swift":
         if re.search(r"\.onChange\s*\(\s*of:\s*model\.(?:sent|notes\.pending)\b", code_only):
             violations.append(f"{rel}: a late receipt must never consume the next attachment")
 

@@ -45,8 +45,10 @@ struct ChatComposerRow<Accessory: View>: View {
                         .frame(width: tap, height: tap)
                         .labelStyle(.iconOnly)
                         .buttonStyle(.plain)
+                        .transition(.identity)
                 } else {
                     sendOrbButton.frame(width: tap, height: tap)
+                        .transition(.identity)
                 }
             } else {
                 sendOrbButton
@@ -85,15 +87,18 @@ struct ChatComposerRow<Accessory: View>: View {
         Button {
             send()
         } label: {
-            Group {
+            // 点击区域与底色始终是一个实体，输入栏收起时只替换内部图标。
+            ZStack {
                 if isSending {
                     ProgressView()
                         .controlSize(.small)
                         .tint(ChogumiColors.onAccent)
+                        .transition(.identity)
                 } else {
                     Image(systemName: "arrow.up")
                         .font(.system(.callout, design: .default, weight: .bold))
                         .foregroundStyle(ChogumiColors.onAccent)
+                        .transition(.identity)
                 }
             }
             .frame(
