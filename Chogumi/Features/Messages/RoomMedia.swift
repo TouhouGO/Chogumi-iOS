@@ -17,6 +17,11 @@ final class RoomMedia {
     private var recordingURL: URL?
     private(set) var photo: UIImage?
     private(set) var bytes: Data?
+    private(set) var attachmentID = UUID()
+
+    func consume(_ id: UUID) {
+        if attachmentID == id && bytes != nil { clear() }
+    }
     private(set) var seconds = 0
     var error: String?
     var recording: Bool { recorder != nil }
@@ -137,6 +142,7 @@ final class RoomMedia {
     }
 
     func clear() {
+        attachmentID = UUID()
         stopPlayback()
         timer?.cancel()
         recorder?.stop()

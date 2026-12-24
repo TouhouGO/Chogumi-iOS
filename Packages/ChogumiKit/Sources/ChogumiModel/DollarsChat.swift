@@ -1,0 +1,98 @@
+import Foundation
+
+/// 可见消息切段后同时决定昵称、日期与组尾头像。未读标记本身就是分段点。
+public struct DollarsLine: Identifiable, Sendable {
+    public let message: DollarsMessage
+    public let starts: Bool
+    public let ends: Bool
+    public let newDay: Bool
+    public var id: String { message.id }
+
+    public static func group(_ rows: [DollarsMessage], firstUnread: String?, zone: TimeZone) -> [Self] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        var result: [Self] = []
+        var previous: DollarsMessage?
+        var previousDay: Date?
+        var starts = true
+        var newDay = true
+        for row in rows {
+            let day = calendar.startOfDay(for: Date(timeIntervalSince1970: TimeInterval(row.timestamp)))
+            if let previous {
+                let crossesDay = previousDay != day
+                let split = crossesDay || row.id == firstUnread || row.uid <= 0 || row.uid != previous.uid ||
+                    row.mine != previous.mine || TimeInterval(row.timestamp) - TimeInterval(previous.timestamp) > 180
+                result.append(Self(message: previous, starts: starts, ends: split, newDay: newDay))
+                starts = split
+                newDay = crossesDay
+            }
+            previous = row
+            previousDay = day
+        }
+        if let previous { result.append(Self(message: previous, starts: starts, ends: true, newDay: newDay)) }
+        return result
+    }
+}
+
+extension DollarsMessage {
+    // 混合或嵌套遮罩交给富文本渲染器。只有完整的一层才折叠为整条提示。
+    private var maskedText: String? {
+        guard masked, let mask = displayBody.wholeMatch(of: /\[mask\]([\s\S]+)\[\/mask\]/.ignoresCase()),
+              !mask.1.localizedCaseInsensitiveContains("[mask]"),
+              !mask.1.localizedCaseInsensitiveContains("[/mask]") else { return nil }
+        return String(mask.1)
+    }
+
+    public var wholeMask: Bool { maskedText != nil }
+
+    public var chatText: String {
+        if let maskedText { return maskedText }
+        let text = displayBody
+        guard subject != nil, let link = text.firstMatch(of: /(?:^|\s)https?:\/\/(?:bgm\.tv|bangumi\.tv|chii\.in)\/subject\/([0-9]+)\/?$/),
+              Int(link.1) == subject else { return text }
+        return String(text[..<link.range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+/// 只保存消息身份和纵向偏移，不快照正文。返回时重新查找可见消息，避免带回已屏蔽的内容。
+public struct DollarsTrail: Sendable {
+    public struct Anchor: Sendable, Equatable {
+        public let id: String
+        public let shift: CGFloat
+
+        public init(id: String, shift: CGFloat) {
+            self.id = id
+            self.shift = shift
+        }
+    }
+
+    public enum Target: Sendable, Equatable {
+        case bottom
+        case anchor(Anchor)
+    }
+
+    private struct Stop: Sendable, Equatable {
+        let anchors: [Anchor]
+        let latest: String?
+    }
+
+    private var stops: [Stop] = []
+    public init() {}
+    public var depth: Int { stops.count }
+    public var source: String? { stops.last?.anchors.first?.id }
+
+    public mutating func push(_ anchors: [Anchor], latest: String?) {
+        let next = Stop(anchors: anchors, latest: latest)
+        guard !anchors.isEmpty, stops.last != next else { return }
+        if stops.count == 32 { stops.removeFirst() }
+        stops.append(next)
+    }
+
+    public mutating func pop(available: Set<String>, latest: String?) -> Target? {
+        while let stop = stops.popLast() {
+            if let last = stop.latest, last == latest { return .bottom }
+            if let target = stop.anchors.first(where: { available.contains($0.id) }) { return .anchor(target) }
+        }
+        return nil
+    }
+}

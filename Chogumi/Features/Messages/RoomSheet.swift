@@ -5,10 +5,7 @@ import SwiftUI
 struct RoomSheet: View {
     let page: RoomPanel
     @Bindable var model: DollarsViewModel
-    let selected: DollarsMessage?
     let jump: (DollarsMessage) -> Void
-    let mention: (DollarsMessage) -> Void
-    let reply: (DollarsMessage) -> Void
     let pick: () -> Void
     let record: () -> Void
     @State private var query = ""
@@ -22,7 +19,6 @@ struct RoomSheet: View {
         case .settings: "聊天室设置"
         case .search: "查找消息"
         case .authorize: "组件独立授权"
-        case .actions: selected?.name ?? "消息操作"
         case .attach: "添加到消息"
         }
     }
@@ -36,7 +32,6 @@ struct RoomSheet: View {
                 case .attach: attachments
                 case .search: search
                 case .authorize: List { authorization }
-                case .actions: actions
                 }
             }
             .navigationTitle(title)
@@ -160,52 +155,12 @@ struct RoomSheet: View {
         .searchable(text: $query, prompt: "搜索记录或发言人")
     }
 
-    private var actions: some View {
-        List {
-            if let row = selected {
-                Text(verbatim: row.preview).lineLimit(2).foregroundStyle(.secondary)
-                if let id = row.roomID, model.connected {
-                    if model.authorized {
-                        ScrollView(.horizontal) {
-                            HStack {
-                                ForEach(["❤️", "👍", "😂", "✨", "👀", "😮"], id: \.self) { emoji in
-                                    Button(emoji) { model.react(id, emoji: emoji); dismiss() }
-                                        .buttonStyle(.borderless).font(.title2).padding(ChogumiSpacing.xs)
-                                }
-                            }
-                        }
-                    } else {
-                        NavigationLink("授权后回应消息") { List { authorization }.navigationTitle("组件独立授权") }
-                    }
-                    Button("回复", systemImage: "arrowshape.turn.up.left") { dismiss(); reply(row) }
-                }
-                if !row.mine && row.uid > 0 {
-                    Button("提及 \(row.name)") { dismiss(); mention(row) }
-                }
-                Button("复制文字") { UIPasteboard.general.string = copyTextOf(row.content); dismiss() }
-                let saved = model.notes.saved.contains(row.id)
-                Button(saved ? "取消收藏" : "收藏") {
-                    if saved { model.notes.saved.remove(row.id) } else { model.notes.saved.insert(row.id) }
-                    dismiss()
-                }
-                if !row.mine && row.uid > 0 {
-                    Button("在聊天室屏蔽", role: .destructive) {
-                        if model.parent(model.notes.reply)?.uid == row.uid { model.notes.reply = nil }
-                        model.notes.blocked.insert(row.uid)
-                        dismiss()
-                    }
-                }
-            }
-        }
-    }
 }
 
 struct RoomStatus: View {
     let model: DollarsViewModel
     let media: RoomMedia
-    let atBottom: Bool
-    @Binding var previous: String?
-    @Binding var target: String?
+    let reader: RoomReader
     let jump: (DollarsMessage) -> Void
     let mention: (DollarsMessage) -> Void
     @Environment(\.chogumiLoginGate) private var loginGate
@@ -235,28 +190,8 @@ struct RoomStatus: View {
                     Button("结束跟踪") { model.notes.clearReceipt() }
                 }
             }
-            HStack {
-                if let previous {
-                    Button("回到刚才") { target = previous; self.previous = nil }
-                }
-                if !atBottom {
-                    let newRows = unread
-                    let mentions = newRows.filter(model.addressed)
-                    if let first = mentions.first, model.notes.alerts != 2 {
-                        Button("@ \(mentions.count) 条提及") { jump(first) }
-                    }
-                    Button(newRows.isEmpty || model.notes.alerts != 0 ? "回到最新" : "↓ \(newRows.count) 条新消息") {
-                        previous = nil
-                        target = model.rows.last?.id
-                    }
-                }
-            }
-            if let id = model.notes.reply {
-                HStack {
-                    Text(verbatim: model.parent(id).map { "回复 \($0.name)　\($0.preview)" } ?? "原消息暂不可用").lineLimit(2)
-                    Spacer()
-                    Button("取消回复", systemImage: "xmark") { model.notes.reply = nil }.labelStyle(.iconOnly)
-                }
+            if reader.trail.depth > 0 || reader.showLatest {
+                navigation
             }
             if model.notes.masked {
                 HStack {
@@ -286,8 +221,52 @@ struct RoomStatus: View {
                 }
             }
         }
-        .padding(.horizontal, ChogumiSpacing.md)
         .font(ChogumiTypography.meta)
+    }
+
+    private var navigation: some View {
+        let rows = model.rows
+        let newRows = unread
+        let mentions = newRows.filter(model.addressed)
+        return HStack(spacing: ChogumiSpacing.xs) {
+            if reader.trail.depth > 0 {
+                Button {
+                    reader.back(rows)
+                } label: {
+                    HStack(spacing: ChogumiSpacing.xs) {
+                        Image(systemName: "arrow.uturn.backward")
+                        Text("回到刚才").font(ChogumiTypography.body.weight(.medium)).layoutPriority(1)
+                        if reader.trail.depth > 1 {
+                            Text(reader.trail.depth, format: .number).font(ChogumiTypography.numericBadge)
+                                .foregroundStyle(ChogumiColors.onAccent)
+                                .padding(ChogumiSpacing.xxs).background(ChogumiColors.accent, in: .circle)
+                        }
+                        Text(verbatim: rows.first { $0.id == reader.trail.source }?.preview ?? "")
+                            .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                    }.lineLimit(1).padding(.horizontal, ChogumiSpacing.md)
+                        .frame(minHeight: ChogumiControlMetrics.circularIconSide).contentShape(.capsule)
+                }.buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
+            } else {
+                Spacer()
+                if let first = mentions.first, model.notes.alerts != 2 {
+                    Button("@ \(mentions.count) 条提及") { jump(first) }
+                        .buttonStyle(.glass)
+                }
+            }
+            Button {
+                reader.latest()
+            } label: {
+                HStack(spacing: ChogumiSpacing.xxs) {
+                    Image(systemName: "arrow.down").font(ChogumiTypography.bodyReading)
+                    if !newRows.isEmpty && model.notes.alerts == 0 {
+                        Text(newRows.count, format: .number).font(ChogumiTypography.numericBadge)
+                    }
+                }
+                .frame(minWidth: ChogumiControlMetrics.circularIconSide, minHeight: ChogumiControlMetrics.circularIconSide)
+                .contentShape(.capsule)
+            }.buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
+                .accessibilityLabel(Text(verbatim: newRows.isEmpty || model.notes.alerts != 0 ? "回到最新" : "回到最新，\(newRows.count) 条新消息"))
+        }
     }
 
     private func candidates(_ part: String) -> [DollarsMessage] {

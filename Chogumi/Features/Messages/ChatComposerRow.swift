@@ -12,25 +12,14 @@ struct ChatComposerRow<Accessory: View>: View {
     let isSending: Bool
     let canSend: Bool
     let send: () -> Void
+    var voice: (() -> Void)? = nil
+    var hasAttachment = false
     @ViewBuilder let accessory: () -> Accessory
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(alignment: .bottom, spacing: ChogumiSpacing.xs) {
-            Button(action: toggleSmileyPicker) {
-                Image(systemName: isSmileyPickerOpen ? "keyboard" : "face.smiling")
-                    .font(ChogumiTypography.bodyReading)
-                    .foregroundStyle(isSmileyPickerOpen ? ChogumiColors.accent : ChogumiColors.inkSecondary)
-                    .frame(
-                        width: InboxLayoutMetrics.pmComposerSendOrbSize,
-                        height: InboxLayoutMetrics.pmComposerSendOrbSize
-                    )
-                    .contentShape(.circle)
-            }
-            .buttonStyle(.plain)
-            .disabled(isSending)
-            .accessibilityLabel(Text(verbatim: isSmileyPickerOpen ? "切换回键盘" : "打开表情面板"))
-
+        HStack(alignment: .bottom, spacing: voice == nil ? ChogumiSpacing.xs : 0) {
+            if voice == nil { smileyButton }
             TextField(
                 "",
                 text: $text,
@@ -40,12 +29,28 @@ struct ChatComposerRow<Accessory: View>: View {
             .font(ChogumiTypography.bodyReading)
             .foregroundStyle(ChogumiColors.inkPrimary)
             .lineLimit(1...5)
-            .disabled(isSending)
+            .disabled(isSending && voice == nil)
             .focused(focus)
-            .frame(minHeight: InboxLayoutMetrics.pmComposerFieldMinHeight)
+            .padding(.leading, voice == nil ? 0 : ChogumiSpacing.md)
+            .padding(.vertical, voice == nil ? 0 : ChogumiSpacing.xs)
+            .frame(minHeight: voice == nil ? InboxLayoutMetrics.pmComposerFieldMinHeight : tap)
 
             accessory()
-            sendOrbButton
+            if let voice {
+                smileyButton
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasAttachment && !canSend && !isSending {
+                    Button("语音", systemImage: "mic", action: voice)
+                        .font(ChogumiTypography.sectionTitle)
+                        .foregroundStyle(ChogumiColors.inkSecondary)
+                        .frame(width: tap, height: tap)
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
+                } else {
+                    sendOrbButton.frame(width: tap, height: tap)
+                }
+            } else {
+                sendOrbButton
+            }
         }
         .onChange(of: focus.wrappedValue) { _, focused in
             if focused, isSmileyPickerOpen {
@@ -54,6 +59,26 @@ struct ChatComposerRow<Accessory: View>: View {
                 }
             }
         }
+    }
+
+    private var tap: CGFloat {
+        voice == nil ? InboxLayoutMetrics.pmComposerSendOrbSize : ChogumiControlMetrics.circularIconSide
+    }
+
+    private var smileyButton: some View {
+        Button(action: toggleSmileyPicker) {
+            Image(systemName: isSmileyPickerOpen ? "keyboard" : "face.smiling")
+                .font(ChogumiTypography.bodyReading)
+                .foregroundStyle(isSmileyPickerOpen ? ChogumiColors.accent : ChogumiColors.inkSecondary)
+                .frame(
+                    width: tap,
+                    height: tap
+                )
+                .contentShape(.circle)
+        }
+        .buttonStyle(.plain)
+        .disabled(isSending)
+        .accessibilityLabel(Text(verbatim: isSmileyPickerOpen ? "切换回键盘" : "打开表情面板"))
     }
 
     private var sendOrbButton: some View {

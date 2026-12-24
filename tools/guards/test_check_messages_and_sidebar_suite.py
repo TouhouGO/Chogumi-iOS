@@ -43,6 +43,38 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
         for token in ("ChatBubble(", "ChatComposerRow(", "所有人可见", "scenePhase == .active", "loginGate.run"):
             self.assertTrue(any(token in hit for hit in bad), bad)
 
+    def test_room_layout_and_reply_lifetime(self) -> None:
+        for name, token in (
+            ("DollarsScreen", "DollarsLine.group("),
+            ("DollarsScreen", ".id(reader.bottomGeneration)"),
+            ("DollarsScreen", ".onChange(of: reader.bottomGeneration)"),
+            ("DollarsScreen", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)"),
+            ("DollarsScreen", "RoomReplyTile("),
+            ("DollarsScreen", "GlassEffectContainer("),
+            ("DollarsScreen", "reader.follow("),
+            ("DollarsScreen", "if reader.height > 0"),
+            ("DollarsScreen", ".frame(in: .named("),
+            ("RoomReader", "offset + rect.minY - shift"),
+            ("RoomBubble", "RoomReplyTile("),
+            ("RoomBubble", "RoomMessageStack"),
+            ("RoomReader", "DollarsTrail("),
+            ("RoomReader", "position.scrollTo(y:"),
+            ("RoomSheet", "reader.back("),
+            ("DollarsViewModel", "try next.stage("),
+            ("DollarsViewModel", "submitted()"),
+        ):
+            rel = "Chogumi/Features/Messages/" + name + ".swift"
+            for source, expected in (("// " + token, True), ('let text = "' + token + '"', True), (token, False)):
+                with self.subTest(name=name, token=token, source=source):
+                    errors = check_file_content(rel, source)
+                    self.assertEqual(any(token in error for error in errors), expected)
+
+    def test_room_cannot_clear_media_on_late_receipt(self) -> None:
+        source = ".onChange(of: model.sent) { _, _ in media.clear() }"
+        for text, expected in ((source, True), ("// " + source, False)):
+            errors = check_file_content("Chogumi/Features/Messages/DollarsScreen.swift", text)
+            self.assertEqual(any("late receipt" in error for error in errors), expected)
+
     def test_dollars_stream_requires_soft_top_edge(self) -> None:
         path = "Chogumi/Features/Messages/DollarsScreen.swift"
         soft = ".scrollEdgeEffectStyle(.soft, for: .top)"

@@ -142,7 +142,7 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         (".onScrollTargetVisibilityChange(", "Preserve the return point while reading a quote"),
         ("ChatBubble(", "Dollars uses the shared BBCode bubble"),
         ("ChatComposerRow(", "Dollars uses the shared chat input"),
-        ('MetaText(["公共聊天室", "所有人可见"]', "Public visibility must be explicit before sending"),
+        ('Text("所有人可见")', "Public visibility must be explicit before sending"),
         (".safeAreaBar(edge: .bottom)", "The input belongs in the native bottom bar"),
         ("scenePhase == .active", "Poll only while in the foreground"),
         ("loginGate.run", "Gate public writes before submitting"),
@@ -301,10 +301,31 @@ def _check_inbox_segmented_toolbar_stability(rel: str, code_only: str) -> list[s
     return violations
 
 
+# 群聊的交互只检查实际代码，不把注释或字符串算作实现。
+ROOM_CODE = {
+    "Chogumi/Features/Messages/DollarsScreen.swift": (
+        "DollarsLine.group(", "RoomReplyTile(", "GlassEffectContainer(", "reader.follow(",
+        ".id(reader.bottomGeneration)", ".onChange(of: reader.bottomGeneration)", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)",
+        "if line.ends", "if reader.height > 0", ".frame(in: .named(", "media.consume(", "RoomActions(", ".scrollPosition($reader.position)",
+    ),
+    "Chogumi/Features/Messages/RoomBubble.swift": ("RoomReplyTile(", "RoomMessageStack", "parent?.preview"),
+    "Chogumi/Features/Messages/RoomReader.swift": ("DollarsTrail(", "position.scrollTo(y:", "offset + rect.minY - shift", "trail.pop(", "trail.push("),
+    "Chogumi/Features/Messages/RoomSheet.swift": ("reader.back(", "reader.latest()"),
+    "Chogumi/Features/Messages/DollarsViewModel.swift": ("try next.stage(", "submitted()", "generation == editGeneration"),
+}
+
+
 def check_file_content(rel: str, text: str) -> list[str]:
     violations: list[str] = []
     prod_code = mask_swift(strip_debug_blocks(text), keep_strings=True)
     code_only = mask_swift(strip_debug_blocks(text), keep_strings=False)
+
+    for token in ROOM_CODE.get(rel, ()):
+        if token not in code_only:
+            violations.append(f"{rel}: missing room interaction `{token}`")
+    if rel == "Chogumi/Features/Messages/DollarsScreen.swift":
+        if re.search(r"\.onChange\s*\(\s*of:\s*model\.(?:sent|notes\.pending)\b", code_only):
+            violations.append(f"{rel}: a late receipt must never consume the next attachment")
 
     for token, reason in REQUIRED_TOKENS_BY_FILE.get(rel, []):
         if token not in prod_code:
@@ -348,7 +369,7 @@ def check_file_content(rel: str, text: str) -> list[str]:
 
 def run(repo_root: Path = REPO_ROOT) -> list[str]:
     violations: list[str] = []
-    tracked = sorted(set(REQUIRED_TOKENS_BY_FILE) | set(FORBIDDEN_PATTERNS_BY_FILE))
+    tracked = sorted(set(REQUIRED_TOKENS_BY_FILE) | set(FORBIDDEN_PATTERNS_BY_FILE) | set(ROOM_CODE))
     for rel in tracked:
         path = repo_root / rel
         if not path.exists():

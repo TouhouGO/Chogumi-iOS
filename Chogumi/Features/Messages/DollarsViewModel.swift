@@ -4,43 +4,6 @@ import ChogumiUI
 import Foundation
 import Observation
 
-struct RoomNotes: Codable, Equatable {
-    var enhanced: Bool?
-    var draft = ""
-    var reply: Int64?
-    var masked = false
-    var mentions: [String: Int] = [:]
-    var read: String?
-    var anchor: String?
-    var blocked: Set<Int> = []
-    var saved: Set<String> = []
-    var alerts = 1
-    var pending: String?
-    var seen: Set<String> = []
-    var rejected = false
-
-    mutating func clearReceipt() {
-        pending = nil
-        seen = []
-        rejected = false
-    }
-
-    func wire(attachment: String?, connected: Bool) -> String {
-        var body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if connected {
-            body.append(" ")
-            for (name, uid) in mentions.sorted(by: { $0.key.count > $1.key.count })
-            where uid > 0 && !name.contains("[") && !name.contains("]") {
-                body = body.replacingOccurrences(of: "@\(name) ", with: "[user=\(uid)]\(name)[/user] ")
-            }
-            body = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        if masked && !body.isEmpty { body = "[mask]\(body)[/mask]" }
-        if let attachment { body += (body.isEmpty ? "" : "\n") + attachment }
-        return (reply.map { "[quote=\($0)][/quote]" } ?? "") + body
-    }
-}
-
 @MainActor
 @Observable
 final class DollarsViewModel {
@@ -54,16 +17,25 @@ final class DollarsViewModel {
     private(set) var history: Load<DollarsHistory> = .pending
     private(set) var isSending = false
     private(set) var busy = false
-    private(set) var sent = 0
-    var notes: RoomNotes {
-        didSet {
-            guard notes != oldValue, owner == container.accountSession, viewer > 0 else { return }
-            do {
-                UserDefaults.standard.set(try JSONEncoder().encode(notes), forKey: storageKey)
-            } catch {
-                report(.storage)
+    private var storedNotes: DollarsNotes
+    private var editGeneration: UInt64 = 0
+    var notes: DollarsNotes {
+        get { storedNotes }
+        set {
+            guard newValue != storedNotes, owner == container.accountSession, viewer > 0 else { return }
+            if newValue.draft != storedNotes.draft || newValue.reply != storedNotes.reply ||
+                newValue.mentions != storedNotes.mentions || newValue.masked != storedNotes.masked {
+                editGeneration &+= 1
             }
+            storedNotes = newValue
+            do { try persist(newValue) } catch { report(.storage) }
         }
+    }
+
+    private func persist(_ value: DollarsNotes) throws {
+        let encoded = try JSONEncoder().encode(value)
+        UserDefaults.standard.set(encoded, forKey: storageKey)
+        guard UserDefaults.standard.data(forKey: storageKey) == encoded else { throw Failure.storage }
     }
 
     init(container: AppContainer) {
@@ -71,10 +43,10 @@ final class DollarsViewModel {
         owner = container.accountSession
         let key = "dollars.room.\(container.accountSession?.userId ?? 0)"
         storageKey = key
-        if let raw = UserDefaults.standard.data(forKey: key), let stored = try? JSONDecoder().decode(RoomNotes.self, from: raw) {
-            notes = stored
+        if let raw = UserDefaults.standard.data(forKey: key), let stored = try? JSONDecoder().decode(DollarsNotes.self, from: raw) {
+            storedNotes = stored
         } else {
-            notes = RoomNotes()
+            storedNotes = DollarsNotes()
         }
     }
 
@@ -142,7 +114,6 @@ final class DollarsViewModel {
                 $0.mine && !$0.removed && !notes.seen.contains($0.id) && $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == wire
             }) {
                 notes.clearReceipt()
-                sent += 1
             }
             return nil
         case .failed(let failure):
@@ -224,10 +195,15 @@ final class DollarsViewModel {
         }
     }
 
-    func send(file: Data? = nil, audio: Bool = false, retry: Bool = false) {
+    func send(
+        file: Data? = nil, audio: Bool = false, retry: Bool = false,
+        submitted: @escaping @MainActor @Sendable () -> Void = {}
+    ) {
         guard let owner, owner == container.accountSession, history.valueOrNil != nil, !isSending,
               retry ? notes.rejected && notes.pending != nil : notes.pending == nil else { return }
         let snapshot = notes
+        let generation = editGeneration
+        let enhanced = connected
         if !retry {
             guard !snapshot.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || file != nil else { return }
             guard file == nil || connected, snapshot.reply == nil || (connected && parent(snapshot.reply) != nil) else { return }
@@ -246,26 +222,35 @@ final class DollarsViewModel {
                     return
                 }
             }
-            let wire = snapshot.pending ?? snapshot.wire(attachment: attachment, connected: connected)
+            let wire = snapshot.pending ?? snapshot.wire(attachment: attachment, connected: enhanced)
             try await queue.withLock { @MainActor in
-                try await self.submit(wire, retry: retry, session: owner)
+                if !retry, let parent = snapshot.reply, !self.connected || self.parent(parent) == nil {
+                    self.report(.badResponse)
+                    return
+                }
+                try await self.submit(wire, retry: retry, session: owner, generation: generation, submitted: submitted)
             }
         }
     }
 
-    private func submit(_ wire: String, retry: Bool, session: AccountSession) async throws {
-        guard let before = history.valueOrNil, session == container.accountSession else { return }
+    private func submit(
+        _ wire: String, retry: Bool, session: AccountSession,
+        generation: UInt64, submitted: @MainActor () -> Void
+    ) async throws {
+        guard let before = history.valueOrNil, session == container.accountSession,
+              retry ? notes.rejected && notes.pending == wire : notes.pending == nil else { return }
+        let seen = Set(before.messages.filter {
+            $0.mine && $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == wire
+        }.map(\.id))
         var next = notes
-        next.pending = wire
-        next.rejected = false
-        next.seen = Set(before.messages.filter { $0.mine && $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == wire }.map(\.id))
-        if !retry {
-            next.draft = ""
-            next.masked = false
-            next.mentions = [:]
-            next.reply = nil
+        do {
+            try next.stage(wire, seen: seen, clearDraft: !retry && generation == editGeneration, persist: persist)
+        } catch {
+            report(.storage)
+            return
         }
-        notes = next
+        storedNotes = next
+        if !retry { submitted() }
         let outcome = try await container.dollarsRepository.post(wire, session: session)
         guard session == container.accountSession else { return }
         if case .failed(let error) = outcome, !error.mayHaveReachedServer {
