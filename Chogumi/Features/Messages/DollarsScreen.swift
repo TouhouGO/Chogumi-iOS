@@ -22,7 +22,6 @@ struct DollarsScreen: View {
     @State private var retry = 0
     @State private var smileys = false
     @State private var reader = RoomReader()
-    @State private var viewportHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var recordingRequest = false
     @FocusState private var focused: Bool
@@ -197,16 +196,7 @@ struct DollarsScreen: View {
                 }
             }
             .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
-                // 首次布局由 initialOffset 处理，避免和长列表的末行估高抢同一轮滚动。
-                if reader.height > 0 { viewportHeight = height }
-                reader.height = height
-            }
-            .task(id: viewportHeight) {
-                // 输入栏伸缩期间惰性列表会重新估高。等这一轮布局完成，按末条身份贴底。
-                guard viewportHeight > 0, reader.atBottom, reader.trail.depth == 0 else { return }
-                await Task.yield()
-                guard !Task.isCancelled, reader.atBottom, !reader.tracking, let last = reader.last else { return }
-                reader.position.scrollTo(id: last, anchor: .bottom)
+                reader.resize(height)
             }
             .onScrollGeometryChange(for: RoomViewport.self) { scroll in
                 RoomViewport(top: scroll.contentOffset.y + scroll.contentInsets.top,
@@ -228,7 +218,6 @@ struct DollarsScreen: View {
             .onAppear {
                 guard !reader.restored else { return }
                 reader.restored = true
-                reader.last = rows.last?.id
                 if let index = rows.firstIndex(where: { $0.id == model.notes.read }), index < rows.count - 1 {
                     reader.marker = rows[index + 1].id
                 }
@@ -241,9 +230,8 @@ struct DollarsScreen: View {
                 }
             }
             .onChange(of: rows.last?.id) { _, last in
-                reader.last = last
                 if reader.atBottom, let last {
-                    reader.position.scrollTo(id: last, anchor: .bottom)
+                    reader.position.scrollTo(edge: .bottom)
                     model.notes.read = last
                 }
             }

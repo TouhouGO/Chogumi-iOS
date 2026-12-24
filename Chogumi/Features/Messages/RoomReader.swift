@@ -9,7 +9,6 @@ final class RoomReader {
     private(set) var bottomGeneration = 0
     var atBottom = true
     var showLatest = false
-    @ObservationIgnored var last: String?
     @ObservationIgnored var tracking = false {
         didSet { if tracking { destination = nil } }
     }
@@ -26,7 +25,7 @@ final class RoomReader {
     }
     @ObservationIgnored private var destination: Destination?
     @ObservationIgnored private var pendingLayout = false
-    @ObservationIgnored var height: CGFloat = 0
+    @ObservationIgnored private var height: CGFloat = 0
     @ObservationIgnored var visible: [String] = [] {
         didSet { scheduleAlignment() }
     }
@@ -38,6 +37,13 @@ final class RoomReader {
     }
 
     func forget(_ id: String) { frames[id] = nil }
+
+    // 只在贴底时跟随编辑器伸缩。按底边定位，不重新查找惰性列表的末行。
+    func resize(_ next: CGFloat) {
+        defer { height = next }
+        guard height > 0, next > 0, next != height, atBottom, !tracking, trail.depth == 0 else { return }
+        position.scrollTo(edge: .bottom)
+    }
 
     func moved(to y: CGFloat) {
         offset = y

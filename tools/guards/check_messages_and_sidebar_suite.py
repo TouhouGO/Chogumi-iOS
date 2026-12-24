@@ -306,10 +306,13 @@ ROOM_CODE = {
     "Chogumi/Features/Messages/DollarsScreen.swift": (
         "DollarsLine.group(", "RoomReplyTile(", "GlassEffectContainer(", "reader.follow(",
         ".id(reader.bottomGeneration)", ".onChange(of: reader.bottomGeneration)", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)",
-        "if line.ends", "if reader.height > 0", ".frame(in: .named(", "media.consume(", "RoomActions(", ".scrollPosition($reader.position)",
+        "if line.ends", "reader.resize(height)", ".frame(in: .named(", "media.consume(", "RoomActions(", ".scrollPosition($reader.position)",
     ),
     "Chogumi/Features/Messages/RoomBubble.swift": ("RoomReplyTile(", "RoomMessageStack", "parent?.preview"),
-    "Chogumi/Features/Messages/RoomReader.swift": ("DollarsTrail(", "position.scrollTo(y:", "offset + rect.minY - shift", "trail.pop(", "trail.push("),
+    "Chogumi/Features/Messages/RoomReader.swift": (
+        "DollarsTrail(", "position.scrollTo(y:", "offset + rect.minY - shift",
+        "position.scrollTo(edge: .bottom)", "atBottom, !tracking, trail.depth == 0", "trail.pop(", "trail.push(",
+    ),
     "Chogumi/Features/Messages/RoomSheet.swift": ("reader.back(", "reader.latest()"),
     "Chogumi/Features/Messages/DollarsViewModel.swift": ("try next.stage(", "submitted()", "generation == editGeneration"),
 }
@@ -324,6 +327,8 @@ def check_file_content(rel: str, text: str) -> list[str]:
         if token not in code_only:
             violations.append(f"{rel}: missing room interaction `{token}`")
     if rel == "Chogumi/Features/Messages/DollarsScreen.swift":
+        if re.search(r"\.scrollTo\s*\(\s*id:\s*last\s*,\s*anchor:\s*\.bottom\s*\)", code_only):
+            violations.append(f"{rel}: follow the bottom edge instead of the estimated last row")
         if re.search(r"\.onChange\s*\(\s*of:\s*model\.(?:sent|notes\.pending)\b", code_only):
             violations.append(f"{rel}: a late receipt must never consume the next attachment")
 
