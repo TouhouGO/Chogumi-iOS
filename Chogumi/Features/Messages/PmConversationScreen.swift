@@ -565,7 +565,7 @@ struct PmConversationScreen: View {
                     source: message.body, contentKey: "pm:\(message.id)", mine: message.mine,
                     startsRun: startsRun, endsRun: endsRun, maxBubbleWidth: maxBubbleWidth,
                     readingTextSize: readingTextSize, navigation: navigation
-                )
+                ) { $0 }
                 .contextMenu {
                     if model.canCompose {
                         Button {

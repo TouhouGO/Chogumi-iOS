@@ -147,7 +147,13 @@ public enum BgmWeb {
     }
 
     public static func dollarsAvatar(_ path: String) -> String? {
-        path.isEmpty ? nil : "\(imageSiteOrigin)/pic/user/m/\(path)"
+        let key = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty else { return nil }
+        if key.hasPrefix("/user/") { return imageSiteOrigin + "/pic" + key }
+        if let url = normalizeMediaURL(key) {
+            return url.hasPrefix(imageSiteOrigin + "/pic/user/") ? url : nil
+        }
+        return "\(imageSiteOrigin)/pic/user/m/\(key)"
     }
 
     public static func pmInboxURL(page: Int) -> URL {

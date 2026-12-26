@@ -1735,14 +1735,26 @@ struct ChogumiReactionPickerGridView: View {
 // MARK: - Bangumi 原版贴贴表情图形渲染（唯一走 SmileyCatalog + CachedAsyncImage）
 
 struct CommentSmileyGraphicView: View {
-    let reactionValue: Int
-    let size: CGFloat
+    private let code: String?
+    private let fallback: String
+    private let size: CGFloat
+
+    init(reactionValue: Int, size: CGFloat) {
+        code = SmileyCatalog.code(ofReaction: reactionValue)
+        fallback = String(reactionValue)
+        self.size = size
+    }
+
+    init(smiley: SmileyCatalog.Entry, size: CGFloat) {
+        code = smiley.code
+        fallback = smileyTextOf(smiley.code)
+        self.size = size
+    }
 
     @Environment(\.chogumiMediaURLResolver) private var mediaResolver
 
     var body: some View {
-        if let code = SmileyCatalog.code(ofReaction: reactionValue),
-           let url = mediaResolver.smileyURL(code: code) {
+        if let code, let url = mediaResolver.smileyURL(code: code) {
             CachedAsyncImage(url: url, maxPixelSize: 64) { image in
                 image
                     .resizable()
@@ -1754,7 +1766,7 @@ struct CommentSmileyGraphicView: View {
             }
             .frame(width: size, height: size)
         } else {
-            Text(verbatim: String(reactionValue))
+            Text(verbatim: fallback)
                 .font(ChogumiTypography.numericBadge)
                 .foregroundStyle(ChogumiColors.inkSecondary)
                 .frame(minWidth: size, minHeight: size)

@@ -92,7 +92,15 @@ final class AppContainer {
     let monoRepository: MonoRepository
     let indexRepository: IndexRepository
     let notificationRepository: NotificationRepository
+    // 只在页面或发言任务仍持有这次会话时复用，不常驻聊天室记录。
+    @ObservationIgnored weak var dollarsRoom: DollarsRoomState?
     let dollarsRepository: DollarsRepository
+    var dollarsPresence: DollarsPresence {
+        let proxy = netRouteController.activeProxyConfiguration
+        return DollarsPresence(configurer: NetworkSessionCustomizer { configuration in
+            configuration.proxyConfigurations = proxy.map { [$0] } ?? []
+        })
+    }
     let pmRepository: PmRepository
     let statsLayoutRepository: StatsLayoutRepository
     let localCareerStatistics: LocalCareerStatistics
@@ -616,7 +624,7 @@ final class AppContainer {
         self.monoRepository = monoRepository
         self.indexRepository = indexRepository
         self.notificationRepository = notificationRepository
-        self.dollarsRepository = DollarsRepository(tokenStore: tokenStore, webSessions: webSessionRepository)
+        self.dollarsRepository = DollarsRepository(tokenStore: tokenStore, webSessions: webSessionRepository, api: ReDollarsAPI(transport: httpTransport, download: fileDownloadTransport))
         self.pmRepository = pmRepository
         self.statsLayoutRepository = statsLayoutRepository
         self.localCareerStatistics = localCareerStatistics

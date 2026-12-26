@@ -40,22 +40,211 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
         self.assertTrue(violations(source + source))
         self.assertTrue(violations(source.replace("destination.isAvailable(in: container.resolvedFeatures)", "true")))
         bad = check_file_content("Chogumi/Features/Messages/DollarsScreen.swift", "struct DollarsScreen {}")
-        for token in ("ChatBubble(", "ChatComposerRow(", "所有人可见", "scenePhase == .active", "loginGate.run"):
+        for token in ("ChatBubble(", "ChatComposerRow(", '.navigationTitle("Dollars")', "scenePhase == .active", "loginGate.run"):
             self.assertTrue(any(token in hit for hit in bad), bad)
 
-    def test_dollars_stream_requires_soft_top_edge(self) -> None:
+    def test_dollars_title_uses_only_the_native_single_line(self) -> None:
+        screen = "Chogumi/Features/Messages/DollarsScreen.swift"
+        title = '.navigationTitle("Dollars")'
+        for suffix, expected in (("", False), (' // .navigationSubtitle("隐藏")', False),
+                                 ('.navigationSubtitle("所有人可见")', True), ("ToolbarItem(placement: .principal)", True)):
+            errors = check_file_content(screen, title + suffix)
+            self.assertEqual(any("single native Dollars title" in error for error in errors), expected)
+
+    def test_room_oauth_and_revision_isolation(self) -> None:
+        path = "Chogumi/Features/Messages/RoomOAuth.swift"
+        for check in ("event.source !== child", "event.origin !== origin", "data.type !== 'rymk_auth'", "data.state !== state"):
+            self.assertTrue(any(check in e for e in check_file_content(path, "// " + check)))
+            self.assertFalse(any(check in e for e in check_file_content(path, 'let script = "' + check + '"')))
+        revision = "Chogumi/Features/Messages/RoomRevision.swift"
+        self.assertTrue(any("outgoing draft" in e for e in check_file_content(revision, "model.notes.draft = text")))
+        self.assertFalse(any("outgoing draft" in e for e in check_file_content(revision, "// model.notes.draft")))
+
+    def test_room_layout_and_reply_lifetime(self) -> None:
+        for name, token in (
+            ("DollarsScreen", "ForEach(model.lines)"),
+            ("DollarsScreen", "await model.watchPresence()"),
+            ("DollarsScreen", "withdrawing?.id == message.id"),
+            ("RoomRevision", "model.revise(message, replacement: draft)"),
+            ("RoomActions", "model.canManage(message)"),
+            ("RoomAuthorization", "verification?.cancel()"),
+            ("RoomOAuth", "bridge.makeIsolatedDataStore()"),
+            ("RoomOAuth", "in: .defaultClient"),
+            ("DollarsViewModel", "row.id == message.id"),
+            ("DollarsViewModel", "DollarsLine.group("),
+            ("DollarsScreen", "case .pending, .ready:"),
+            ("DollarsScreen", ".chogumiHorizontalPanGesture"),
+            ("DollarsScreen", "history == nil || draggingSkeleton"),
+            ("DollarsScreen", "reader.forget(line.id)"),
+            ("DollarsScreen", ".onChange(of: reader.latestRevision)"),
+            ("DollarsScreen", "RoomReplyTile("),
+            ("DollarsScreen", "GlassEffectContainer("),
+            ("DollarsScreen", "reader.follow("),
+            ("DollarsScreen", "reader.moved(to: viewport, loading: loading)"),
+            ("DollarsScreen", "reader.requestedPosition.scrollTo(id: last, anchor: .bottom)"),
+            ("DollarsScreen", ".scrollPosition($position)"),
+            ("DollarsScreen", "showsMicrophone: action == .record"),
+            ("DollarsScreen", "voice: { recordingRequest = true }"),
+            ("DollarsScreen", "isSmileyPickerOpen: smileys, isSending: media.recording"),
+            ("DollarsScreen", ".onChange(of: reader.scrollRevision)"),
+            ("RoomReader", "viewport.bottomCorrection(after: previous)"),
+            ("RoomReader", "guard atBottom, trail.depth == 0"),
+            ("RoomReader", "!pendingLayout, !animating, !tracking, !navigating"),
+            ("RoomReader", "phase == .tracking || phase == .interacting"),
+            ("RoomReader", "revision == scrollRevision"),
+            ("DollarsViewModel", "upload.task.cancel()"),
+            ("DollarsViewModel", "!Task.isCancelled, uploadingID == attachmentID"),
+            ("RoomSheet", "model.cancelUpload(media.attachmentID)"),
+            ("DollarsScreen", ".frame(in: .named("),
+            ("RoomReader", "offset + rect.minY - shift"),
+            ("RoomBubble", "RoomReplyTile("),
+            ("RoomBubble", "RoomMessageStack"),
+            ("RoomReader", "DollarsTrail("),
+            ("RoomReader", "requestedPosition.scrollTo(y: y)"),
+            ("RoomReader", "requestedPosition.scrollTo(y: viewport.bottom)"),
+            ("RoomSheet", "reader.back("),
+            ("DollarsViewModel", "try next.stage("),
+            ("DollarsScreen", ".topBarPinnedTrailing"),
+            ("DollarsScreen", ".visibilityPriority(.high)"),
+            ("DollarsScreen", "RoomPostBubble("),
+            ("DollarsScreen", ".confirmationDialog("),
+            ("RoomActions", "ChogumiReactionPickerGridView("),
+            ("RoomReactions", "ChogumiReactionTouchOverlay("),
+            ("RoomReactions", "ReactionUsersSheet("),
+            ("RoomSheet", "GlassEffectContainer(spacing: 0)"),
+            ("RoomSheet", "returnsToLatest("),
+            ("RoomSheet", ".safeAreaBar(edge: .top"),
+            ("DollarsScreen", "BBCodeMaskRevealStore("),
+            ("DollarsScreen", "contentKey: message.id"),
+            ("RoomSheet", "DollarsUnread("),
+            ("DollarsViewModel", "generation == room.editGeneration"),
+            ("DollarsViewModel", "current.owner == container.accountSession"),
+            ("DollarsViewModel", "room.activePosts.append("),
+            ("DollarsViewModel", "room.queue.withLock"),
+            ("DollarsViewModel", "try next.prepare("),
+            ("DollarsViewModel", "updated.beforePaging("),
+            ("DollarsViewModel", "updated.reconcile("),
+            ("DollarsViewModel", "submitted()"),
+        ):
+            rel = "Chogumi/Features/Messages/" + name + ".swift"
+            for source, expected in (("// " + token, True), ('let text = "' + token + '"', True), (token, False)):
+                with self.subTest(name=name, token=token, source=source):
+                    errors = check_file_content(rel, source)
+                    self.assertEqual(any(token in error for error in errors), expected)
+
+    def test_room_reading_buttons_float_independently_of_composer(self) -> None:
+        screen = "Chogumi/Features/Messages/DollarsScreen.swift"
+        overlay = ".overlay(alignment: .bottom) { RoomNavigation(model: model, reader: reader) }"
+        for text, expected in (
+            (overlay, False), ("// " + overlay, True), ('let sample = "' + overlay + '"', True),
+            (".safeAreaBar(edge: .bottom) { RoomNavigation() }", True),
+            (overlay + "\nprivate var composer: some View { RoomNavigation() }", True),
+        ):
+            with self.subTest(text=text):
+                errors = check_file_content(screen, text)
+                self.assertEqual(any("reading controls" in hit for hit in errors), expected)
+
+    def test_room_preserves_the_scroll_view_and_animates_its_local_position(self) -> None:
+        screen = "Chogumi/Features/Messages/DollarsScreen.swift"
+        bubble = "Chogumi/Features/Messages/RoomBubble.swift"
+        animation = "withAnimation(motion) { position = reader.requestedPosition }"
+        for file, text, reason, expected in (
+            (screen, animation, "local scroll position", False),
+            (screen, "// " + animation, "local scroll position", True),
+            (screen, "withAnimation(motion) { reader.latest() }", "local scroll position", True),
+            (screen, ".id(generation)", "preserve the chat", True),
+            (screen, ".id(line.id)", "preserve the chat", False),
+            (screen, "private var composer: some View { v.background(ChogumiColors.canvas) }", "backdrop", True),
+            (screen, "private var composer: some View { v.glassEffect() }", "backdrop", False),
+            (bubble, "struct RoomSkeleton: View { ScrollView {} }", "loading bubbles", True),
+            (bubble, "struct RoomSkeleton: View { VStack {} }", "loading bubbles", False),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(any(reason in error for error in check_file_content(file, text)), expected)
+
+    def test_room_must_not_seek_the_estimated_last_row_during_resize(self) -> None:
+        reader = "Chogumi/Features/Messages/RoomReader.swift"
+        screen = "Chogumi/Features/Messages/DollarsScreen.swift"
+        line = "position.scrollTo(id: last, anchor: .bottom)"
+        for file, source, expected in ((reader, line, True), (reader, "// " + line, False),
+                                       (reader, line.replace("last", "target.id"), False), (screen, line, False)):
+            errors = check_file_content(file, source)
+            self.assertEqual(any("estimated last row" in hit for hit in errors), expected)
+
+    def test_room_does_not_feed_scroll_updates_into_its_observable_reader(self) -> None:
+        screen = "Chogumi/Features/Messages/DollarsScreen.swift"
+        reader = "Chogumi/Features/Messages/RoomReader.swift"
+        for file, source, expected in (
+            (screen, ".scrollPosition($reader.position)", True),
+            (screen, ".scrollPosition( $reader.requestedPosition )", True),
+            (reader, "position.scrollTo(edge: .bottom)", True),
+            (reader, "func align() { requestedPosition.scrollTo(edge: .bottom) }", True),
+            (screen, ".scrollPosition($position)", False),
+            (reader, "requestedPosition.scrollTo(y: y)", False),
+            (screen, "// .scrollPosition($reader.position)", False),
+        ):
+            with self.subTest(source=source):
+                errors = check_file_content(file, source)
+                self.assertEqual(any("scroll feedback" in error for error in errors), expected)
+
+    def test_room_attachment_menu_is_native_and_does_not_open_a_sheet(self) -> None:
         path = "Chogumi/Features/Messages/DollarsScreen.swift"
+        menu = """private var attachmentMenu: some View {
+            Menu {
+                Button("选择图片") { showPicker = true }
+                if action == .send { Button("录制语音") { recordingRequest = true } }
+                Button("标记文字剧透") { model.notes.masked.toggle() }
+            } label: { Image(systemName: "plus") }
+        }"""
+        for text, invalid in (
+            (menu, False), (menu.replace("Menu {", "List {"), True),
+            (menu.replace("showPicker = true", "/* showPicker = true */"), True),
+            (menu.replace("model.notes.masked.toggle()", ""), True),
+            (menu.replace("if action == .send", "if true"), True),
+            (menu + "\nButton { panel = .attach }", True), (menu + "\n// panel = .attach", False),
+        ):
+            with self.subTest(text=text):
+                errors = check_file_content(path, text)
+                self.assertEqual(any("attachment menu" in error or "present a sheet" in error
+                                     or "menu recording" in error for error in errors), invalid)
+
+    def test_room_cannot_clear_media_on_late_receipt(self) -> None:
+        source = ".onChange(of: model.sent) { _, _ in media.clear() }"
+        for text, expected in ((source, True), ("// " + source, False)):
+            errors = check_file_content("Chogumi/Features/Messages/DollarsScreen.swift", text)
+            self.assertEqual(any("late receipt" in error for error in errors), expected)
+
+    def test_chat_streams_require_soft_top_edge_without_bar_override(self) -> None:
         soft = ".scrollEdgeEffectStyle(.soft, for: .top)"
-        for edge in ("", ".scrollEdgeEffectStyle(.hard, for: .top)", ".scrollEdgeEffectStyle(.soft, for: .bottom)", "// " + soft, soft):
-            with self.subTest(edge=edge):
-                errors = check_file_content(path, "ScrollView { messages }\n" + edge)
-                self.assertEqual(any(soft in error for error in errors), edge != soft)
+        canvas = ".toolbarBackground(ChogumiColors.canvas, for: .navigationBar)"
+        visible = ".toolbarBackgroundVisibility(.visible, for: .navigationBar)"
+        for screen, method in (("DollarsScreen", "stream"), ("PmConversationScreen", "messageStreamView")):
+            path = f"Chogumi/Features/Messages/{screen}.swift"
+            for edge in ("", ".scrollEdgeEffectStyle(.hard, for: .top)", ".scrollEdgeEffectStyle(.soft, for: .bottom)",
+                         "// " + soft, f'let example = "{soft}"', soft):
+                with self.subTest(screen=screen, edge=edge):
+                    source = f"func {method}() -> some View {{ ScrollView {{ messages }}\n{edge}\n}}\nvar skeleton: some View {{ view{soft} }}"
+                    self.assertEqual(any(soft in error for error in check_file_content(path, source)), edge != soft)
+            for modifier, invalid in (
+                (canvas, True), (visible, True), (canvas + "\n" + visible, True),
+                (".toolbarBackground(.visible, for: .navigationBar)", True),
+                (".toolbarBackground(Color.white.opacity(1),\n for: .navigationBar)", True),
+                ("// " + visible, False), (f'let example = "{canvas}"', False),
+                (".toolbarBackground(.visible, for: .bottomBar)", False), ("", False),
+            ):
+                with self.subTest(screen=screen, modifier=modifier):
+                    source = f"func {method}() -> some View {{ ScrollView {{ messages }}{soft} }}\n{modifier}"
+                    errors = check_file_content(path, source)
+                    self.assertEqual(any("navigation bar background" in error for error in errors), invalid)
 
     def test_dollars_requires_profile_long_press_and_settings(self) -> None:
         screen = "Chogumi/Features/Messages/DollarsScreen.swift"
         settings = "Chogumi/Features/Settings/SettingsRatingsCommunityView.swift"
         router = "Chogumi/Navigation/AppRouter.swift"
         for file, token in (
+            (screen, ".modifier(RoomSwipe("),
+            (screen, "model.parent(ref)"),
+            (screen, ".onScrollTargetVisibilityChange("),
             (screen, "insertMention: { mention(message) }"),
             (screen, "ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress("),
             (screen, "navigation.onOpenUser(message.userKey)"),

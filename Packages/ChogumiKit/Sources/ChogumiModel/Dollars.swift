@@ -1,58 +1,204 @@
 import Foundation
+import CryptoKit
 
-/// 站点偶有复用消息编号，身份还需要包括发言者、时间和正文。
+/// 原站可能复用编号。组件的记录号单独参与定向回复和回应。
 public struct DollarsMessage: Identifiable, Equatable, Sendable {
-    public struct ID: Hashable, Sendable {
-        let wireID: String
-        let uid: Int
-        let timestamp: Int64
-        let body: String
-    }
-
-    public let id: ID
+    public let id: String
+    public let wireID: String
+    public let uid: Int
+    public let timestamp: Int64
+    public let body: String
     public let nickname: String
     public let avatar: String?
     public let mine: Bool
-    public var uid: Int { id.uid }
-    /// 只为普通用户提供资料入口。UID 为 0 的站点消息没有可访问的主页。
+    public let roomID: Int64?
+    public let replyTo: Int64?
+    public let reactions: [Int: DollarsReaction]
+    public let removed: Bool
+    public let edited: Bool
+    public let content: String
+    public var name: String { userDisplayNameOf(username: "", nickname: nickname, uid: uid) }
     public var userKey: String { userKeyOrNull(username: nil, uid: uid) ?? "" }
+    public var masked: Bool { content.localizedCaseInsensitiveContains("[mask]") }
+    public var media: Bool { content.range(of: Self.attachment, options: [.regularExpression, .caseInsensitive]) != nil }
+    public var preview: String { removed ? "消息已移除" : Self.preview(of: content) }
 
-    public func appendingMention(to text: String) -> String {
-        let separator = text.last?.isWhitespace == false ? " " : ""
-        return text + separator + "@\(name) "
+    static func splitQuote(_ body: String) -> (parent: Int64?, content: String) {
+        let quote = body.prefixMatch(of: /\s*\[quote=([0-9]+)\]\[\/quote\]/.ignoresCase())
+        let text = body[(quote?.range.upperBound ?? body.startIndex)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return (quote.flatMap { Int64($0.1) }, text)
     }
 
-    public var timestamp: Int64 { id.timestamp }
-    public var body: String { id.body }
-    public var name: String { userDisplayNameOf(username: "", nickname: nickname, uid: uid) }
+    static func preview(of content: String) -> String {
+        if content.localizedCaseInsensitiveContains("[mask]") { return "[剧透内容已隐藏]" }
+        let summary = content.replacingOccurrences(of: #"\[quote=[0-9]+\]\[/quote\]"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: attachment, with: "[媒体]", options: [.regularExpression, .caseInsensitive])
+        return String(summary.replacingOccurrences(of: #"\[user=[^\]]+\]([\s\S]*?)\[/user\]"#, with: "@$1", options: [.regularExpression, .caseInsensitive]).prefix(160))
+    }
 
-    public init(id: String, uid: Int, nickname: String, avatar: String?, timestamp: Int64, body: String, mine: Bool) {
-        self.id = ID(wireID: id, uid: uid, timestamp: timestamp, body: body)
+    public var audioURL: URL? {
+        guard !masked, let value = content.firstMatch(of: /\[audio\](https:\/\/[^\s\[\]]+)\[\/audio\]/.ignoresCase()) else { return nil }
+        return URL(string: String(value.1))
+    }
+    public var displayBody: String {
+        guard audioURL != nil, let match = content.firstMatch(of: /\[audio\](https:\/\/[^\s\[\]]+)\[\/audio\]/.ignoresCase()) else { return content }
+        return content.replacingCharacters(in: match.range, with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    public var subject: Int? {
+        guard !masked, let link = content.firstMatch(of: /(?:https?:\/\/(?:bgm\.tv|bangumi\.tv|chii\.in)\/subject\/|\[subject(?:=|\]))([0-9]+)/) else { return nil }
+        return Int(link.1)
+    }
+    private static let attachment = #"\[(img|photo|audio|video|emoji|sticker)(?:=[^\]]+)?\][\s\S]*?\[/\1\]"#
+
+    public init(id: String, uid: Int, nickname: String, avatar: String?, timestamp: Int64, body: String, mine: Bool,
+                roomID: Int64? = nil, parent: Int64? = nil, reactions: [Int: DollarsReaction] = [:],
+                removed: Bool = false, edited: Bool = false) {
+        // 原站和未修改的组件副本共用摘要。编辑后的正文可能碰巧与同秒的另一条消息相同。
+        let version = edited && !removed ? roomID.map { "edited:\($0):" } ?? "" : ""
+        let key = "\(version)\(timestamp):\(uid):\(id.utf8.count):\(id):\(body)"
+        self.id = Data(SHA256.hash(data: Data(key.utf8))).base64EncodedString()
+        wireID = id
+        self.uid = uid
+        self.timestamp = timestamp
         self.nickname = nickname
         self.avatar = avatar
         self.mine = mine
+        self.body = body
+        self.roomID = roomID
+        self.reactions = reactions
+        self.removed = removed
+        self.edited = edited && !removed
+        let quote = Self.splitQuote(body)
+        replyTo = parent ?? quote.parent
+        content = quote.content
+    }
+
+    public func appendingMention(to text: String) -> String {
+        text + (text.last?.isWhitespace == false ? " " : "") + "@\(name) "
+    }
+
+    public func mentions(_ viewer: Int) -> Bool {
+        viewer > 0 && content.localizedCaseInsensitiveContains("[user=\(viewer)]")
+    }
+
+    public func canManage(viewer: Int) -> Bool {
+        viewer > 0 && mine && uid == viewer && !removed && (roomID ?? 0) > 0
+    }
+
+    /// 只改引用后的正文。nil 表示明确撤回，空白或没有修改的输入都不能提交。
+    public func revision(_ replacement: String?, viewer: Int) -> Self? {
+        guard canManage(viewer: viewer) else { return nil }
+        var wire = ""
+        if let replacement {
+            let text = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text != content else { return nil }
+            wire = (Self.splitQuote(body).parent.map { "[quote=\($0)][/quote]" } ?? "") + text
+        }
+        return Self(id: wireID, uid: uid, nickname: nickname, avatar: avatar, timestamp: timestamp,
+                    body: wire, mine: mine, roomID: roomID, parent: replyTo,
+                    reactions: replacement == nil ? [:] : reactions, removed: replacement == nil, edited: replacement != nil)
     }
 }
 
-/// 仅保留本次打开的最近消息。since_id 是排他的秒级时间戳，需回看一秒。
 public struct DollarsHistory: Equatable, Sendable {
+    public static let maximumLoaded = 2_000
     public private(set) var messages: [DollarsMessage] = []
+    public var connected = false
+    public var oldestReached = false
+    private var originalKeys: [Int64: String] = [:]
+
+    private struct Origin: Hashable {
+        let id: String
+        let uid: Int
+        let timestamp: Int64
+
+        init(_ row: DollarsMessage) {
+            id = row.wireID
+            uid = row.uid
+            timestamp = row.timestamp
+        }
+    }
     public var since: Int64 { max(0, (messages.last?.timestamp ?? 0) - 1) }
+    public var cursor: Int64? { messages.compactMap(\.roomID).max() }
 
     public init() {}
 
-    public func merging(_ batch: [DollarsMessage]) -> Self {
-        guard !batch.isEmpty, !messages.suffix(batch.count).elementsEqual(batch) else { return self }
-        var known = Set(messages.map(\.id))
-        let fresh = batch.filter { known.insert($0.id).inserted }
-        guard !fresh.isEmpty else { return self }
-        var next = Self()
-        next.messages = Array((messages + fresh).sorted { $0.timestamp < $1.timestamp }.suffix(500))
+    public static func resume(in rows: [DollarsMessage], anchor: String?, read: String?) -> String? {
+        if let anchor, rows.contains(where: { $0.id == anchor }) { return anchor }
+        guard let index = rows.firstIndex(where: { $0.id == read }), index + 1 < rows.count else { return nil }
+        return rows[index + 1].id
+    }
+
+    public func resolve(_ id: Int64) -> DollarsMessage? {
+        messages.first { $0.roomID == id && !$0.removed }
+    }
+
+    public func merging(_ batch: [DollarsMessage], older: Bool = false) -> Self {
+        guard !batch.isEmpty else { return self }
+        var next = self
+        var keys = [String: Int]()
+        var records = [Int64: Int]()
+        for (index, row) in messages.enumerated() {
+            if !row.removed { keys[row.id] = index }
+            if let room = row.roomID { records[room] = index }
+        }
+        for row in batch {
+            let match = row.roomID.flatMap { records[$0] } ?? (row.removed ? nil : keys[row.id])
+            if match != nil && row.roomID == nil { continue }
+            if let match, !next.messages[match].removed {
+                let old = next.messages[match]
+                keys[old.id] = nil
+                // 第一次看到的可能已是编辑版。不能拿中间版本的摘要代替原站正文。
+                if let room = row.roomID, !old.edited, row.removed || row.id != old.id,
+                   next.originalKeys[room] == nil { next.originalKeys[room] = old.id }
+            }
+            let index = match ?? next.messages.count
+            if let room = row.roomID {
+                records[room] = index
+                if !row.removed, next.originalKeys[room] == row.id { next.originalKeys[room] = nil }
+            }
+            if !row.removed { keys[row.id] = index }
+            if let match { next.messages[match] = row } else { next.messages.append(row) }
+        }
+        // 编辑和撤回只遮住原站副本，保留同秒内有独立组件编号的其他消息。
+        let hidden = Set(next.originalKeys.values)
+        let unmapped = Set(next.messages.compactMap { row -> Origin? in
+            guard row.removed || row.edited, let room = row.roomID, next.originalKeys[room] == nil else { return nil }
+            return Origin(row)
+        })
+        next.messages.removeAll {
+            $0.roomID == nil && (hidden.contains($0.id) || unmapped.contains(Origin($0)))
+        }
+        next.messages.sort { $0.timestamp < $1.timestamp }
+        let limit = max(500, messages.count)
+        if !older && next.messages.count > limit {
+            next.messages = Array(next.messages.suffix(limit))
+            next.oldestReached = false
+        }
+        if !next.originalKeys.isEmpty {
+            let kept = Set(next.messages.compactMap(\.roomID))
+            next.originalKeys = next.originalKeys.filter { kept.contains($0.key) }
+        }
         return next
     }
 
-    public func confirms(previous: Self, text: String) -> Bool {
-        let known = Set(previous.messages.map(\.id))
-        return messages.contains { $0.mine && $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == text && !known.contains($0.id) }
+    func matchingKeys(_ wire: String) -> Set<String> {
+        Set(messages.lazy.filter { $0.matchesPost(wire) }.map(\.id))
+    }
+
+    /// 只认提交之后的本人新消息。原站会在同一秒复用编号，需同时排除已知消息键。
+    func confirmation(for wire: String, excluding seen: Set<String>, fromSecond: Int64?, afterRoomID: Int64?) -> String? {
+        messages.first { row in
+            if let fromSecond, row.timestamp < fromSecond { return false }
+            if let afterRoomID, let id = row.roomID, id <= afterRoomID { return false }
+            return !seen.contains(row.id) && row.matchesPost(wire)
+        }?.id
+    }
+
+}
+
+private extension DollarsMessage {
+    func matchesPost(_ wire: String) -> Bool {
+        mine && !removed && body.trimmingCharacters(in: .whitespacesAndNewlines) == wire
     }
 }

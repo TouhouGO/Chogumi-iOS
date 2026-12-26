@@ -11,6 +11,7 @@ from tools.guards.sources import (
     format_violations,
     mask_swift,
     strip_debug_blocks,
+    swift_call_arguments,
 )
 
 REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
@@ -132,17 +133,23 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
     "Chogumi/Features/Messages/DollarsScreen.swift": [
         ("navigation.onOpenUser(message.userKey)", "Open the author profile by UID"),
         (".defaultScrollAnchor(atBottom ? .bottom : nil, for: .sizeChanges)", "Follow keyboard resizing only at the end of the chat"),
-        (".scrollEdgeEffectStyle(.soft, for: .top)", "Dollars messages must fade under the navigation bar"),
         ("ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress(", "A long press must not also open the profile"),
         (".chogumiScrollSafeLongPress(", "Use the shared scroll-safe long press for mentions"),
         ("insertMention: { mention(message) }", "Long press inserts a mention"),
         (".accessibilityAction(named:", "Expose the mention action to VoiceOver"),
+        (".modifier(RoomSwipe(", "Keep the direction-aware reply gesture"),
+        ("model.parent(ref)", "Resolve replies through the room identity and block filter"),
+        (".onScrollTargetVisibilityChange(", "Preserve the return point while reading a quote"),
         ("ChatBubble(", "Dollars uses the shared BBCode bubble"),
         ("ChatComposerRow(", "Dollars uses the shared chat input"),
-        ('MetaText(["公共聊天室", "所有人可见"]', "Public visibility must be explicit before sending"),
+        ('.navigationTitle("Dollars")', "Use a single native Dollars title"),
         (".safeAreaBar(edge: .bottom)", "The input belongs in the native bottom bar"),
         ("scenePhase == .active", "Poll only while in the foreground"),
         ("loginGate.run", "Gate public writes before submitting"),
+    ],
+    "Chogumi/Features/Messages/RoomSheet.swift": [
+        ("发言所有人可见", "The service choice must explain public visibility"),
+        ('Toggle("分享在线状态", isOn: $model.notes.sharePresence)', "Presence sharing is a per-account choice"),
     ],
     "Chogumi/Features/Messages/PmConversationScreen.swift": [
         ("placement: .principal", "PmConversationScreen must display tappable peer header chip in .principal"),
@@ -298,11 +305,134 @@ def _check_inbox_segmented_toolbar_stability(rel: str, code_only: str) -> list[s
     return violations
 
 
+# 群聊的交互只检查实际代码，不把注释或字符串算作实现。
+ROOM_CODE = {
+    "Chogumi/Features/Messages/DollarsScreen.swift": (
+        ".task(id: scenePhase == .active ? model.presenceMode : nil)", "await model.watchPresence()",
+        "RoomRevision(", "model.revise(target, replacement: nil)", "withdrawing?.id == message.id",
+        "RoomPostBubble(", "RoomNavigation(", "RoomSkeleton(", "revealBinding(", "contentKey: message.id", "BBCodeMaskRevealStore(",
+        ".topBarPinnedTrailing", ".visibilityPriority(.high)", ".confirmationDialog(",
+        "ChogumiLongPressInterceptingTouchView", "RoomReactionUsers(",
+        "ForEach(model.lines)", "RoomReplyTile(", "GlassEffectContainer(", "reader.follow(",
+        "case .pending, .ready:", ".onChange(of: reader.latestRevision)", "reader.phaseChanged(phase)",
+        "reader.forget(line.id)", ".chogumiHorizontalPanGesture", "history == nil || draggingSkeleton",
+        "if line.ends", "reader.moved(to: viewport, loading: loading)", "reader.requestedPosition.scrollTo(id: last, anchor: .bottom)",
+        ".frame(in: .named(", "media.consume(", "RoomActions(", ".scrollPosition($position)",
+        "@State private var position = ScrollPosition(", ".onChange(of: reader.scrollRevision)",
+        "position = reader.requestedPosition", ".photosPicker(", "model.notes.masked.toggle()",
+        "attachmentMenu(action: action)", "showsMicrophone: action == .record", "voice: { recordingRequest = true }",
+        "canRecord: model.connected", "isSmileyPickerOpen: smileys, isSending: media.recording",
+    ),
+    "Chogumi/Features/Messages/RoomBubble.swift": ("RoomReplyTile(", "RoomMessageStack", "parent?.preview", "if message.edited", "if online"),
+    "Chogumi/Features/Messages/RoomReader.swift": (
+        "DollarsTrail(", "requestedPosition.scrollTo(y: y)", "offset + rect.minY - shift",
+        "@ObservationIgnored var requestedPosition", "viewport.bottomCorrection(after: previous)",
+        "guard atBottom, trail.depth == 0", "!pendingLayout, !animating, !tracking, !navigating", "trail.pop(", "trail.push(",
+        "phase == .tracking || phase == .interacting", "revision == scrollRevision", "requestedPosition.scrollTo(y: viewport.bottom)",
+    ),
+    "Chogumi/Features/Messages/RoomSheet.swift": (
+        "model.cancelUpload(media.attachmentID)", "reader.back(", "reader.latest()", "GlassEffectContainer(spacing: 0)", "returnsToLatest(",
+        "DollarsUnread(", "mention: true", ".glassEffect(.regular.interactive()", ".searchable(", ".safeAreaBar(edge: .top",
+    ),
+    "Chogumi/Features/Messages/RoomActions.swift": (
+        "ChogumiReactionPickerGridView(", "commonReactions", "DollarsReaction.wire(", "model.canManage(message)",
+        "model.authorized ? edit : authorize", "model.authorized ? withdraw : authorize",
+    ),
+    "Chogumi/Features/Messages/RoomRevision.swift": (
+        "State(initialValue: message.content)", "model.revise(message, replacement: draft)", "model.parent(message.roomID)?.id",
+    ),
+    "Chogumi/Features/Messages/RoomAuthorization.swift": (
+        "RoomOAuth(", "SecureField(", "verification?.cancel()", "model.authorize(",
+    ),
+    "Chogumi/Features/Messages/RoomOAuth.swift": (
+        "bridge.makeIsolatedDataStore()", "DollarsOAuth.isOpener(", "action.sourceFrame.isMainFrame",
+        "allowsContentJavaScript = false", "in: .defaultClient", "DollarsOAuth.allows(",
+    ),
+    "Chogumi/Features/Messages/RoomReactions.swift": (
+        "ChogumiReactionTouchOverlay(", "ReactionUsersSheet(", ".chogumiAnchoredSheetTransition(",
+    ),
+    "Chogumi/Features/Messages/DollarsViewModel.swift": (
+        "row.id == message.id", "updated.applyRevision(", "owner == container.accountSession", "generation == authorizationGeneration",
+        "DollarsLine.group(", "try next.stage(", "submitted()", "generation == room.editGeneration",
+        "current.owner == container.accountSession", "room.activePosts.append(", "room.queue.withLock",
+        "upload.task.cancel()", "!Task.isCancelled, uploadingID == attachmentID",
+        "try next.prepare(", "updated.beforePaging(", "updated.reconcile(",
+    ),
+}
+
+
+CHAT_STREAMS = {
+    "Chogumi/Features/Messages/DollarsScreen.swift": "stream",
+    "Chogumi/Features/Messages/PmConversationScreen.swift": "messageStreamView",
+}
+
+
+def _check_chat_top_edge(rel: str, code: str) -> list[str]:
+    # 只检查消息流，不能让加载占位页的软边替真实消息通过检查。
+    stream = re.search(r"\bfunc\s+" + CHAT_STREAMS[rel] + r"\s*\([^{]*\{", code)
+    body = _extract_brace_block(code, stream.end() - 1) if stream else ""
+    errors = []
+    if not re.search(r"\.scrollEdgeEffectStyle\s*\(\s*\.soft\s*,\s*for\s*:\s*\.top\s*\)", body):
+        errors.append(f"{rel}: message stream requires .scrollEdgeEffectStyle(.soft, for: .top)")
+    for call in re.finditer(r"\.toolbarBackground(?:Visibility)?\s*\(", code):
+        args = swift_call_arguments(code, call.end() - 1)
+        if re.search(r"\bfor\s*:.*?\.navigationBar\b", args, re.S):
+            errors.append(f"{rel}: remove {call.group()[:-1].strip()} and leave the navigation bar background to the system")
+    return errors
+
+
 def check_file_content(rel: str, text: str) -> list[str]:
     violations: list[str] = []
     prod_code = mask_swift(strip_debug_blocks(text), keep_strings=True)
     code_only = mask_swift(strip_debug_blocks(text), keep_strings=False)
 
+    if rel in CHAT_STREAMS:
+        violations.extend(_check_chat_top_edge(rel, code_only))
+
+    for token in ROOM_CODE.get(rel, ()):
+        if token not in code_only:
+            violations.append(f"{rel}: missing room interaction `{token}`")
+    if rel in ("Chogumi/Features/Messages/DollarsScreen.swift", "Chogumi/Features/Messages/RoomReader.swift"):
+        if re.search(r"\.scrollPosition\s*\(\s*\$reader\s*\.|\.scrollTo\s*\(\s*edge:\s*\.bottom\b", code_only):
+            violations.append(f"{rel}: avoid scroll feedback from shared bindings or forced edge jumps")
+    if rel.endswith("/RoomBubble.swift"):
+        skeleton = code_only.partition("struct RoomSkeleton:")[2]
+        if re.search(r"\bScrollView\s*[{(]|\.scrollDisabled\s*\(", skeleton):
+            violations.append(f"{rel}: loading bubbles must share the interactive room scroll view")
+    if rel == "Chogumi/Features/Messages/RoomReader.swift":
+        if re.search(r"\.scrollTo\s*\(\s*id:\s*last\s*,\s*anchor:\s*\.bottom\s*\)", code_only):
+            violations.append(f"{rel}: follow the bottom edge instead of the estimated last row")
+    if rel == "Chogumi/Features/Messages/DollarsScreen.swift":
+        if re.search(r"\.navigationSubtitle\s*\(|placement\s*:\s*\.principal\b", code_only):
+            violations.append(f"{rel}: keep the single native Dollars title without a subtitle or custom title stack")
+        menu = re.search(r"\b(?:func|var)\s+attachmentMenu\b[^{]*\{", code_only)
+        actions = _extract_brace_block(code_only, menu.end() - 1) if menu else ""
+        if not re.search(r"\bMenu\s*\{", actions) or "showPicker = true" not in actions or "model.notes.masked.toggle()" not in actions:
+            violations.append(f"{rel}: keep photos and text masking in the native attachment menu")
+        if not re.search(r"if\s+action\s*==\s*\.send\s*\{\s*Button\b[^{}]*\{\s*recordingRequest\s*=\s*true", actions):
+            violations.append(f"{rel}: offer menu recording only when the send arrow replaces the microphone")
+        if re.search(r"\bpanel\s*=\s*\.attach\b", code_only):
+            violations.append(f"{rel}: the attachment button must not present a sheet")
+        if not re.search(r"\.overlay\s*\(\s*alignment:\s*\.bottom\s*\)\s*\{\s*RoomNavigation\s*\(", code_only):
+            violations.append(f"{rel}: reading controls belong in a bottom overlay above the message stream")
+        composer = code_only.partition("private var composer:")[2]
+        if re.search(r"\.background\s*\(\s*ChogumiColors\.canvas\b", composer):
+            violations.append(f"{rel}: keep the composer backdrop transparent")
+        if re.search(r"\.id\s*\(\s*(?:generation|reader\.bottomGeneration)\s*\)", code_only):
+            violations.append(f"{rel}: preserve the chat scroll view during navigation")
+        if not re.search(r"withAnimation\s*\([^{}]*\)\s*\{\s*position\s*=\s*reader\.requestedPosition", code_only):
+            violations.append(f"{rel}: animate the local scroll position write for navigation")
+        if re.search(r"\bRoomNavigation\s*\(", composer):
+            violations.append(f"{rel}: reading controls must not increase composer height")
+        if re.search(r"\.onChange\s*\(\s*of:\s*model\.(?:sent|notes\.pending)\b", code_only):
+            violations.append(f"{rel}: a late receipt must never consume the next attachment")
+
+    if rel == "Chogumi/Features/Messages/RoomRevision.swift" and "model.notes.draft" in code_only:
+        violations.append(f"{rel}: editing a message must preserve the outgoing draft")
+    if rel == "Chogumi/Features/Messages/RoomOAuth.swift":
+        for token in ("event.source !== child", "event.origin !== origin", "data.type !== 'rymk_auth'", "data.state !== state"):
+            if token not in prod_code:
+                violations.append(f"{rel}: missing OAuth popup check `{token}`")
     for token, reason in REQUIRED_TOKENS_BY_FILE.get(rel, []):
         if token not in prod_code:
             violations.append(f"{rel}: missing required `{token}` ({reason})")
@@ -345,7 +475,7 @@ def check_file_content(rel: str, text: str) -> list[str]:
 
 def run(repo_root: Path = REPO_ROOT) -> list[str]:
     violations: list[str] = []
-    tracked = sorted(set(REQUIRED_TOKENS_BY_FILE) | set(FORBIDDEN_PATTERNS_BY_FILE))
+    tracked = sorted(set(REQUIRED_TOKENS_BY_FILE) | set(FORBIDDEN_PATTERNS_BY_FILE) | set(ROOM_CODE))
     for rel in tracked:
         path = repo_root / rel
         if not path.exists():
