@@ -45,7 +45,8 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
 
     def test_room_layout_and_reply_lifetime(self) -> None:
         for name, token in (
-            ("DollarsScreen", "DollarsLine.group("),
+            ("DollarsScreen", "ForEach(model.lines)"),
+            ("DollarsViewModel", "DollarsLine.group("),
             ("DollarsScreen", ".id(reader.bottomGeneration)"),
             ("DollarsScreen", ".onChange(of: reader.bottomGeneration)"),
             ("DollarsScreen", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)"),
@@ -64,6 +65,26 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
             ("RoomReader", "position.scrollTo(y:"),
             ("RoomSheet", "reader.back("),
             ("DollarsViewModel", "try next.stage("),
+            ("DollarsScreen", ".topBarPinnedTrailing"),
+            ("DollarsScreen", ".visibilityPriority(.high)"),
+            ("DollarsScreen", "RoomPostBubble("),
+            ("DollarsScreen", ".confirmationDialog("),
+            ("RoomActions", "ChogumiReactionPickerGridView("),
+            ("RoomReactions", "ChogumiReactionTouchOverlay("),
+            ("RoomReactions", "ReactionUsersSheet("),
+            ("RoomSheet", "GlassEffectContainer(spacing: 0)"),
+            ("RoomSheet", "returnsToLatest("),
+            ("RoomSheet", ".safeAreaBar(edge: .top"),
+            ("DollarsScreen", "BBCodeMaskRevealStore("),
+            ("DollarsScreen", "contentKey: message.id"),
+            ("RoomSheet", "DollarsUnread("),
+            ("DollarsViewModel", "generation == room.editGeneration"),
+            ("DollarsViewModel", "current.owner == container.accountSession"),
+            ("DollarsViewModel", "room.activePosts.append("),
+            ("DollarsViewModel", "room.queue.withLock"),
+            ("DollarsViewModel", "try next.prepare("),
+            ("DollarsViewModel", "updated.beforePaging("),
+            ("DollarsViewModel", "updated.reconcile("),
             ("DollarsViewModel", "submitted()"),
         ):
             rel = "Chogumi/Features/Messages/" + name + ".swift"
@@ -71,6 +92,18 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
                 with self.subTest(name=name, token=token, source=source):
                     errors = check_file_content(rel, source)
                     self.assertEqual(any(token in error for error in errors), expected)
+
+    def test_room_reading_buttons_float_independently_of_composer(self) -> None:
+        screen = "Chogumi/Features/Messages/DollarsScreen.swift"
+        overlay = ".overlay(alignment: .bottom) { RoomNavigation(model: model, reader: reader) }"
+        for text, expected in (
+            (overlay, False), ("// " + overlay, True), ('let sample = "' + overlay + '"', True),
+            (".safeAreaBar(edge: .bottom) { RoomNavigation() }", True),
+            (overlay + "\nprivate var composer: some View { RoomNavigation() }", True),
+        ):
+            with self.subTest(text=text):
+                errors = check_file_content(screen, text)
+                self.assertEqual(any("reading controls" in hit for hit in errors), expected)
 
     def test_room_must_not_seek_the_estimated_last_row_during_resize(self) -> None:
         reader = "Chogumi/Features/Messages/RoomReader.swift"

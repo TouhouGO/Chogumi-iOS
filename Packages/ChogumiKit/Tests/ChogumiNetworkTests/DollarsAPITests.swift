@@ -22,6 +22,39 @@ private struct VoiceDownloadStub: HTTPFileDownloadTransport {
 }
 
 final class DollarsAPITests: XCTestCase {
+    func testSiteAndComponentKeepOneQuotedMessageAndOneLayerOfEntities() async throws {
+        let site = #"[{"id":"msg_0012-3","uid":42,"timestamp":99,"msg":"[quote=4][/quote]a&amp;b&nbsp;&amp;lt;"}]"#
+        let component = #"[{"db_id":87,"bangumi_id":"00123","uid":"42","timestamp":"99","message":"[quote=4][/quote]a&b &lt;","reactions":[{"user_id":"7","emoji":"(bgm67)","nickname":"小七","avatar":"/user/l/7.jpg"},{"user_id":1}]}]"#
+        let transport = StubHTTPTransport { request, _, index in
+            (Data((index == 0 ? site : component).utf8), StubHTTPTransport.response(url: request.url!, status: 200))
+        }
+        let origin = try await WebSessionAPI(transport: transport).dollars(session: WebSession(cookie: "test"), since: 0)
+        let current = try await ReDollarsAPI(transport: transport).messages(after: nil, before: nil)
+        let first = try XCTUnwrap(origin.first)
+        let second = try XCTUnwrap(current.first)
+        XCTAssertEqual(first.id, "00123")
+        XCTAssertEqual(first.id, second.id)
+        XCTAssertEqual(first.body, "[quote=4][/quote]a&b &lt;")
+        XCTAssertEqual(first.body, second.body)
+        XCTAssertEqual(second.reactions.count, 1)
+        XCTAssertEqual(second.reactions[7]?.nickname, "小七")
+        XCTAssertEqual(second.reactions[7]?.code, "(bgm67)")
+        XCTAssertEqual(second.reactions[7]?.avatar, "https://lain.bgm.tv/pic/user/l/7.jpg")
+        XCTAssertEqual(BgmWeb.dollarsAvatar("00/00/42.jpg"), "https://lain.bgm.tv/pic/user/m/00/00/42.jpg")
+        XCTAssertEqual(BgmWeb.dollarsAvatar("/pic/user/m/42.jpg"), "https://lain.bgm.tv/pic/user/m/42.jpg")
+        XCTAssertNil(BgmWeb.dollarsAvatar("https://example.org/1.jpg"))
+    }
+
+    func testComponentAcceptsMessageEnvelopeAndFallbackRoomID() async throws {
+        let payload = #"{"messages":[{"id":88,"uid":42,"timestamp":99,"message":"原文"}]}"#
+        let transport = StubHTTPTransport { request, _, _ in
+            (Data(payload.utf8), StubHTTPTransport.response(url: request.url!, status: 200))
+        }
+        let rows = try await ReDollarsAPI(transport: transport).messages(after: nil, before: nil)
+        XCTAssertEqual(rows.first?.roomID, 88)
+        XCTAssertEqual(rows.first?.id, "rd-88")
+    }
+
     func testVoiceAndReactionsUseOnlyComponentServices() async throws {
         let transport = StubHTTPTransport { req, follow, index in
             let url = try XCTUnwrap(req.url)
@@ -75,7 +108,7 @@ final class DollarsAPITests: XCTestCase {
         XCTAssertEqual(rows.first?.roomID, 33)
         XCTAssertEqual(rows.first?.uid, 0)
         XCTAssertEqual(rows.first?.replyTo, 4)
-        XCTAssertEqual(rows.first?.reactions[42], "👀")
+        XCTAssertEqual(rows.first?.reactions[42]?.code, "👀")
         let name = try await api.authorize(token: "fixture", viewer: 42)
         XCTAssertEqual(name, "昵称")
         do {

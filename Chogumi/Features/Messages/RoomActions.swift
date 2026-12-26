@@ -9,6 +9,7 @@ struct RoomActions<Preview: View>: View {
     let authorize: () -> Void
     let reply: (DollarsMessage) -> Void
     let mention: (DollarsMessage) -> Void
+    let confirmBlock: () -> Void
     @ViewBuilder let preview: () -> Preview
     @Environment(\.chogumiLoginGate) private var loginGate
 
@@ -40,20 +41,16 @@ struct RoomActions<Preview: View>: View {
     }
 
     private func reactions(_ id: Int64) -> some View {
-        HStack(spacing: 0) {
-            ForEach(["❤️", "👍", "😂", "✨", "👀", "😮"], id: \.self) { emoji in
-                Button {
-                    dismiss()
-                    loginGate.run { model.react(id, emoji: emoji) }
-                } label: {
-                    Text(verbatim: emoji).font(ChogumiTypography.pageTitle)
-                        .frame(width: ChogumiControlMetrics.circularIconSide, height: ChogumiControlMetrics.circularIconSide)
-                        .background(message.reactions[model.viewer] == emoji ? ChogumiColors.accent.opacity(0.2) : .clear, in: .circle)
-                }
-            }
+        let current = message.reactions[model.viewer]
+        return ChogumiReactionPickerGridView(
+            allowedReactions: commonReactions, selectedValue: current?.value, isDisabled: model.busy
+        ) { selection in
+            guard let emoji = DollarsReaction.wire(for: selection, current: current) else { return }
+            dismiss()
+            loginGate.run { model.react(id, emoji: emoji) }
         }
-        .padding(ChogumiSpacing.xxs)
-        .glassEffect()
+        .frame(maxWidth: ReactionGridLayout.gridWidth(for: commonReactions.count))
+        .glassEffect(.regular, in: ChogumiCornerShape(radius: ChogumiRadius.xl))
     }
 
     private var menu: some View {
@@ -72,10 +69,7 @@ struct RoomActions<Preview: View>: View {
             }
             action("复制文字", "doc.on.doc") { UIPasteboard.general.string = copyTextOf(message.content) }
             if !message.mine && message.uid > 0 {
-                action("在聊天室屏蔽", "eye.slash") {
-                    if model.parent(model.notes.reply)?.uid == message.uid { model.notes.reply = nil }
-                    model.notes.blocked.insert(message.uid)
-                }
+                action("在聊天室屏蔽", "eye.slash", confirmBlock)
             }
         }
         .padding(.vertical, ChogumiSpacing.xs)

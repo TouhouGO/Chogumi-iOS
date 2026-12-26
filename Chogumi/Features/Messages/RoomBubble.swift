@@ -75,9 +75,10 @@ private struct RoomMessageStack: Layout {
         }
         let clock = stamp.sizeThatFits(.unspecified)
         let last = sizes.last ?? .zero
-        let pair = last.width + ChogumiSpacing.xs + clock.width
+        // SwiftUI 放置气泡时会对齐像素。为并排的时间预留完整宽度，避免二次测量时差半个像素就换行。
+        let pair = (last.width + ChogumiSpacing.xs + clock.width).rounded(.up)
         let inline = pair <= cap && parts.last?[RoomQuote.self] != true
-        let width = min(cap, max(sizes.map(\.width).max() ?? 0, inline ? pair : clock.width))
+        let width = min(cap, max(sizes.map(\.width).max() ?? 0, inline ? pair : clock.width).rounded(.up))
         var y: CGFloat = 0
         var frames: [CGRect] = []
         for (index, child) in parts.enumerated() {
@@ -113,8 +114,9 @@ struct RoomBubble<Extras: View>: View {
     let saved: Bool
     let addressed: Bool
     let follow: (DollarsMessage) -> Void
+    let showActions: () -> Void
+    @Binding var revealed: Bool
     @ViewBuilder let extras: () -> Extras
-    @State private var revealed = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -122,6 +124,7 @@ struct RoomBubble<Extras: View>: View {
             if starts && !message.mine {
                 Text(verbatim: message.name).font(ChogumiTypography.meta.weight(.semibold))
                     .lineLimit(1).foregroundStyle(message.nameColor(scheme))
+                    .onTapGesture(perform: showActions)
             }
             if message.replyTo != nil {
                 RoomReplyTile(parent: parent, mine: message.mine, follow: follow)
@@ -138,16 +141,22 @@ struct RoomBubble<Extras: View>: View {
                     }
                 }.buttonStyle(.plain)
             } else if !message.chatText.isEmpty {
-                text
+                // 富文本中的链接和媒体由原控件处理，不把手势挂在整层气泡上。
+                if message.content.contains("[") || message.content.contains("://") {
+                    text
+                } else {
+                    text.onTapGesture(perform: showActions)
+                }
             }
             extras()
             HStack(spacing: ChogumiSpacing.xxs) {
                 if saved { Image(systemName: "bookmark.fill").accessibilityLabel("已收藏") }
                 if addressed { Image(systemName: "at").accessibilityLabel("提及或回复了我") }
-                Text(Date(timeIntervalSince1970: TimeInterval(message.timestamp)), format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits))
+                Text(Date(timeIntervalSince1970: TimeInterval(message.timestamp)), format: .dateTime.hour().minute(.twoDigits))
             }
             .environment(\.timeZone, BangumiSite.displayTimeZone)
             .font(.caption2.monospacedDigit())
+            .onTapGesture(perform: showActions)
             .foregroundStyle(message.mine ? ChogumiColors.onAccent.opacity(0.85) : ChogumiColors.inkSecondary)
             .fixedSize()
         }
@@ -197,30 +206,103 @@ struct RoomSubject: View {
     }
 }
 
-struct RoomReactions: View {
-    let message: DollarsMessage
-    let viewer: Int
-    let react: (String) -> Void
+
+/// 待发消息沿用自己的气泡。引用可定位，正文只显示不会加载外部资源或透露剧透的摘要。
+struct RoomPostBubble: View {
+    let post: DollarsPost
+    let width: CGFloat
+    let model: DollarsViewModel
+    let navigation: MessagesNavigationActions
+    let jump: (DollarsMessage) -> Void
+    @Environment(\.chogumiLoginGate) private var loginGate
 
     var body: some View {
-        let groups = Dictionary(grouping: message.reactions.values, by: { $0 })
-        ViewThatFits(in: .horizontal) {
-            chips(groups).fixedSize()
-            ScrollView(.horizontal) { chips(groups) }.scrollIndicators(.hidden)
-        }
-    }
-
-    private func chips(_ groups: [String: [String]]) -> some View {
-        HStack(spacing: ChogumiSpacing.xxs) {
-            ForEach(groups.keys.sorted(), id: \.self) { emoji in
-                Button { react(emoji) } label: {
-                    Text(verbatim: "\(emoji) \(groups[emoji]?.count ?? 0)")
-                        .font(ChogumiTypography.reactionCount)
-                        .padding(.horizontal, ChogumiSpacing.xs).padding(.vertical, ChogumiSpacing.xxs)
-                        .background((message.mine ? ChogumiColors.onAccent : ChogumiColors.accent)
-                            .opacity(message.reactions[viewer] == emoji ? 0.28 : 0.13), in: .capsule)
-                }.buttonStyle(.plain)
+        let active = model.activePosts.contains(post.id)
+        VStack(alignment: .trailing, spacing: ChogumiSpacing.xxs) {
+            ChatBubble(source: "", contentKey: nil, mine: true, startsRun: true, endsRun: true,
+                       maxBubbleWidth: PmBubbleMaxWidthLayout.resolvedMaxBubbleWidth(containerWidth: width, mine: true),
+                       readingTextSize: .standard, navigation: navigation, grouped: true) { _ in
+                VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
+                    if let id = post.replyTo {
+                        RoomReplyTile(parent: model.parent(id), mine: true, follow: jump)
+                    }
+                    Text(verbatim: post.preview).font(ChogumiTypography.bodyReading)
+                }
+                .foregroundStyle(ChogumiColors.onAccent)
+            }
+            if active {
+                HStack(spacing: ChogumiSpacing.xxs) {
+                    ProgressView().controlSize(.mini)
+                    Text(model.activePosts.first == post.id ? "发送中" : "等待发送")
+                }
+                .foregroundStyle(.secondary)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: ChogumiSpacing.md) { status }
+                    VStack(alignment: .trailing, spacing: ChogumiSpacing.xs) { status }
+                }
             }
         }
+        .font(ChogumiTypography.meta)
+        .padding(.horizontal, ChogumiSpacing.sm)
+        .padding(.top, ChogumiSpacing.sm)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    @ViewBuilder private var status: some View {
+        Text(post.canRetry ? "未发出" : "尚未确认").foregroundStyle(.secondary)
+        if post.canRetry {
+            Button("重新发送") { loginGate.run { model.deliver(post.id) } }
+        } else {
+            Button("核对结果") { model.refreshNow() }.disabled(model.busy)
+        }
+        Button("结束跟踪") { model.dismissPost(post.id) }
+    }
+}
+
+/// 加载时用真实气泡、字阶和组尾头像预留版面，读屏只报告一次加载状态。
+struct RoomSkeleton: View {
+    let navigation: MessagesNavigationActions
+    let readingTextSize: ReadingTextSize
+
+    var body: some View {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: ChogumiSpacing.sm) {
+                    ForEach(0..<12) { index in
+                        let mine = index.isMultiple(of: 3)
+                        let starts = index % 3 != 2
+                        let ends = index % 3 != 1
+                        HStack(alignment: .bottom, spacing: ChogumiSpacing.xs) {
+                            if !mine {
+                                Circle().fill(ChogumiColors.skeletonFill)
+                                    .frame(width: InboxLayoutMetrics.pmBubbleAvatarSize, height: InboxLayoutMetrics.pmBubbleAvatarSize)
+                                    .opacity(ends ? 1 : 0)
+                            }
+                            ChatBubble(
+                                source: "", contentKey: nil, mine: mine, startsRun: starts, endsRun: ends,
+                                maxBubbleWidth: PmBubbleMaxWidthLayout.resolvedMaxBubbleWidth(containerWidth: geometry.size.width, mine: mine),
+                                readingTextSize: readingTextSize, navigation: navigation, grouped: true
+                            ) { _ in
+                                RoomMessageStack {
+                                    if !mine && starts { Text("发言人").font(ChogumiTypography.meta) }
+                                    Text(index.isMultiple(of: 2) ? "正在加载公共聊天室的消息" : "正在加载消息")
+                                        .font(ChogumiTypography.bodyReading)
+                                    Text("00:00").font(.caption2)
+                                }
+                                .redacted(reason: .placeholder)
+                            }
+                            .opacity(mine ? 0.25 : 1)
+                        }
+                        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+                    }
+                }
+                .padding(ChogumiSpacing.sm)
+            }
+            .defaultScrollAnchor(.bottom)
+            .scrollDisabled(true)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("正在加载聊天室消息")
     }
 }

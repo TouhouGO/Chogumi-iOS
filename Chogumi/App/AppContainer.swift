@@ -92,6 +92,8 @@ final class AppContainer {
     let monoRepository: MonoRepository
     let indexRepository: IndexRepository
     let notificationRepository: NotificationRepository
+    // 只在页面或发言任务仍持有这次会话时复用，不常驻聊天室记录。
+    @ObservationIgnored weak var dollarsRoom: DollarsRoomState?
     let dollarsRepository: DollarsRepository
     let pmRepository: PmRepository
     let statsLayoutRepository: StatsLayoutRepository

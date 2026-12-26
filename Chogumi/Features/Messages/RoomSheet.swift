@@ -8,9 +8,7 @@ struct RoomSheet: View {
     let jump: (DollarsMessage) -> Void
     let pick: () -> Void
     let record: () -> Void
-    @State private var query = ""
     @State private var token = ""
-    @State private var filter = 0
     @Environment(\.dismiss) private var dismiss
 
     private var title: String {
@@ -30,7 +28,7 @@ struct RoomSheet: View {
                 case .settings: settings
                 case .privacy: List { privacy }
                 case .attach: attachments
-                case .search: search
+                case .search: search(.all)
                 case .authorize: List { authorization }
                 }
             }
@@ -42,7 +40,8 @@ struct RoomSheet: View {
                 }
             }
         }
-        .presentationDetents(page == .search || page == .settings ? [.large] : [.medium, .large])
+        .presentationDetents(page == .settings ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
         .onDisappear {
             if page == .privacy && model.notes.enhanced == nil { model.selectService(false) }
         }
@@ -64,7 +63,7 @@ struct RoomSheet: View {
                 SecureField("Re:Dollars 专用令牌", text: $token)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                 Button("验证身份") { model.authorize(token.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss() }
-                    .disabled(model.busy || token.isEmpty)
+                    .disabled(model.busy || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } footer: {
                 Text("授权后可回应消息。必须匹配当前账号，令牌仅在本次聊天室保留。请勿输入 Bangumi 令牌或 Cookie。")
             }
@@ -87,13 +86,16 @@ struct RoomSheet: View {
                 }
             }
             Section {
-                NavigationLink("我的收藏") { search.navigationTitle("我的收藏").onAppear { filter = 2 } }
-                NavigationLink("图片与语音") { search.navigationTitle("图片与语音").onAppear { filter = 3 } }
+                NavigationLink("我的收藏") { search(.saved).navigationTitle("我的收藏") }
+                NavigationLink("图片与语音") { search(.media).navigationTitle("图片与语音") }
             }
+            .disabled(model.history.valueOrNil == nil)
             Section("已屏蔽用户") {
                 if model.notes.blocked.isEmpty { Text("没有屏蔽的用户").foregroundStyle(.secondary) }
                 ForEach(model.notes.blocked.sorted(), id: \.self) { uid in
-                    Button("解除屏蔽 #\(uid)") { model.notes.blocked.remove(uid) }
+                    let user = model.history.valueOrNil?.messages.last { $0.uid == uid && !$0.removed }
+                    let target = user.map { "\($0.name) #\(uid)" } ?? "#\(uid)"
+                    Button("解除屏蔽 \(target)") { model.notes.blocked.remove(uid) }
                 }
             }
         }
@@ -114,12 +116,27 @@ struct RoomSheet: View {
         }
     }
 
+    private func search(_ scope: RoomSearch.Scope) -> some View {
+        RoomSearch(model: model, scope: scope) { message in
+            dismiss()
+            jump(message)
+        }
+    }
+}
+
+private struct RoomSearch: View {
+    enum Scope { case all, mentions, saved, media }
+    let model: DollarsViewModel
+    @State var scope: Scope
+    let jump: (DollarsMessage) -> Void
+    @State private var query = ""
+
     private var matches: [DollarsMessage] {
         model.rows.reversed().filter { row in
-            switch filter {
-            case 1 where !model.addressed(row): return false
-            case 2 where !model.notes.saved.contains(row.id): return false
-            case 3 where !row.media || row.masked: return false
+            switch scope {
+            case .mentions where !model.addressed(row): return false
+            case .saved where !model.notes.saved.contains(row.id): return false
+            case .media where !row.media || row.masked: return false
             default: break
             }
             return query.isEmpty || row.name.localizedCaseInsensitiveContains(query) ||
@@ -127,19 +144,19 @@ struct RoomSheet: View {
         }
     }
 
-    private var search: some View {
+    var body: some View {
         List {
-            Picker("筛选", selection: $filter) {
-                Text("全部").tag(0)
-                Text("提及我").tag(1)
-                Text("收藏").tag(2)
-                Text("媒体").tag(3)
-            }.pickerStyle(.segmented)
             let found = matches
-            if found.isEmpty { Text("已加载的消息中没有匹配结果").foregroundStyle(.secondary) }
+            if found.isEmpty {
+                ContentUnavailableView {
+                    Label("没有匹配的消息", systemImage: "magnifyingglass")
+                } description: {
+                    Text("仅查找已加载的消息。")
+                }
+                .listRowBackground(Color.clear)
+            }
             ForEach(found) { row in
                 Button {
-                    dismiss()
                     jump(row)
                 } label: {
                     VStack(alignment: .leading, spacing: ChogumiSpacing.xxs) {
@@ -148,50 +165,40 @@ struct RoomSheet: View {
                     }
                 }.buttonStyle(.plain)
             }
-            if model.connected, let history = model.history.valueOrNil, !history.oldestReached, history.messages.count < 2_000 {
+            if model.connected, let history = model.history.valueOrNil, !history.oldestReached, history.messages.count < DollarsHistory.maximumLoaded {
                 Button("加载更早的消息") { model.refreshNow(older: true) }.disabled(model.busy)
             }
         }
-        .searchable(text: $query, prompt: "搜索记录或发言人")
+        .listStyle(.plain)
+        .safeAreaBar(edge: .top, spacing: 0) {
+            Picker("筛选", selection: $scope) {
+                Text("全部").tag(Scope.all)
+                Text("提及我").tag(Scope.mentions)
+                Text("收藏").tag(Scope.saved)
+                Text("媒体").tag(Scope.media)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, ChogumiSpacing.md)
+            .padding(.vertical, ChogumiSpacing.xs)
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索记录或发言人")
+        .scrollDismissesKeyboard(.interactively)
+        .scrollEdgeEffectStyle(.soft, for: .top)
     }
-
 }
 
 struct RoomStatus: View {
     let model: DollarsViewModel
     let media: RoomMedia
-    let reader: RoomReader
-    let jump: (DollarsMessage) -> Void
     let mention: (DollarsMessage) -> Void
-    @Environment(\.chogumiLoginGate) private var loginGate
-
-    private var unread: [DollarsMessage] {
-        let rows = model.rows
-        guard let index = rows.firstIndex(where: { $0.id == model.notes.read }) else { return [] }
-        return rows.suffix(from: index + 1).filter { !$0.mine }
-    }
 
     var body: some View {
         VStack(spacing: ChogumiSpacing.xxs) {
-            if model.notes.enhanced == true && !model.connected {
+            if model.history.valueOrNil != nil && model.notes.enhanced == true && !model.connected {
                 HStack {
                     Text("组件暂时离线，使用原站收发")
                     Button("重连") { model.refreshNow() }
                 }
-            }
-            if model.notes.pending != nil && !model.isSending {
-                HStack {
-                    Text(model.notes.rejected ? "未发出" : "尚未确认")
-                    if model.notes.rejected {
-                        Button("重新发送") { loginGate.run { model.send(retry: true) } }
-                    } else {
-                        Button("核对结果") { model.refreshNow() }
-                    }
-                    Button("结束跟踪") { model.notes.clearReceipt() }
-                }
-            }
-            if reader.trail.depth > 0 || reader.showLatest {
-                navigation
             }
             if model.notes.masked {
                 HStack {
@@ -224,55 +231,115 @@ struct RoomStatus: View {
         .font(ChogumiTypography.meta)
     }
 
-    private var navigation: some View {
-        let rows = model.rows
-        let newRows = unread
-        let mentions = newRows.filter(model.addressed)
-        return HStack(spacing: ChogumiSpacing.xs) {
-            if reader.trail.depth > 0 {
-                Button {
-                    reader.back(rows)
-                } label: {
-                    HStack(spacing: ChogumiSpacing.xs) {
-                        Image(systemName: "arrow.uturn.backward")
-                        Text("回到刚才").font(ChogumiTypography.body.weight(.medium)).layoutPriority(1)
-                        if reader.trail.depth > 1 {
-                            Text(reader.trail.depth, format: .number).font(ChogumiTypography.numericBadge)
-                                .foregroundStyle(ChogumiColors.onAccent)
-                                .padding(ChogumiSpacing.xxs).background(ChogumiColors.accent, in: .circle)
-                        }
-                        Text(verbatim: rows.first { $0.id == reader.trail.source }?.preview ?? "")
-                            .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    }.lineLimit(1).padding(.horizontal, ChogumiSpacing.md)
-                        .frame(minHeight: ChogumiControlMetrics.circularIconSide).contentShape(.capsule)
-                }.buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
-            } else {
-                Spacer()
-                if let first = mentions.first, model.notes.alerts != 2 {
-                    Button("@ \(mentions.count) 条提及") { jump(first) }
-                        .buttonStyle(.glass)
-                }
-            }
-            Button {
-                reader.latest()
-            } label: {
-                HStack(spacing: ChogumiSpacing.xxs) {
-                    Image(systemName: "arrow.down").font(ChogumiTypography.bodyReading)
-                    if !newRows.isEmpty && model.notes.alerts == 0 {
-                        Text(newRows.count, format: .number).font(ChogumiTypography.numericBadge)
-                    }
-                }
-                .frame(minWidth: ChogumiControlMetrics.circularIconSide, minHeight: ChogumiControlMetrics.circularIconSide)
-                .contentShape(.capsule)
-            }.buttonStyle(.plain).glassEffect(.regular.interactive(), in: .capsule)
-                .accessibilityLabel(Text(verbatim: newRows.isEmpty || model.notes.alerts != 0 ? "回到最新" : "回到最新，\(newRows.count) 条新消息"))
-        }
-    }
-
     private func candidates(_ part: String) -> [DollarsMessage] {
         var ids: Set<Int> = []
         return Array(model.rows.reversed().filter {
             !$0.mine && $0.uid > 0 && (part.isEmpty || $0.name.localizedCaseInsensitiveContains(part)) && ids.insert($0.uid).inserted
         }.prefix(10))
+    }
+}
+
+/// 浮在消息上方。触点间隙保留给滚动，按钮出现和消失不改变输入栏或消息视口。
+struct RoomNavigation: View {
+    let model: DollarsViewModel
+    let reader: RoomReader
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    private var motion: Animation? { ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion) }
+    private var side: CGFloat { ChogumiControlMetrics.circularIconSide }
+
+    var body: some View {
+        let rows = model.rows
+        let last = model.lastID
+        let back = reader.trail.depth > 0
+        let latest = !reader.atBottom && !reader.trail.returnsToLatest(last)
+        if last != nil && (back || latest) {
+            let unread = DollarsUnread(rows: rows, read: model.notes.read, alerts: model.notes.alerts,
+                                       visited: reader.visited, addressed: model.addressed)
+            GlassEffectContainer(spacing: 0) {
+                HStack(spacing: ChogumiSpacing.sm) {
+                    if !reader.atBottom, let next = unread.mentions.first {
+                        let count = unread.mentions.count
+                        action("at", count: count, label: "下一条提及，还有 \(count) 条") {
+                            withAnimation(motion) { reader.follow(next, last: last, mention: true) }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if back { returnButton(rows, last: last) }
+                    if latest {
+                        action("arrow.down", count: unread.count,
+                               label: unread.count > 0 ? "回到最新，\(unread.count) 条新消息" : "回到最新") {
+                            reader.latest()
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, ChogumiSpacing.md)
+            .padding(.bottom, ChogumiSpacing.sm)
+            .sensoryFeedback(.selection, trigger: reader.visited.count) { old, new in new > old }
+        }
+    }
+
+    private func action(_ icon: String, count: Int, label: String, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            HStack(spacing: ChogumiSpacing.xxs) {
+                Image(systemName: icon).font(ChogumiTypography.bodyReading.weight(.semibold))
+                if count > 0 {
+                    Text(verbatim: count > 99 ? "99+" : String(count))
+                        .font(ChogumiTypography.numericBadge)
+                        .contentTransition(.numericText(value: Double(count)))
+                }
+            }
+            .lineLimit(1)
+            .padding(.horizontal, count > 0 ? ChogumiSpacing.sm : 0)
+            .frame(minWidth: side, minHeight: side)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .fixedSize()
+        .layoutPriority(1)
+        .foregroundStyle(count == 0 ? ChogumiColors.inkPrimary : ChogumiColors.accent)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityLabel(Text(verbatim: label))
+    }
+
+    private func returnButton(_ rows: [DollarsMessage], last: String?) -> some View {
+        let depth = reader.trail.depth
+        let source = rows.first { $0.id == reader.trail.source }?.preview ?? ""
+        return Button {
+            withAnimation(motion) { reader.back(rows, last: last) }
+        } label: {
+            HStack(spacing: ChogumiSpacing.xs) {
+                ViewThatFits(in: .horizontal) {
+                    if !dynamicTypeSize.isAccessibilitySize {
+                        Label("回到刚才", systemImage: "arrow.uturn.backward")
+                            .labelStyle(.titleAndIcon)
+                            .fixedSize()
+                    }
+                    Image(systemName: "arrow.uturn.backward")
+                }
+                if depth > 1 {
+                    Text(depth, format: .number).font(ChogumiTypography.numericBadge)
+                        .contentTransition(.numericText(value: Double(depth)))
+                        .foregroundStyle(ChogumiColors.onAccent)
+                        .padding(ChogumiSpacing.xxs).background(ChogumiColors.accent, in: .circle)
+                }
+                if !source.isEmpty && !dynamicTypeSize.isAccessibilitySize {
+                    Text(verbatim: source).font(ChogumiTypography.meta)
+                        .foregroundStyle(.secondary).layoutPriority(-1)
+                }
+            }
+            .font(ChogumiTypography.body.weight(.medium))
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .lineLimit(1)
+            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? ChogumiSpacing.xs : ChogumiSpacing.md)
+            .frame(minWidth: side, minHeight: side)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityLabel(Text(verbatim: depth > 1 ? "回到刚才，剩余 \(depth) 层" : "回到刚才"))
+        .accessibilityValue(Text(verbatim: source))
     }
 }

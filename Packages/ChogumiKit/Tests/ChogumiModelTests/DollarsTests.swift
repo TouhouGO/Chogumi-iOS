@@ -36,6 +36,7 @@ final class DollarsTests: XCTestCase {
         XCTAssertEqual(room.resolve(42), mapped)
         XCTAssertEqual(message("听听\n[audio]https://up.ry.mk/test.m4a[/audio]", at: 3).displayBody, "听听")
         XCTAssertNil(message("[mask][audio]https://up.ry.mk/test.m4a[/audio][/mask]", at: 3).audioURL)
+        XCTAssertEqual(message("[user=42]甲[/user] [quote=7][/quote]早", at: 1).preview, "@甲 早")
         XCTAssertNil(room.resolve(100))
         XCTAssertEqual(DollarsHistory.resume(in: room.messages, anchor: a.id, read: b.id), a.id)
         XCTAssertEqual(DollarsHistory.resume(in: room.messages, anchor: "expired", read: a.id), b.id)
@@ -84,5 +85,27 @@ final class DollarsTests: XCTestCase {
         XCTAssertEqual(recent.messages.count, 500)
         XCTAssertEqual(recent.messages.first?.timestamp, 102)
         XCTAssertEqual(recent.since, 600)
+    }
+
+    func testPagingIntoAnOlderCopyIsNotAcknowledgement() {
+        let previous = DollarsHistory().merging([message("刚才", at: 105, roomID: 9)])
+        let older = previous.merging([message("同文", at: 100, roomID: 7), message("同秒", at: 105, roomID: 8)], older: true)
+        XCTAssertFalse(older.confirms(previous: previous, text: "同文"))
+        XCTAssertFalse(older.confirms(previous: previous, text: "同秒"))
+    }
+}
+
+private extension DollarsHistory {
+    func confirms(previous: Self, text: String) -> Bool {
+        var notes = DollarsNotes()
+        do {
+            let id = try notes.stage(text, clearDraft: false) { _ in }
+            _ = try notes.prepare(id, history: previous) { _ in }
+        } catch {
+            XCTFail("准备待发记录失败：\(error)")
+            return false
+        }
+        notes.reconcile(self)
+        return notes.outbox.isEmpty
     }
 }

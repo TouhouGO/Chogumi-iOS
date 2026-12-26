@@ -4,62 +4,122 @@ import ChogumiUI
 import Foundation
 import Observation
 
+/// 同一账号会话内，重新进入页面要接着观察仍在发送的队列、草稿和回执。
+/// 页面和任务都离开后即释放。组件授权由各自的页面持有，永不跨页面复用。
 @MainActor
 @Observable
-final class DollarsViewModel {
-    private let container: AppContainer
-    private let owner: AccountSession?
-    private let queue = AsyncSerialLock()
+final class DollarsRoomState {
+    let owner: AccountSession?
+    let queue = AsyncSerialLock()
     private let storageKey: String
-    private var cooldown = 0
-    private var ticks = 0
-    private var identity: (token: String, nickname: String)?
-    private(set) var history: Load<DollarsHistory> = .pending
-    private(set) var isSending = false
-    private(set) var busy = false
-    private var storedNotes: DollarsNotes
-    private var editGeneration: UInt64 = 0
+    var history: Load<DollarsHistory> = .pending
+    var isSending = false
+    var activePosts: [UUID] = []
+    private(set) var rows: [DollarsMessage] = []
+    private(set) var lines: [DollarsLine] = []
+    private(set) var firstUnread: String?
+    @ObservationIgnored private var didMarkUnread = false
+    private(set) var parents: [Int64: DollarsMessage] = [:]
+    private(set) var editGeneration: UInt64 = 0
     var notes: DollarsNotes {
-        get { storedNotes }
-        set {
-            guard newValue != storedNotes, owner == container.accountSession, viewer > 0 else { return }
-            if newValue.draft != storedNotes.draft || newValue.reply != storedNotes.reply ||
-                newValue.mentions != storedNotes.mentions || newValue.masked != storedNotes.masked {
+        didSet {
+            if notes.draft != oldValue.draft || notes.reply != oldValue.reply ||
+                notes.mentions != oldValue.mentions || notes.masked != oldValue.masked {
                 editGeneration &+= 1
             }
-            storedNotes = newValue
-            do { try persist(newValue) } catch { report(.storage) }
+            if notes.blocked != oldValue.blocked { rebuildRows() }
         }
     }
 
-    private func persist(_ value: DollarsNotes) throws {
+    init(owner: AccountSession?) {
+        self.owner = owner
+        let key = "dollars.room.\(owner?.userId ?? 0)"
+        storageKey = key
+        if let raw = UserDefaults.standard.data(forKey: key), let stored = try? JSONDecoder().decode(DollarsNotes.self, from: raw) {
+            notes = stored
+        } else {
+            notes = DollarsNotes()
+        }
+    }
+
+    func persist(_ value: DollarsNotes) throws {
         let encoded = try JSONEncoder().encode(value)
         UserDefaults.standard.set(encoded, forKey: storageKey)
         guard UserDefaults.standard.data(forKey: storageKey) == encoded else { throw Failure.storage }
     }
 
+    func receive(_ next: DollarsHistory) {
+        guard next != history.valueOrNil else { return }
+        history = .ready(next)
+        rebuildRows()
+    }
+
+    private func rebuildRows() {
+        let blocked = notes.blocked
+        rows = history.valueOrNil?.messages.filter { !$0.removed && !blocked.contains($0.uid) } ?? []
+        parents = Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.roomID.map { ($0, row) } })
+        if !didMarkUnread, !rows.isEmpty {
+            didMarkUnread = true
+            if let read = notes.read, let index = rows.firstIndex(where: { $0.id == read }), index + 1 < rows.count {
+                firstUnread = rows[index + 1].id
+            }
+        }
+        // 草稿每次击键都会改变，只有可见记录变化时才重新计算跨日和分组。
+        lines = DollarsLine.group(rows, firstUnread: firstUnread, zone: BangumiSite.displayTimeZone)
+    }
+}
+
+@MainActor
+@Observable
+final class DollarsViewModel {
+    private let container: AppContainer
+    private let room: DollarsRoomState
+    private var owner: AccountSession? { room.owner }
+    private var cooldown = 0
+    private var ticks = 0
+    private var identity: (token: String, nickname: String)?
+    private(set) var busy = false
+
     init(container: AppContainer) {
         self.container = container
-        owner = container.accountSession
-        let key = "dollars.room.\(container.accountSession?.userId ?? 0)"
-        storageKey = key
-        if let raw = UserDefaults.standard.data(forKey: key), let stored = try? JSONDecoder().decode(DollarsNotes.self, from: raw) {
-            storedNotes = stored
+        if let current = container.dollarsRoom, current.owner == container.accountSession {
+            room = current
         } else {
-            storedNotes = DollarsNotes()
+            room = DollarsRoomState(owner: container.accountSession)
+            container.dollarsRoom = room
+        }
+    }
+
+    var history: Load<DollarsHistory> { room.history }
+    var isSending: Bool { room.isSending }
+    var activePosts: [UUID] { room.activePosts }
+    var rows: [DollarsMessage] { room.rows }
+    var lines: [DollarsLine] { room.lines }
+    var firstUnread: String? { room.firstUnread }
+    var notes: DollarsNotes {
+        get { room.notes }
+        set {
+            guard newValue != room.notes, owner == container.accountSession, viewer > 0 else { return }
+            room.notes = newValue
+            do { try room.persist(newValue) } catch { report(.storage) }
         }
     }
 
     var viewer: Int { owner?.userId ?? 0 }
     var connected: Bool { notes.enhanced == true && history.valueOrNil?.connected == true }
     var authorized: Bool { identity != nil }
-    var rows: [DollarsMessage] {
-        history.valueOrNil?.messages.filter { !$0.removed && !notes.blocked.contains($0.uid) } ?? []
-    }
+    var lastID: String? { notes.outbox.last?.id.uuidString ?? rows.last?.id }
 
     func parent(_ id: Int64?) -> DollarsMessage? {
-        guard let id, let row = history.valueOrNil?.resolve(id), !notes.blocked.contains(row.uid) else { return nil }
-        return row
+        id.flatMap { room.parents[$0] }
+    }
+
+    func block(_ message: DollarsMessage) {
+        guard !message.mine, message.uid > 0, rows.contains(where: { $0.id == message.id }) else { return }
+        var next = notes
+        if parent(next.reply)?.uid == message.uid { next.reply = nil }
+        next.blocked.insert(message.uid)
+        notes = next
     }
 
     func addressed(_ message: DollarsMessage) -> Bool {
@@ -68,11 +128,11 @@ final class DollarsViewModel {
 
     func watch() async {
         guard let owner, owner.isAuthenticated else { return }
-        if history.valueOrNil == nil { history = .pending }
+        if history.valueOrNil == nil { room.history = .pending }
         var failed = false
         do {
             while !Task.isCancelled {
-                let error = try await queue.withLock { @MainActor in try await self.refresh(owner) }
+                let error = try await room.queue.withLock { @MainActor in try await self.refresh(owner) }
                 if let error {
                     guard history.valueOrNil != nil, error != .sessionChanged else { return }
                     if !failed { report(error) }
@@ -109,15 +169,14 @@ final class DollarsViewModel {
         case .success(var next):
             if site { next.connected = before.connected }
             if next.connected { cooldown = 0 }
-            if next != history.valueOrNil { history = .ready(next) }
-            if let wire = notes.pending, !notes.rejected, next.messages.contains(where: {
-                $0.mine && !$0.removed && !notes.seen.contains($0.id) && $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == wire
-            }) {
-                notes.clearReceipt()
-            }
+            var updated = notes
+            if older { updated.beforePaging(before) }
+            else { updated.reconcile(next) }
+            room.receive(next)
+            if updated != notes { notes = updated }
             return nil
         case .failed(let failure):
-            history = history.advance(to: .failed(failure))
+            room.history = history.advance(to: .failed(failure))
             return failure
         }
     }
@@ -142,7 +201,7 @@ final class DollarsViewModel {
         Task {
             defer { busy = false }
             do {
-                let failure = try await queue.withLock { @MainActor in
+                let failure = try await room.queue.withLock { @MainActor in
                     try await self.refresh(owner, force: true, older: older)
                 }
                 if let failure { report(failure) }
@@ -188,7 +247,7 @@ final class DollarsViewModel {
             guard owner == container.accountSession else { return }
             switch result {
             case .success:
-                let failure = try await queue.withLock { @MainActor in try await self.refresh(owner, force: true) }
+                let failure = try await room.queue.withLock { @MainActor in try await self.refresh(owner, force: true) }
                 if let failure { report(failure) }
             case .failed(let failure): report(failure)
             }
@@ -196,71 +255,88 @@ final class DollarsViewModel {
     }
 
     func send(
-        file: Data? = nil, audio: Bool = false, retry: Bool = false,
+        file: Data? = nil, audio: Bool = false,
         submitted: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         guard let owner, owner == container.accountSession, history.valueOrNil != nil, !isSending,
-              retry ? notes.rejected && notes.pending != nil : notes.pending == nil else { return }
+              !notes.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || file != nil,
+              notes.reply == nil || (connected && parent(notes.reply) != nil) else { return }
         let snapshot = notes
-        let generation = editGeneration
+        let generation = room.editGeneration
         let enhanced = connected
-        if !retry {
-            guard !snapshot.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || file != nil else { return }
-            guard file == nil || connected, snapshot.reply == nil || (connected && parent(snapshot.reply) != nil) else { return }
+        guard let file else {
+            enqueue(snapshot.wire(attachment: nil, connected: enhanced), generation: generation, submitted: submitted)
+            return
         }
-        isSending = true
+        guard enhanced else { return }
+        room.isSending = true
         perform { [self] in
-            defer { isSending = false }
-            var attachment: String?
-            if let file {
-                let result = try await container.dollarsRepository.upload(file, audio: audio, token: identity?.token, session: owner)
-                guard owner == container.accountSession else { return }
-                switch result {
-                case .success(let tag): attachment = tag
-                case .failed(let failure):
-                    report(failure)
+            defer { room.isSending = false }
+            let result = try await container.dollarsRepository.upload(file, audio: audio, token: identity?.token, session: owner)
+            guard owner == container.accountSession else { return }
+            switch result {
+            case .success(let tag):
+                guard connected, snapshot.reply == nil || parent(snapshot.reply) != nil else {
+                    report(.badResponse)
                     return
                 }
-            }
-            let wire = snapshot.pending ?? snapshot.wire(attachment: attachment, connected: enhanced)
-            try await queue.withLock { @MainActor in
-                if !retry, let parent = snapshot.reply, !self.connected || self.parent(parent) == nil {
-                    self.report(.badResponse)
-                    return
-                }
-                try await self.submit(wire, retry: retry, session: owner, generation: generation, submitted: submitted)
+                enqueue(snapshot.wire(attachment: tag, connected: enhanced), generation: generation, submitted: submitted)
+            case .failed(let failure): report(failure)
             }
         }
     }
 
-    private func submit(
-        _ wire: String, retry: Bool, session: AccountSession,
-        generation: UInt64, submitted: @MainActor () -> Void
-    ) async throws {
-        guard let before = history.valueOrNil, session == container.accountSession,
-              retry ? notes.rejected && notes.pending == wire : notes.pending == nil else { return }
-        let seen = Set(before.messages.filter {
-            $0.mine && $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == wire
-        }.map(\.id))
+    private func enqueue(_ wire: String, generation: UInt64, submitted: @MainActor () -> Void) {
         var next = notes
         do {
-            try next.stage(wire, seen: seen, clearDraft: !retry && generation == editGeneration, persist: persist)
+            let id = try next.stage(wire, clearDraft: generation == room.editGeneration, persist: room.persist)
+            room.notes = next
+            submitted()
+            deliver(id)
+        } catch { report(.storage) }
+    }
+
+    func dismissPost(_ id: UUID) {
+        guard !activePosts.contains(id) else { return }
+        notes.dismiss(id)
+    }
+
+    /// 一次只运行一个发送任务，每条与轮询共用同一把锁。附件上传、下一条编辑和存稿不占用它。
+    func deliver(_ id: UUID) {
+        guard let owner, owner == container.accountSession, !activePosts.contains(id),
+              notes.outbox.contains(where: { $0.id == id && $0.canRetry }) else { return }
+        room.activePosts.append(id)
+        guard activePosts.count == 1 else { return }
+        perform { [self] in
+            defer { room.activePosts.removeAll() }
+            while let current = activePosts.first, owner == container.accountSession {
+                try await room.queue.withLock { @MainActor in try await self.submit(current, session: owner) }
+                room.activePosts.removeFirst()
+            }
+        }
+    }
+
+    private func submit(_ id: UUID, session: AccountSession) async throws {
+        guard session == container.accountSession, let history = history.valueOrNil else { return }
+        var next = notes
+        let wire: String
+        do {
+            guard let text = try next.prepare(id, history: history, persist: room.persist) else { return }
+            wire = text
+            room.notes = next
         } catch {
             report(.storage)
             return
         }
-        storedNotes = next
-        if !retry { submitted() }
         let outcome = try await container.dollarsRepository.post(wire, session: session)
         guard session == container.accountSession else { return }
         if case .failed(let error) = outcome, !error.mayHaveReachedServer {
-            notes.rejected = true
+            notes.reject(id)
             report(error)
             return
         }
-        if try await refresh(session, site: true) == .sessionChanged || notes.pending == nil { return }
-        try await Task.sleep(for: .milliseconds(1_500))
-        _ = try await refresh(session, force: true)
+        // 只立即读一次原站，迟到的回执留给前台轮询，不阻塞下一条发言。
+        _ = try await refresh(session, site: true)
     }
 
     func report(_ error: Failure) {

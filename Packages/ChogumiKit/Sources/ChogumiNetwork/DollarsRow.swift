@@ -13,8 +13,12 @@ public struct DollarsRow: Sendable, Decodable {
     public let roomID: Int64?
     public let replyTo: Int64?
     public let removed: Bool
-    public let reactions: [Int: String]
-    public var body: String { isHTML ? WebHTMLParser.bbcodeOfHtml(message) : message }
+    public let reactions: [Int: DollarsReaction]
+    public var body: String {
+        if isHTML { return WebHTMLParser.bbcodeOfHtml(message) }
+        guard roomID == nil else { return message }
+        return WebHTMLParser.unescapeHTMLEntities(message.replacingOccurrences(of: "&nbsp;", with: " "))
+    }
 
     private enum Field: String, CodingKey {
         case id, uid, nickname, avatar, timestamp, msg, message, reactions
@@ -26,8 +30,28 @@ public struct DollarsRow: Sendable, Decodable {
     }
 
     private struct Reaction: Decodable {
-        let user_id: Int
-        let emoji: String
+        let member: (Int, DollarsReaction)?
+
+        private enum Key: String, CodingKey {
+            case userID = "user_id"
+            case emoji, nickname, avatar
+        }
+
+        init(from decoder: Decoder) throws {
+            // 一项贴贴字段损坏不影响同一条消息的其他成员。
+            guard let fields = try? decoder.container(keyedBy: Key.self),
+                  let uid = (try? fields.decode(Int.self, forKey: .userID)) ??
+                    (try? fields.decode(String.self, forKey: .userID)).flatMap(Int.init),
+                  uid > 0, let code = try? fields.decode(String.self, forKey: .emoji),
+                  (1...40).contains(code.utf16.count) else { member = nil; return }
+            let nickname = (try? fields.decode(String.self, forKey: .nickname)) ?? ""
+            let path = (try? fields.decode(String.self, forKey: .avatar)) ?? ""
+            member = (uid, DollarsReaction(code: code, nickname: nickname, avatar: BgmWeb.dollarsAvatar(path)))
+        }
+    }
+
+    private struct Envelope: Decodable {
+        let messages: [DollarsRow]
     }
 
     public init(from decoder: Decoder) throws {
@@ -40,14 +64,16 @@ public struct DollarsRow: Sendable, Decodable {
         func flag(_ key: Field) -> Bool {
             (try? data.decode(Bool.self, forKey: key)) ?? (field(key) == "1" || field(key) == "true")
         }
-        let component = data.contains(.original) || data.contains(.room)
+        let component = data.contains(.original) || data.contains(.room) || (data.contains(.message) && !data.contains(.msg))
         roomID = component ? (field(.room) ?? field(.id)).flatMap(Int64.init) : nil
         guard !component || (roomID ?? 0) > 0,
-              let wire = component ? field(.original) ?? roomID.map({ "rd-\($0)" }) : field(.id),
+              let wire = component ? field(.original).flatMap({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }) ?? roomID.map({ "rd-\($0)" }) : field(.id),
               !wire.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let number = field(.uid).flatMap(Int.init), number >= 0,
               let time = field(.timestamp).flatMap(Int64.init), (1...Int64.max / 1000).contains(time) else { throw Failure.badResponse }
-        id = wire
+        // 组件采集原站时只保留编号中的 ASCII 数字，前导零属于编号。
+        let digits = wire.filter { $0 >= "0" && $0 <= "9" }
+        id = component || digits.isEmpty ? wire : digits
         uid = number
         timestamp = time
         nickname = field(.nickname) ?? ""
@@ -57,14 +83,18 @@ public struct DollarsRow: Sendable, Decodable {
         message = removed ? "" : try data.decode(String.self, forKey: component ? .message : .msg)
         replyTo = field(.parent).flatMap(Int64.init)
         let items = (try? data.decode([Reaction].self, forKey: .reactions)) ?? []
-        reactions = items.reduce(into: [:]) { result, item in
-            if (1...40).contains(item.emoji.count) { result[item.user_id] = item.emoji }
-        }
+        reactions = Dictionary(items.compactMap(\.member), uniquingKeysWith: { _, last in last })
     }
 
     static func parse(_ data: Data, component: Bool = false) throws -> [Self] {
         do {
-            let rows = try JSONDecoder().decode([Self]?.self, from: data)
+            let decoder = JSONDecoder()
+            let rows: [Self]?
+            if component, let envelope = try? decoder.decode(Envelope.self, from: data) {
+                rows = envelope.messages
+            } else {
+                rows = try decoder.decode([Self]?.self, from: data)
+            }
             guard rows != nil || !component, (rows ?? []).allSatisfy({ ($0.roomID != nil) == component }) else {
                 throw Failure.badResponse
             }

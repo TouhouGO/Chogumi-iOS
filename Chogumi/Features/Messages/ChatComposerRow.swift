@@ -15,6 +15,7 @@ struct ChatComposerRow<Accessory: View>: View {
     var voice: (() -> Void)? = nil
     var hasAttachment = false
     @ViewBuilder let accessory: () -> Accessory
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -30,6 +31,8 @@ struct ChatComposerRow<Accessory: View>: View {
             .foregroundStyle(ChogumiColors.inkPrimary)
             .lineLimit(1...5)
             .disabled(isSending && voice == nil)
+            // 多行输入框在字号缩小时仍可能沿用原行高，只在聊天室切换字号时重新测量。
+            .id(voice == nil ? nil : dynamicTypeSize)
             .focused(focus)
             .padding(.leading, voice == nil ? 0 : ChogumiSpacing.md)
             .padding(.vertical, voice == nil ? 0 : ChogumiSpacing.xs)
@@ -41,6 +44,7 @@ struct ChatComposerRow<Accessory: View>: View {
                 if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasAttachment && !canSend && !isSending {
                     Button("语音", systemImage: "mic", action: voice)
                         .font(ChogumiTypography.sectionTitle)
+                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .foregroundStyle(ChogumiColors.inkSecondary)
                         .frame(width: tap, height: tap)
                         .labelStyle(.iconOnly)
@@ -71,6 +75,7 @@ struct ChatComposerRow<Accessory: View>: View {
         Button(action: toggleSmileyPicker) {
             Image(systemName: isSmileyPickerOpen ? "keyboard" : "face.smiling")
                 .font(ChogumiTypography.bodyReading)
+                .dynamicTypeSize(...(voice == nil ? DynamicTypeSize.accessibility5 : .xxxLarge))
                 .foregroundStyle(isSmileyPickerOpen ? ChogumiColors.accent : ChogumiColors.inkSecondary)
                 .frame(
                     width: tap,
@@ -79,7 +84,7 @@ struct ChatComposerRow<Accessory: View>: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .disabled(isSending)
+        .disabled(isSending && voice == nil)
         .accessibilityLabel(Text(verbatim: isSmileyPickerOpen ? "切换回键盘" : "打开表情面板"))
     }
 
@@ -97,6 +102,7 @@ struct ChatComposerRow<Accessory: View>: View {
                 } else {
                     Image(systemName: "arrow.up")
                         .font(.system(.callout, design: .default, weight: .bold))
+                        .dynamicTypeSize(...(voice == nil ? DynamicTypeSize.accessibility5 : .xxxLarge))
                         .foregroundStyle(ChogumiColors.onAccent)
                         .transition(.identity)
                 }
@@ -107,6 +113,7 @@ struct ChatComposerRow<Accessory: View>: View {
             )
             .background(ChogumiColors.accent, in: .circle)
             .opacity(canSend || isSending ? 1.0 : 0.34)
+            .background(voice == nil ? Color.clear : ChogumiColors.canvas, in: .circle)
         }
         .buttonStyle(.plain)
         .disabled(!canSend)

@@ -74,6 +74,7 @@ public struct DollarsTrail: Sendable {
     private struct Stop: Sendable, Equatable {
         let anchors: [Anchor]
         let latest: String?
+        let mention: Bool
     }
 
     private var stops: [Stop] = []
@@ -81,9 +82,13 @@ public struct DollarsTrail: Sendable {
     public var depth: Int { stops.count }
     public var source: String? { stops.last?.anchors.first?.id }
 
-    public mutating func push(_ anchors: [Anchor], latest: String?) {
-        let next = Stop(anchors: anchors, latest: latest)
-        guard !anchors.isEmpty, stops.last != next else { return }
+    public func returnsToLatest(_ last: String?) -> Bool {
+        stops.count == 1 && last != nil && stops.last?.latest == last
+    }
+
+    public mutating func push(_ anchors: [Anchor], latest: String?, mention: Bool = false) {
+        guard !anchors.isEmpty, stops.last?.anchors != anchors, !mention || stops.last?.mention != true else { return }
+        let next = Stop(anchors: anchors, latest: latest, mention: mention)
         if stops.count == 32 { stops.removeFirst() }
         stops.append(next)
     }
@@ -94,5 +99,23 @@ public struct DollarsTrail: Sendable {
             if let target = stop.anchors.first(where: { available.contains($0.id) }) { return .anchor(target) }
         }
         return nil
+    }
+}
+
+/// 仅计算本次阅读尚未抵达的提及。查找消息使用完整记录，不受提醒偏好和访问进度影响。
+public struct DollarsUnread: Sendable {
+    public let count: Int
+    public let mentions: [DollarsMessage]
+
+    public init(rows: [DollarsMessage], read: String?, alerts: Int, visited: Set<String>,
+                addressed: (DollarsMessage) -> Bool) {
+        guard alerts != 2, let read, let index = rows.lastIndex(where: { $0.id == read }) else {
+            count = 0
+            mentions = []
+            return
+        }
+        let unread = rows.dropFirst(index + 1).filter { !$0.mine }
+        count = alerts == 0 ? unread.count : 0
+        mentions = unread.filter { !visited.contains($0.id) && addressed($0) }
     }
 }

@@ -304,7 +304,10 @@ def _check_inbox_segmented_toolbar_stability(rel: str, code_only: str) -> list[s
 # 群聊的交互只检查实际代码，不把注释或字符串算作实现。
 ROOM_CODE = {
     "Chogumi/Features/Messages/DollarsScreen.swift": (
-        "DollarsLine.group(", "RoomReplyTile(", "GlassEffectContainer(", "reader.follow(",
+        "RoomPostBubble(", "RoomNavigation(", "RoomSkeleton(", "revealBinding(", "contentKey: message.id", "BBCodeMaskRevealStore(",
+        ".topBarPinnedTrailing", ".visibilityPriority(.high)", ".confirmationDialog(",
+        "ChogumiLongPressInterceptingTouchView", "RoomReactionUsers(",
+        "ForEach(model.lines)", "RoomReplyTile(", "GlassEffectContainer(", "reader.follow(",
         ".id(reader.bottomGeneration)", ".onChange(of: reader.bottomGeneration)", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)",
         "if line.ends", "reader.resize(height)", "reader.position.scrollTo(id: last, anchor: .bottom)",
         ".frame(in: .named(", "media.consume(", "RoomActions(", ".scrollPosition($reader.position)",
@@ -314,8 +317,19 @@ ROOM_CODE = {
         "DollarsTrail(", "position.scrollTo(y:", "offset + rect.minY - shift",
         "position.scrollTo(edge: .bottom)", "atBottom, !tracking, trail.depth == 0", "trail.pop(", "trail.push(",
     ),
-    "Chogumi/Features/Messages/RoomSheet.swift": ("reader.back(", "reader.latest()"),
-    "Chogumi/Features/Messages/DollarsViewModel.swift": ("try next.stage(", "submitted()", "generation == editGeneration"),
+    "Chogumi/Features/Messages/RoomSheet.swift": (
+        "reader.back(", "reader.latest()", "GlassEffectContainer(spacing: 0)", "returnsToLatest(",
+        "DollarsUnread(", "mention: true", ".glassEffect(.regular.interactive()", ".searchable(", ".safeAreaBar(edge: .top",
+    ),
+    "Chogumi/Features/Messages/RoomActions.swift": ("ChogumiReactionPickerGridView(", "commonReactions", "DollarsReaction.wire("),
+    "Chogumi/Features/Messages/RoomReactions.swift": (
+        "ChogumiReactionTouchOverlay(", "ReactionUsersSheet(", ".chogumiAnchoredSheetTransition(",
+    ),
+    "Chogumi/Features/Messages/DollarsViewModel.swift": (
+        "DollarsLine.group(", "try next.stage(", "submitted()", "generation == room.editGeneration",
+        "current.owner == container.accountSession", "room.activePosts.append(", "room.queue.withLock",
+        "try next.prepare(", "updated.beforePaging(", "updated.reconcile(",
+    ),
 }
 
 
@@ -331,6 +345,11 @@ def check_file_content(rel: str, text: str) -> list[str]:
         if re.search(r"\.scrollTo\s*\(\s*id:\s*last\s*,\s*anchor:\s*\.bottom\s*\)", code_only):
             violations.append(f"{rel}: follow the bottom edge instead of the estimated last row")
     if rel == "Chogumi/Features/Messages/DollarsScreen.swift":
+        if not re.search(r"\.overlay\s*\(\s*alignment:\s*\.bottom\s*\)\s*\{\s*RoomNavigation\s*\(", code_only):
+            violations.append(f"{rel}: reading controls belong in a bottom overlay above the message stream")
+        composer = code_only.partition("private var composer:")[2]
+        if re.search(r"\bRoomNavigation\s*\(", composer):
+            violations.append(f"{rel}: reading controls must not increase composer height")
         if re.search(r"\.onChange\s*\(\s*of:\s*model\.(?:sent|notes\.pending)\b", code_only):
             violations.append(f"{rel}: a late receipt must never consume the next attachment")
 

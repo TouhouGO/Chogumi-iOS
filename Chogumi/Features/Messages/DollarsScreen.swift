@@ -19,6 +19,10 @@ struct DollarsScreen: View {
     @State private var showPicker = false
     @State private var panel: RoomPanel?
     @State private var selected: String?
+    @State private var masks = BBCodeMaskRevealStore(maxEntries: DollarsHistory.maximumLoaded)
+    @State private var blocking: DollarsMessage?
+    @State private var reactionTarget: RoomReactionTarget?
+    @Namespace private var reactionNamespace
     @State private var retry = 0
     @State private var smileys = false
     @State private var reader = RoomReader()
@@ -56,25 +60,51 @@ struct DollarsScreen: View {
                     .dynamicTypeSize(...DynamicTypeSize.xLarge)
                 }
                 .sharedBackgroundVisibility(.hidden)
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button("查找消息", systemImage: "magnifyingglass") { panel = .search }
-                    Button("聊天室设置", systemImage: "ellipsis") { panel = .settings }
+                if #available(iOS 27, *) {
+                    ToolbarItem(placement: .topBarTrailing) { searchButton }
+                        .visibilityPriority(.high)
+                    ToolbarItem(placement: .topBarPinnedTrailing) { settingsButton }
+                } else {
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        searchButton
+                        settingsButton
+                    }
                 }
             }
             .safeAreaBar(edge: .bottom) {
-                if model.history.valueOrNil != nil { composer }
+                if case .authenticated = container.sessionState {
+                    switch model.history {
+                    case .pending: composer.disabled(true).accessibilityHidden(true)
+                    case .ready: composer
+                    case .failed: EmptyView()
+                    }
+                }
             }
             .overlay {
                 if let selected, let message = model.rows.first(where: { $0.id == selected }) {
                     GeometryReader { geometry in
                         RoomActions(message: message, model: model, dismiss: { self.selected = nil },
-                                    authorize: { panel = .authorize }, reply: reply, mention: mention) {
+                                    authorize: { panel = .authorize }, reply: reply, mention: mention,
+                                    confirmBlock: { blocking = message }) {
                             bubble(message, starts: true, ends: true, width: geometry.size.width)
                         }
                     }
                 }
             }
+            .environment(\.chogumiBBCodeMaskStore, masks)
             .animation(motion, value: selected)
+            .confirmationDialog("在聊天室屏蔽此用户？", isPresented: Binding(
+                get: { blocking != nil }, set: { if !$0 { blocking = nil } }
+            ), titleVisibility: .visible, presenting: blocking) { message in
+                Button("屏蔽", role: .destructive) { model.block(message) }
+                Button("取消", role: .cancel) {}
+            } message: { message in
+                Text("将隐藏\(message.name)在此聊天室的消息，保留输入框里的草稿。可在聊天室设置中解除屏蔽。")
+            }
+            .sheet(item: $reactionTarget) { target in
+                RoomReactionUsers(target: target, model: model, container: container, namespace: reactionNamespace,
+                                  onOpenUser: navigation.onOpenUser)
+            }
             .sheet(item: $panel) { presented in
                 RoomSheet(
                     page: presented, model: model, jump: jump,
@@ -91,11 +121,23 @@ struct DollarsScreen: View {
             .onChange(of: media.error) { _, message in
                 if let message { container.failureNotices.post(failure: .badResponse, message: message); media.error = nil }
             }
+            .onChange(of: model.rows) { _, rows in
+                if let selected, !rows.contains(where: { $0.id == selected }) { self.selected = nil }
+            }
             .onChange(of: scenePhase) { _, phase in if phase != .active { media.stop() } }
             .onDisappear {
                 if reader.restored { rememberReading() }
                 media.clear()
             }
+    }
+
+    private var searchButton: some View {
+        Button("查找消息", systemImage: "magnifyingglass") { panel = .search }
+            .disabled(model.history.valueOrNil == nil)
+    }
+
+    private var settingsButton: some View {
+        Button("聊天室设置", systemImage: "ellipsis") { panel = .settings }
     }
 
     private struct WatchKey: Equatable {
@@ -128,7 +170,8 @@ struct DollarsScreen: View {
 
     @ViewBuilder private var room: some View {
         switch model.history {
-        case .pending: ProgressView()
+        case .pending:
+            RoomSkeleton(navigation: navigation, readingTextSize: container.preferences?.readingTextSize ?? .standard)
         case .failed(.rejected(.webLoginRequired)):
             WebSessionRecoveryStage(container: container) {
                 navigation.openExternal(BgmWeb.dollarsURL, fallback: openURL)
@@ -139,7 +182,7 @@ struct DollarsScreen: View {
             }
         case .ready(let history, _):
             let rows = model.rows
-            if rows.isEmpty {
+            if rows.isEmpty && model.notes.outbox.isEmpty {
                 PageStatusView(state: PageState<Never>.empty(PageStateCopy(title: "还没有发言", message: "在下方输入第一条公开消息。")))
             } else {
                 stream(rows, history: history)
@@ -150,17 +193,16 @@ struct DollarsScreen: View {
     private func stream(_ rows: [DollarsMessage], history: DollarsHistory) -> some View {
         @Bindable var reader = reader
         let atBottom = reader.atBottom
-        let lines = DollarsLine.group(rows, firstUnread: reader.marker, zone: BangumiSite.displayTimeZone)
         return GeometryReader { geometry in
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    if model.connected && !history.oldestReached && rows.count < 2_000 {
+                    if model.connected && !history.oldestReached && history.messages.count < DollarsHistory.maximumLoaded {
                         Button("加载更早的消息") { model.refreshNow(older: true) }.disabled(model.busy)
                     }
-                    ForEach(lines) { line in
+                    ForEach(model.lines) { line in
                         VStack(spacing: ChogumiSpacing.xs) {
                             if line.newDay { dayLabel(line.message.timestamp) }
-                            if reader.marker == line.id {
+                            if model.firstUnread == line.id {
                                 Text("以下是新消息").font(ChogumiTypography.meta).foregroundStyle(ChogumiColors.accent)
                             }
                             row(line, width: geometry.size.width)
@@ -172,6 +214,10 @@ struct DollarsScreen: View {
                         }
                         .onDisappear { reader.forget(line.id) }
                         .id(line.id)
+                    }
+                    ForEach(model.notes.outbox) { post in
+                        RoomPostBubble(post: post, width: geometry.size.width, model: model, navigation: navigation, jump: jump)
+                            .id(post.id.uuidString)
                     }
                 }
                 .scrollTargetLayout()
@@ -186,12 +232,13 @@ struct DollarsScreen: View {
             .scrollEdgeEffectStyle(.soft, for: .bottom)
             .scrollDismissesKeyboard(.interactively)
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) { ids in
-                if !ids.isEmpty { reader.visible = ids }
+                reader.visible = ids
             }
             .onScrollPhaseChange { _, phase in
+                reader.animating = phase == .animating
                 if phase == .interacting { reader.tracking = true }
                 if reader.restored && phase == .idle {
-                    if reader.atBottom { reader.tracking = false }
+                    reader.tracking = false
                     rememberReading()
                 }
             }
@@ -202,7 +249,7 @@ struct DollarsScreen: View {
                 RoomViewport(top: scroll.contentOffset.y + scroll.contentInsets.top,
                              remaining: scroll.contentSize.height - scroll.contentOffset.y - scroll.contentInsets.top - scroll.containerSize.height)
             } action: { _, viewport in
-                reader.moved(to: viewport.top)
+                reader.moved(to: viewport.top, remaining: viewport.remaining)
                 guard reader.tracking else { return }
                 let near = viewport.remaining < ChogumiSpacing.sm
                 if reader.atBottom != near {
@@ -212,28 +259,28 @@ struct DollarsScreen: View {
                         model.notes.anchor = nil
                     }
                 }
-                let show = viewport.remaining > (reader.showLatest ? ChogumiSpacing.sm : ChogumiControlMetrics.circularIconSide * 2)
-                if show != reader.showLatest { reader.showLatest = show }
             }
             .onAppear {
                 guard !reader.restored else { return }
                 reader.restored = true
-                if let index = rows.firstIndex(where: { $0.id == model.notes.read }), index < rows.count - 1 {
-                    reader.marker = rows[index + 1].id
-                }
                 if let position = DollarsHistory.resume(in: rows, anchor: model.notes.anchor, read: model.notes.read) {
                     reader.atBottom = false
-                    reader.showLatest = true
                     reader.position.scrollTo(id: position, anchor: .bottom)
                 } else {
                     model.notes.read = rows.last?.id
                 }
             }
-            .onChange(of: rows.last?.id) { _, last in
+            .onChange(of: model.lastID) { _, last in
                 if reader.atBottom, let last {
                     reader.position.scrollTo(id: last, anchor: .bottom)
-                    model.notes.read = last
+                    model.notes.read = rows.last?.id
                 }
+            }
+            .onChange(of: rows.last?.id) { _, last in
+                if reader.atBottom { model.notes.read = last }
+            }
+            .overlay(alignment: .bottom) {
+                RoomNavigation(model: model, reader: reader)
             }
             .id(reader.bottomGeneration)
             .onChange(of: reader.bottomGeneration) {
@@ -253,7 +300,8 @@ struct DollarsScreen: View {
     private var motion: Animation? { ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion) }
 
     private func rememberReading() {
-        let anchor = reader.atBottom ? nil : reader.visible.last
+        let rows = model.rows
+        let anchor = reader.atBottom ? nil : reader.visible.last { id in rows.contains { $0.id == id } }
         if model.notes.anchor != anchor { model.notes.anchor = anchor }
     }
 
@@ -277,7 +325,8 @@ struct DollarsScreen: View {
     }
 
     private func follow(_ message: DollarsMessage, from source: String?) {
-        reader.follow(message, from: source, last: model.rows.last?.id)
+        guard model.rows.contains(where: { $0.id == message.id }) else { return }
+        withAnimation(motion) { reader.follow(message, from: source, last: model.lastID) }
     }
 
     private func reply(_ message: DollarsMessage) {
@@ -288,7 +337,7 @@ struct DollarsScreen: View {
     }
 
     private func mention(_ message: DollarsMessage) {
-        guard !model.isSending, message.uid > 0 else { return }
+        guard message.uid > 0 else { return }
         smileys = false
         let text = model.notes.draft
         let prefix = text.replacingOccurrences(of: #"(?:^|(?<=\s))@[^@\s]*$"#, with: "", options: .regularExpression)
@@ -312,7 +361,10 @@ struct DollarsScreen: View {
             }
             bubble(message, starts: line.starts, ends: line.ends, width: width)
                 .modifier(RoomSwipe(enabled: model.connected && message.roomID != nil, reply: { reply(message) }))
-                .chogumiScrollSafeLongPress(onBegan: { _ in showActions(message) }, onEnded: {})
+                .chogumiScrollSafeLongPress(
+                    shouldIgnoreTouchView: { $0 is ChogumiLongPressInterceptingTouchView },
+                    onBegan: { _ in showActions(message) }, onEnded: {}
+                )
                 .accessibilityAction(named: Text("消息操作")) { showActions(message) }
         }
         .padding(.horizontal, ChogumiSpacing.sm)
@@ -328,13 +380,14 @@ struct DollarsScreen: View {
     private func bubble(_ message: DollarsMessage, starts: Bool, ends: Bool, width: CGFloat) -> some View {
         let ref = message.replyTo
         return ChatBubble(
-            source: message.chatText, contentKey: nil, mine: message.mine, startsRun: starts, endsRun: ends,
+            source: message.chatText, contentKey: message.id, mine: message.mine, startsRun: starts, endsRun: ends,
             maxBubbleWidth: PmBubbleMaxWidthLayout.resolvedMaxBubbleWidth(containerWidth: width, mine: message.mine),
             readingTextSize: container.preferences?.readingTextSize ?? .standard, navigation: navigation, grouped: true
         ) { body in
             RoomBubble(message: message, starts: starts, parent: model.parent(ref), text: body,
                        saved: model.notes.saved.contains(message.id), addressed: model.addressed(message),
-                       follow: { follow($0, from: message.id) }) {
+                       follow: { follow($0, from: message.id) }, showActions: { showActions(message) },
+                       revealed: revealBinding(message.id)) {
                 if let id = message.subject {
                     RoomSubject(id: id, container: container, mine: message.mine) { navigation.onOpenRoute(.subject(id: id)) }
                 }
@@ -350,28 +403,41 @@ struct DollarsScreen: View {
                     }
                 }
                 if !message.reactions.isEmpty {
-                    RoomReactions(message: message, viewer: model.viewer) { emoji in
-                        if let id = message.roomID, model.authorized && model.connected {
-                            loginGate.run { model.react(id, emoji: emoji) }
-                        } else { showActions(message) }
+                    RoomReactions(message: message, viewer: model.viewer, namespace: reactionNamespace) { emoji in
+                        if let id = message.roomID, model.connected {
+                            if model.authorized { loginGate.run { model.react(id, emoji: emoji) } }
+                            else { panel = .authorize }
+                        } else { reactionTarget = RoomReactionTarget(id: message.id, code: emoji) }
+                    } show: { target in
+                        reactionTarget = target
                     }
                 }
             }
         }
     }
 
+    private func revealBinding(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { masks.isRevealed(contentKey: id, maskIndex: 0) },
+            set: { masks.setRevealed($0, contentKey: id, maskIndex: 0) }
+        )
+    }
+
     private var composer: some View {
         @Bindable var model = model
         let usable = !model.isSending && !media.recording
-        let ready = usable && model.notes.pending == nil && (!model.notes.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || media.bytes != nil)
-        let canAttach = (media.bytes == nil || model.connected) && (model.notes.reply == nil || (model.connected && model.parent(model.notes.reply) != nil))
+        let ready = usable && model.history.valueOrNil != nil &&
+            (!model.notes.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || media.bytes != nil)
+        let canAttach = (media.bytes == nil || model.connected) &&
+            (model.notes.reply == nil || (model.connected && model.parent(model.notes.reply) != nil))
         return VStack(spacing: 0) {
             GlassEffectContainer(spacing: ChogumiSpacing.xs) {
                 VStack(spacing: ChogumiSpacing.xs) {
-                    RoomStatus(model: model, media: media, reader: reader, jump: jump, mention: mention)
+                    RoomStatus(model: model, media: media, mention: mention)
                     HStack(alignment: .bottom, spacing: ChogumiSpacing.xs) {
                         Button { panel = .attach } label: {
                             Image(systemName: "plus").font(ChogumiTypography.sectionTitle)
+                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                 .frame(width: ChogumiControlMetrics.circularIconSide, height: ChogumiControlMetrics.circularIconSide)
                                 .contentShape(Circle())
                         }
@@ -387,6 +453,7 @@ struct DollarsScreen: View {
                                         model.notes.reply = nil
                                     } label: {
                                         Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                                            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                                             .frame(width: ChogumiControlMetrics.circularIconSide, height: ChogumiControlMetrics.circularIconSide)
                                     }.buttonStyle(.plain).accessibilityLabel("取消回复")
                                 }
@@ -404,7 +471,7 @@ struct DollarsScreen: View {
                 }
             }
             .padding(.horizontal, ChogumiSpacing.sm).padding(.vertical, ChogumiSpacing.xs)
-            ChatSmileys(text: $model.notes.draft, isSmileyPickerOpen: smileys, isSending: !usable)
+            ChatSmileys(text: $model.notes.draft, isSmileyPickerOpen: smileys, isSending: media.recording)
         }
         .background(ChogumiColors.canvas.ignoresSafeArea(edges: .bottom))
     }

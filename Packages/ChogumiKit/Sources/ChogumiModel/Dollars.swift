@@ -13,19 +13,28 @@ public struct DollarsMessage: Identifiable, Equatable, Sendable {
     public let mine: Bool
     public let roomID: Int64?
     public let replyTo: Int64?
-    public let reactions: [Int: String]
+    public let reactions: [Int: DollarsReaction]
     public let removed: Bool
     public let content: String
     public var name: String { userDisplayNameOf(username: "", nickname: nickname, uid: uid) }
     public var userKey: String { userKeyOrNull(username: nil, uid: uid) ?? "" }
     public var masked: Bool { content.localizedCaseInsensitiveContains("[mask]") }
     public var media: Bool { content.range(of: Self.attachment, options: [.regularExpression, .caseInsensitive]) != nil }
-    public var preview: String {
-        if removed { return "消息已移除" }
-        if masked { return "[剧透内容已隐藏]" }
-        let summary = content.replacingOccurrences(of: Self.attachment, with: "[媒体]", options: [.regularExpression, .caseInsensitive])
+    public var preview: String { removed ? "消息已移除" : Self.preview(of: content) }
+
+    static func splitQuote(_ body: String) -> (parent: Int64?, content: String) {
+        let quote = body.prefixMatch(of: /\s*\[quote=([0-9]+)\]\[\/quote\]/.ignoresCase())
+        let text = body[(quote?.range.upperBound ?? body.startIndex)...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return (quote.flatMap { Int64($0.1) }, text)
+    }
+
+    static func preview(of content: String) -> String {
+        if content.localizedCaseInsensitiveContains("[mask]") { return "[剧透内容已隐藏]" }
+        let summary = content.replacingOccurrences(of: #"\[quote=[0-9]+\]\[/quote\]"#, with: "", options: [.regularExpression, .caseInsensitive])
+            .replacingOccurrences(of: attachment, with: "[媒体]", options: [.regularExpression, .caseInsensitive])
         return String(summary.replacingOccurrences(of: #"\[user=[^\]]+\]([\s\S]*?)\[/user\]"#, with: "@$1", options: [.regularExpression, .caseInsensitive]).prefix(160))
     }
+
     public var audioURL: URL? {
         guard !masked, let value = content.firstMatch(of: /\[audio\](https:\/\/[^\s\[\]]+)\[\/audio\]/.ignoresCase()) else { return nil }
         return URL(string: String(value.1))
@@ -41,7 +50,7 @@ public struct DollarsMessage: Identifiable, Equatable, Sendable {
     private static let attachment = #"\[(img|photo|audio|video|emoji|sticker)(?:=[^\]]+)?\][\s\S]*?\[/\1\]"#
 
     public init(id: String, uid: Int, nickname: String, avatar: String?, timestamp: Int64, body: String, mine: Bool,
-                roomID: Int64? = nil, parent: Int64? = nil, reactions: [Int: String] = [:], removed: Bool = false) {
+                roomID: Int64? = nil, parent: Int64? = nil, reactions: [Int: DollarsReaction] = [:], removed: Bool = false) {
         self.id = Data(SHA256.hash(data: Data("\(timestamp):\(uid):\(id.utf8.count):\(id):\(body)".utf8))).base64EncodedString()
         wireID = id
         self.uid = uid
@@ -53,9 +62,9 @@ public struct DollarsMessage: Identifiable, Equatable, Sendable {
         self.roomID = roomID
         self.reactions = reactions
         self.removed = removed
-        let quote = body.prefixMatch(of: /\s*\[quote=([0-9]+)\]\[\/quote\]/.ignoresCase())
-        replyTo = parent ?? quote.flatMap { Int64($0.1) }
-        content = String(body[(quote?.range.upperBound ?? body.startIndex)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let quote = Self.splitQuote(body)
+        replyTo = parent ?? quote.parent
+        content = quote.content
     }
 
     public func appendingMention(to text: String) -> String {
@@ -68,6 +77,7 @@ public struct DollarsMessage: Identifiable, Equatable, Sendable {
 }
 
 public struct DollarsHistory: Equatable, Sendable {
+    public static let maximumLoaded = 2_000
     public private(set) var messages: [DollarsMessage] = []
     public var connected = false
     public var oldestReached = false
@@ -142,11 +152,23 @@ public struct DollarsHistory: Equatable, Sendable {
         return next
     }
 
-    public func confirms(previous: Self, text: String) -> Bool {
-        let known = Set(previous.messages.map(\.id))
-        return messages.contains {
-            $0.mine && !$0.removed && !known.contains($0.id) &&
-            $0.body.trimmingCharacters(in: .whitespacesAndNewlines) == text.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
+    func matchingKeys(_ wire: String) -> Set<String> {
+        Set(messages.lazy.filter { $0.matchesPost(wire) }.map(\.id))
+    }
+
+    /// 只认提交之后的本人新消息。原站会在同一秒复用编号，需同时排除已知消息键。
+    func confirmation(for wire: String, excluding seen: Set<String>, fromSecond: Int64?, afterRoomID: Int64?) -> String? {
+        messages.first { row in
+            if let fromSecond, row.timestamp < fromSecond { return false }
+            if let afterRoomID, let id = row.roomID, id <= afterRoomID { return false }
+            return !seen.contains(row.id) && row.matchesPost(wire)
+        }?.id
+    }
+
+}
+
+private extension DollarsMessage {
+    func matchesPost(_ wire: String) -> Bool {
+        mine && !removed && body.trimmingCharacters(in: .whitespacesAndNewlines) == wire
     }
 }
