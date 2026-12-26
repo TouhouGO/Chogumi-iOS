@@ -6,8 +6,6 @@ struct RoomSheet: View {
     let page: RoomPanel
     @Bindable var model: DollarsViewModel
     let jump: (DollarsMessage) -> Void
-    let pick: () -> Void
-    let record: () -> Void
     @State private var token = ""
     @Environment(\.dismiss) private var dismiss
 
@@ -17,7 +15,6 @@ struct RoomSheet: View {
         case .settings: "聊天室设置"
         case .search: "查找消息"
         case .authorize: "组件独立授权"
-        case .attach: "添加到消息"
         }
     }
 
@@ -27,7 +24,6 @@ struct RoomSheet: View {
                 switch page {
                 case .settings: settings
                 case .privacy: List { privacy }
-                case .attach: attachments
                 case .search: search(.all)
                 case .authorize: List { authorization }
                 }
@@ -97,21 +93,6 @@ struct RoomSheet: View {
                     let target = user.map { "\($0.name) #\(uid)" } ?? "#\(uid)"
                     Button("解除屏蔽 \(target)") { model.notes.blocked.remove(uid) }
                 }
-            }
-        }
-    }
-
-    private var attachments: some View {
-        List {
-            Section {
-                Button("选择图片", systemImage: "photo") { dismiss(); pick() }.disabled(!model.connected)
-                Button("录制语音") { dismiss(); record() }.disabled(!model.connected)
-                Button(model.notes.masked ? "取消剧透标记" : "标记文字剧透", systemImage: "eye.slash") {
-                    model.notes.masked.toggle()
-                    dismiss()
-                }
-            } footer: {
-                Text("附件需连接组件。点发送才会公开上传至 up.ry.mk。剧透标记仅遮住文字。")
             }
         }
     }
@@ -202,7 +183,7 @@ struct RoomStatus: View {
             }
             if model.notes.masked {
                 HStack {
-                    Text("已标记剧透，其他客户端可能显示原文")
+                    Text("已标记文字剧透，其他客户端可能显示原文")
                     Button("取消") { model.notes.masked = false }
                 }
             }
@@ -213,8 +194,17 @@ struct RoomStatus: View {
                     }
                     if media.recording { Button("停止录音 \(media.seconds)s") { media.stop() } }
                     else if media.audio { Button("试听语音 \(media.seconds)s") { media.preview() } }
+                    if media.bytes != nil {
+                        Text(model.uploadingID == media.attachmentID ? "正在公开上传至 up.ry.mk" : "点发送才会公开上传至 up.ry.mk")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                     Spacer()
-                    Button("取消附件") { media.clear() }
+                    Button("取消附件") {
+                        model.cancelUpload(media.attachmentID)
+                        media.clear()
+                    }
+                    .layoutPriority(1)
                 }
             }
             if let typed = model.notes.draft.firstMatch(of: /(?:^|\s)@([^@\s]{0,24})$/) {

@@ -13,7 +13,7 @@ final class DollarsRoomState {
     let queue = AsyncSerialLock()
     private let storageKey: String
     var history: Load<DollarsHistory> = .pending
-    var isSending = false
+    var upload: (id: UUID, task: Task<Void, Never>)?
     var activePosts: [UUID] = []
     private(set) var rows: [DollarsMessage] = []
     private(set) var lines: [DollarsLine] = []
@@ -91,7 +91,8 @@ final class DollarsViewModel {
     }
 
     var history: Load<DollarsHistory> { room.history }
-    var isSending: Bool { room.isSending }
+    var uploadingID: UUID? { room.upload?.id }
+    var isSending: Bool { uploadingID != nil }
     var activePosts: [UUID] { room.activePosts }
     var rows: [DollarsMessage] { room.rows }
     var lines: [DollarsLine] { room.lines }
@@ -213,7 +214,8 @@ final class DollarsViewModel {
         }
     }
 
-    private func perform(_ operation: @escaping @MainActor () async throws -> Void) {
+    @discardableResult
+    private func perform(_ operation: @escaping @MainActor () async throws -> Void) -> Task<Void, Never> {
         Task {
             do { try await operation() }
             catch is CancellationError { return }
@@ -255,7 +257,7 @@ final class DollarsViewModel {
     }
 
     func send(
-        file: Data? = nil, audio: Bool = false,
+        file: Data?, audio: Bool, attachmentID: UUID,
         submitted: @escaping @MainActor @Sendable () -> Void = {}
     ) {
         guard let owner, owner == container.accountSession, history.valueOrNil != nil, !isSending,
@@ -269,11 +271,14 @@ final class DollarsViewModel {
             return
         }
         guard enhanced else { return }
-        room.isSending = true
-        perform { [self] in
-            defer { room.isSending = false }
+        let task = perform { [self] in
+            defer {
+                if uploadingID == attachmentID { room.upload = nil }
+            }
+            try Task.checkCancellation()
             let result = try await container.dollarsRepository.upload(file, audio: audio, token: identity?.token, session: owner)
-            guard owner == container.accountSession else { return }
+            // 已取消的上传即使返回了链接，也不能再进入公开发言队列。
+            guard !Task.isCancelled, uploadingID == attachmentID, owner == container.accountSession else { return }
             switch result {
             case .success(let tag):
                 guard connected, snapshot.reply == nil || parent(snapshot.reply) != nil else {
@@ -284,6 +289,13 @@ final class DollarsViewModel {
             case .failed(let failure): report(failure)
             }
         }
+        room.upload = (attachmentID, task)
+    }
+
+    func cancelUpload(_ id: UUID) {
+        guard let upload = room.upload, upload.id == id else { return }
+        room.upload = nil
+        upload.task.cancel()
     }
 
     private func enqueue(_ wire: String, generation: UInt64, submitted: @MainActor () -> Void) {

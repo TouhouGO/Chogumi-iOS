@@ -13,7 +13,8 @@ struct ChatComposerRow<Accessory: View>: View {
     let canSend: Bool
     let send: () -> Void
     var voice: (() -> Void)? = nil
-    var hasAttachment = false
+    var showsMicrophone = false
+    var canRecord = false
     @ViewBuilder let accessory: () -> Accessory
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -41,8 +42,9 @@ struct ChatComposerRow<Accessory: View>: View {
             accessory()
             if let voice {
                 smileyButton
-                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasAttachment && !canSend && !isSending {
-                    Button("语音", systemImage: "mic", action: voice)
+                if showsMicrophone {
+                    Button("录制语音", systemImage: "mic", action: voice)
+                        .disabled(!canRecord)
                         .font(ChogumiTypography.sectionTitle)
                         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                         .foregroundStyle(ChogumiColors.inkSecondary)

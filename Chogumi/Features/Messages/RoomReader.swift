@@ -1,11 +1,16 @@
 import ChogumiModel
+import ChogumiUI
 import SwiftUI
 
 /// 只在导航时读取几何缓存。逐帧滚动不让整个消息流重绘。
 @MainActor
 @Observable
 final class RoomReader {
-    var position = ScrollPosition(idType: String.self)
+    // 这里只下发定位请求。系统回写的实时位置留在列表内部，不触发消息行重建。
+    private(set) var scrollRevision = 0
+    @ObservationIgnored var requestedPosition = ScrollPosition(idType: String.self) {
+        didSet { scrollRevision &+= 1 }
+    }
     private(set) var bottomGeneration = 0
     var atBottom = true
     @ObservationIgnored var tracking = false {
@@ -23,8 +28,7 @@ final class RoomReader {
     var flash: String?
     private(set) var trail = DollarsTrail()
     @ObservationIgnored private var frames: [String: CGRect] = [:]
-    @ObservationIgnored private var offset: CGFloat = 0
-    @ObservationIgnored private var bottom: CGFloat = 0
+    @ObservationIgnored private var viewport = DollarsViewport(top: 0, height: 0, contentHeight: 0)
     private struct Destination {
         let id: String
         let shift: CGFloat?
@@ -35,7 +39,6 @@ final class RoomReader {
     }
     @ObservationIgnored private var destination: Destination?
     @ObservationIgnored private var pendingLayout = false
-    @ObservationIgnored private var height: CGFloat = 0
     @ObservationIgnored var visible: [String] = [] {
         didSet { scheduleAlignment() }
     }
@@ -48,22 +51,10 @@ final class RoomReader {
 
     func forget(_ id: String) { frames[id] = nil }
 
-    // 只在贴底时跟随编辑器伸缩。按底边定位，不重新查找惰性列表的末行。
-    func resize(_ next: CGFloat) {
-        defer { height = next }
-        guard height > 0, next > 0, next != height, atBottom, !tracking, trail.depth == 0 else { return }
-        position.scrollTo(edge: .bottom)
-    }
-
-    func moved(to y: CGFloat, remaining: CGFloat) {
-        offset = y
-        bottom = max(0, y + remaining)
-        // 带着待发队列重进时，系统附加底部安全区后可能把末行再上推一次。
-        // 只校正超出内容末端的静止视口，保留手指拖动和短列表的自然回弹。
-        if restored, atBottom, !tracking, !animating, bottom > 0, remaining < -0.5 {
-            position.scrollTo(y: bottom)
-        }
-        scheduleAlignment()
+    func moved(to next: DollarsViewport) {
+        let previous = viewport
+        viewport = next
+        scheduleAlignment(after: previous)
     }
 
     func follow(_ message: DollarsMessage, from source: String? = nil, last: String?, mention: Bool = false) {
@@ -103,33 +94,46 @@ final class RoomReader {
             // 不用前一次显示时的坐标校正新位置。远处的行还没有排版，直接交给系统按 ID 定位。
             let measured = frames.removeValue(forKey: target.id) != nil
             if measured {
-                position.scrollTo(id: target.id, anchor: .center)
+                requestedPosition.scrollTo(id: target.id, anchor: .center)
             } else {
-                withAnimation(nil) { position.scrollTo(id: target.id, anchor: .center) }
+                withAnimation(nil) { requestedPosition.scrollTo(id: target.id, anchor: .center) }
             }
         }
     }
 
-    // 行坐标相对视口测量，避免惰性列表估高变化。合并同一轮布局的行坐标与滚动偏移回调。
-    private func scheduleAlignment() {
-        guard destination != nil, !pendingLayout, !animating, !tracking else { return }
+    private func bottomCorrection(after previous: DollarsViewport?) -> CGFloat? {
+        guard atBottom, trail.depth == 0, let previous else { return nil }
+        return viewport.bottomCorrection(after: previous)
+    }
+
+    // 合并这一轮布局的行坐标与视口更新，等图片和输入栏量完再检查是否仍需定位。
+    private func scheduleAlignment(after previous: DollarsViewport? = nil) {
+        guard !pendingLayout, !animating, !tracking,
+              destination != nil || bottomCorrection(after: previous) != nil else { return }
         pendingLayout = true
         Task { @MainActor [weak self] in
             await Task.yield()
-            self?.align()
+            self?.align(after: previous)
         }
     }
 
-    private func align() {
+    private func align(after previous: DollarsViewport?) {
         pendingLayout = false
-        guard let target = destination, !animating, !tracking, height > 0, let rect = frames[target.id] else { return }
+        let height = viewport.height
+        guard !animating, !tracking, height > 0 else { return }
+        if let y = bottomCorrection(after: previous) {
+            requestedPosition.scrollTo(y: y)
+            return
+        }
+        guard let target = destination, let rect = frames[target.id] else { return }
         // 预取的行也会发来几何回调，尚未进入视口时不能中断按 ID 定位。
         guard rect.maxY > 0, rect.minY < height else { return }
         let shift = target.shift ?? max(0, (height - rect.height) / 2)
-        let y = min(bottom, max(0, offset + rect.minY - shift))
+        let offset = viewport.top
+        let y = min(viewport.bottom, max(0, offset + rect.minY - shift))
         if abs(offset - y) > 0.5, target.remaining > 0 {
             destination?.remaining -= 1
-            position.scrollTo(y: y)
+            requestedPosition.scrollTo(y: y)
             // 等下一次实测偏移或行坐标再校准，避免同一轮布局反复使用旧坐标。
             return
         }
@@ -152,7 +156,6 @@ final class RoomReader {
         // 长历史重新从末端排版，避免用前一屏估高定位到空白区。
         frames.removeAll(keepingCapacity: true)
         visible = []
-        position = ScrollPosition(idType: String.self)
         bottomGeneration &+= 1
     }
 }

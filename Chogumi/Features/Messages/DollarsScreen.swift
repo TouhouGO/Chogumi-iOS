@@ -6,7 +6,7 @@ import PhotosUI
 import SwiftUI
 
 enum RoomPanel: String, Identifiable {
-    case privacy, settings, search, authorize, attach
+    case privacy, settings, search, authorize
     var id: String { rawValue }
 }
 
@@ -106,14 +106,13 @@ struct DollarsScreen: View {
                                   onOpenUser: navigation.onOpenUser)
             }
             .sheet(item: $panel) { presented in
-                RoomSheet(
-                    page: presented, model: model, jump: jump,
-                    pick: { showPicker = true }, record: { recordingRequest = true }
-                )
+                RoomSheet(page: presented, model: model, jump: jump)
             }
             .photosPicker(isPresented: $showPicker, selection: $picked, matching: .images)
             .task(id: picked) {
-                if let picked { await media.load(picked); self.picked = nil }
+                guard let picked else { return }
+                await media.load(picked)
+                if !Task.isCancelled { self.picked = nil }
             }
             .task(id: recordingRequest) {
                 if recordingRequest { await media.record(); recordingRequest = false }
@@ -191,8 +190,8 @@ struct DollarsScreen: View {
     }
 
     private func stream(_ rows: [DollarsMessage], history: DollarsHistory) -> some View {
-        @Bindable var reader = reader
         let atBottom = reader.atBottom
+        let generation = reader.bottomGeneration
         return GeometryReader { geometry in
             ScrollView {
                 LazyVStack(spacing: 0) {
@@ -210,9 +209,12 @@ struct DollarsScreen: View {
                         .padding(.top, line.starts ? ChogumiSpacing.sm : ChogumiSpacing.xxs)
                         .background(reader.flash == line.id ? ChogumiColors.accent.opacity(0.16) : .clear)
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("roomViewport")) } action: { rect in
-                            reader.measured(line.id, rect)
+                            if generation == reader.bottomGeneration { reader.measured(line.id, rect) }
                         }
-                        .onDisappear { reader.forget(line.id) }
+                        .onDisappear {
+                            // 回到最新时同一行可能先在新列表量完，再从旧列表消失。
+                            if generation == reader.bottomGeneration { reader.forget(line.id) }
+                        }
                         .id(line.id)
                     }
                     ForEach(model.notes.outbox) { post in
@@ -224,7 +226,7 @@ struct DollarsScreen: View {
                 .padding(.bottom, ChogumiSpacing.xxs)
             }
             .coordinateSpace(name: "roomViewport")
-            .scrollPosition($reader.position)
+            .modifier(RoomScrollPosition(reader: reader))
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.bottom, for: .alignment)
             .defaultScrollAnchor(atBottom ? .bottom : nil, for: .sizeChanges)
@@ -232,9 +234,10 @@ struct DollarsScreen: View {
             .scrollEdgeEffectStyle(.soft, for: .bottom)
             .scrollDismissesKeyboard(.interactively)
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) { ids in
-                reader.visible = ids
+                if generation == reader.bottomGeneration { reader.visible = ids }
             }
             .onScrollPhaseChange { _, phase in
+                guard generation == reader.bottomGeneration else { return }
                 reader.animating = phase == .animating
                 if phase == .interacting { reader.tracking = true }
                 if reader.restored && phase == .idle {
@@ -242,16 +245,14 @@ struct DollarsScreen: View {
                     rememberReading()
                 }
             }
-            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, height in
-                reader.resize(height)
-            }
-            .onScrollGeometryChange(for: RoomViewport.self) { scroll in
-                RoomViewport(top: scroll.contentOffset.y + scroll.contentInsets.top,
-                             remaining: scroll.contentSize.height - scroll.contentOffset.y - scroll.contentInsets.top - scroll.containerSize.height)
+            .onScrollGeometryChange(for: DollarsViewport.self) { scroll in
+                DollarsViewport(top: scroll.contentOffset.y + scroll.contentInsets.top,
+                                height: scroll.containerSize.height, contentHeight: scroll.contentSize.height)
             } action: { _, viewport in
-                reader.moved(to: viewport.top, remaining: viewport.remaining)
+                guard generation == reader.bottomGeneration else { return }
+                reader.moved(to: viewport)
                 guard reader.tracking else { return }
-                let near = viewport.remaining < ChogumiSpacing.sm
+                let near = viewport.nearBottom
                 if reader.atBottom != near {
                     reader.atBottom = near
                     if near && reader.restored {
@@ -265,14 +266,14 @@ struct DollarsScreen: View {
                 reader.restored = true
                 if let position = DollarsHistory.resume(in: rows, anchor: model.notes.anchor, read: model.notes.read) {
                     reader.atBottom = false
-                    reader.position.scrollTo(id: position, anchor: .bottom)
+                    reader.requestedPosition.scrollTo(id: position, anchor: .bottom)
                 } else {
                     model.notes.read = rows.last?.id
                 }
             }
             .onChange(of: model.lastID) { _, last in
                 if reader.atBottom, let last {
-                    reader.position.scrollTo(id: last, anchor: .bottom)
+                    reader.requestedPosition.scrollTo(id: last, anchor: .bottom)
                     model.notes.read = rows.last?.id
                 }
             }
@@ -282,7 +283,7 @@ struct DollarsScreen: View {
             .overlay(alignment: .bottom) {
                 RoomNavigation(model: model, reader: reader)
             }
-            .id(reader.bottomGeneration)
+            .id(generation)
             .onChange(of: reader.bottomGeneration) {
                 model.notes.read = rows.last?.id
                 model.notes.anchor = nil
@@ -423,11 +424,37 @@ struct DollarsScreen: View {
         )
     }
 
+    private func attachmentMenu(action: DollarsComposerAction) -> some View {
+        Menu {
+            Section {
+                Button("选择图片", systemImage: "photo") { showPicker = true }
+                if action == .send {
+                    Button("录制语音", systemImage: "mic") { recordingRequest = true }
+                }
+            } header: {
+                if !model.connected { Text("附件需连接 Re:Dollars") }
+            }
+            .disabled(!model.connected)
+            Button(model.notes.masked ? "取消剧透标记" : "标记文字剧透", systemImage: "eye.slash") {
+                model.notes.masked.toggle()
+            }
+        } label: {
+            Image(systemName: "plus").font(ChogumiTypography.sectionTitle)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+                .frame(width: ChogumiControlMetrics.circularIconSide, height: ChogumiControlMetrics.circularIconSide)
+                .contentShape(Circle())
+        }
+        .menuOrder(.fixed)
+        .buttonStyle(.plain)
+        .accessibilityLabel("添加到消息")
+        .glassEffect(.regular.interactive(), in: .circle)
+    }
+
     private var composer: some View {
         @Bindable var model = model
-        let usable = !model.isSending && !media.recording
-        let ready = usable && model.history.valueOrNil != nil &&
-            (!model.notes.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || media.bytes != nil)
+        let action = DollarsComposerAction(text: model.notes.draft, hasAttachment: media.bytes != nil, uploading: model.isSending)
+        let preparing = media.recording || recordingRequest || picked != nil
+        let ready = action == .send && !preparing && model.history.valueOrNil != nil
         let canAttach = (media.bytes == nil || model.connected) &&
             (model.notes.reply == nil || (model.connected && model.parent(model.notes.reply) != nil))
         return VStack(spacing: 0) {
@@ -435,16 +462,7 @@ struct DollarsScreen: View {
                 VStack(spacing: ChogumiSpacing.xs) {
                     RoomStatus(model: model, media: media, mention: mention)
                     HStack(alignment: .bottom, spacing: ChogumiSpacing.xs) {
-                        Button { panel = .attach } label: {
-                            Image(systemName: "plus").font(ChogumiTypography.sectionTitle)
-                                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                                .frame(width: ChogumiControlMetrics.circularIconSide, height: ChogumiControlMetrics.circularIconSide)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("添加到消息")
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .disabled(media.recording)
+                        attachmentMenu(action: action).disabled(preparing)
                         VStack(spacing: 0) {
                             if let id = model.notes.reply {
                                 HStack(spacing: 0) {
@@ -461,9 +479,10 @@ struct DollarsScreen: View {
                             }
                             ChatComposerRow(
                                 text: $model.notes.draft, isSmileyPickerOpen: $smileys, focus: $focused,
-                                prompt: "公开发言…", sendLabel: "发送公开消息", isSending: !usable,
+                                prompt: "公开发言…", sendLabel: "发送公开消息", isSending: action == .uploading,
                                 canSend: ready && canAttach, send: send,
-                                voice: { panel = .attach }, hasAttachment: media.bytes != nil
+                                voice: { recordingRequest = true }, showsMicrophone: action == .record,
+                                canRecord: model.connected && !preparing
                             ) { EmptyView() }
                         }
                         .glassEffect(.regular, in: ChogumiCornerShape(radius: ChogumiControlMetrics.circularIconSide / 2))
@@ -479,7 +498,7 @@ struct DollarsScreen: View {
     private func send() {
         let id = media.attachmentID
         loginGate.run {
-            model.send(file: media.bytes, audio: media.audio) {
+            model.send(file: media.bytes, audio: media.audio, attachmentID: id) {
                 media.consume(id)
                 if !reader.atBottom || reader.trail.depth > 0 { reader.latest() }
             }
@@ -487,9 +506,17 @@ struct DollarsScreen: View {
     }
 }
 
-private struct RoomViewport: Equatable {
-    let top: CGFloat
-    let remaining: CGFloat
+private struct RoomScrollPosition: ViewModifier {
+    let reader: RoomReader
+    @State private var position = ScrollPosition(idType: String.self)
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onChange(of: reader.scrollRevision) {
+                position = reader.requestedPosition
+            }
+    }
 }
 
 private struct RoomSwipe: ViewModifier {

@@ -308,17 +308,23 @@ ROOM_CODE = {
         ".topBarPinnedTrailing", ".visibilityPriority(.high)", ".confirmationDialog(",
         "ChogumiLongPressInterceptingTouchView", "RoomReactionUsers(",
         "ForEach(model.lines)", "RoomReplyTile(", "GlassEffectContainer(", "reader.follow(",
-        ".id(reader.bottomGeneration)", ".onChange(of: reader.bottomGeneration)", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)",
-        "if line.ends", "reader.resize(height)", "reader.position.scrollTo(id: last, anchor: .bottom)",
-        ".frame(in: .named(", "media.consume(", "RoomActions(", ".scrollPosition($reader.position)",
+        "let generation = reader.bottomGeneration", ".id(generation)", ".onChange(of: reader.bottomGeneration)",
+        "generation == reader.bottomGeneration { reader.forget(", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)",
+        "if line.ends", "reader.moved(to: viewport)", "reader.requestedPosition.scrollTo(id: last, anchor: .bottom)",
+        ".frame(in: .named(", "media.consume(", "RoomActions(", ".scrollPosition($position)",
+        "@State private var position = ScrollPosition(", ".onChange(of: reader.scrollRevision)",
+        "position = reader.requestedPosition", ".photosPicker(", "model.notes.masked.toggle()",
+        "attachmentMenu(action: action)", "showsMicrophone: action == .record", "voice: { recordingRequest = true }",
+        "canRecord: model.connected", "isSmileyPickerOpen: smileys, isSending: media.recording",
     ),
     "Chogumi/Features/Messages/RoomBubble.swift": ("RoomReplyTile(", "RoomMessageStack", "parent?.preview"),
     "Chogumi/Features/Messages/RoomReader.swift": (
-        "DollarsTrail(", "position.scrollTo(y:", "offset + rect.minY - shift",
-        "position.scrollTo(edge: .bottom)", "atBottom, !tracking, trail.depth == 0", "trail.pop(", "trail.push(",
+        "DollarsTrail(", "requestedPosition.scrollTo(y:", "offset + rect.minY - shift",
+        "@ObservationIgnored var requestedPosition", "viewport.bottomCorrection(after: previous)",
+        "guard atBottom, trail.depth == 0", "!pendingLayout, !animating, !tracking", "trail.pop(", "trail.push(",
     ),
     "Chogumi/Features/Messages/RoomSheet.swift": (
-        "reader.back(", "reader.latest()", "GlassEffectContainer(spacing: 0)", "returnsToLatest(",
+        "model.cancelUpload(media.attachmentID)", "reader.back(", "reader.latest()", "GlassEffectContainer(spacing: 0)", "returnsToLatest(",
         "DollarsUnread(", "mention: true", ".glassEffect(.regular.interactive()", ".searchable(", ".safeAreaBar(edge: .top",
     ),
     "Chogumi/Features/Messages/RoomActions.swift": ("ChogumiReactionPickerGridView(", "commonReactions", "DollarsReaction.wire("),
@@ -328,6 +334,7 @@ ROOM_CODE = {
     "Chogumi/Features/Messages/DollarsViewModel.swift": (
         "DollarsLine.group(", "try next.stage(", "submitted()", "generation == room.editGeneration",
         "current.owner == container.accountSession", "room.activePosts.append(", "room.queue.withLock",
+        "upload.task.cancel()", "!Task.isCancelled, uploadingID == attachmentID",
         "try next.prepare(", "updated.beforePaging(", "updated.reconcile(",
     ),
 }
@@ -341,10 +348,21 @@ def check_file_content(rel: str, text: str) -> list[str]:
     for token in ROOM_CODE.get(rel, ()):
         if token not in code_only:
             violations.append(f"{rel}: missing room interaction `{token}`")
+    if rel in ("Chogumi/Features/Messages/DollarsScreen.swift", "Chogumi/Features/Messages/RoomReader.swift"):
+        if re.search(r"\.scrollPosition\s*\(\s*\$reader\s*\.|\.scrollTo\s*\(\s*edge:\s*\.bottom\b", code_only):
+            violations.append(f"{rel}: avoid scroll feedback from shared bindings or forced edge jumps")
     if rel == "Chogumi/Features/Messages/RoomReader.swift":
         if re.search(r"\.scrollTo\s*\(\s*id:\s*last\s*,\s*anchor:\s*\.bottom\s*\)", code_only):
             violations.append(f"{rel}: follow the bottom edge instead of the estimated last row")
     if rel == "Chogumi/Features/Messages/DollarsScreen.swift":
+        menu = re.search(r"\b(?:func|var)\s+attachmentMenu\b[^{]*\{", code_only)
+        actions = _extract_brace_block(code_only, menu.end() - 1) if menu else ""
+        if not re.search(r"\bMenu\s*\{", actions) or "showPicker = true" not in actions or "model.notes.masked.toggle()" not in actions:
+            violations.append(f"{rel}: keep photos and text masking in the native attachment menu")
+        if not re.search(r"if\s+action\s*==\s*\.send\s*\{\s*Button\b[^{}]*\{\s*recordingRequest\s*=\s*true", actions):
+            violations.append(f"{rel}: offer menu recording only when the send arrow replaces the microphone")
+        if re.search(r"\bpanel\s*=\s*\.attach\b", code_only):
+            violations.append(f"{rel}: the attachment button must not present a sheet")
         if not re.search(r"\.overlay\s*\(\s*alignment:\s*\.bottom\s*\)\s*\{\s*RoomNavigation\s*\(", code_only):
             violations.append(f"{rel}: reading controls belong in a bottom overlay above the message stream")
         composer = code_only.partition("private var composer:")[2]

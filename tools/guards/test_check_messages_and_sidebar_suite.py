@@ -47,22 +47,32 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
         for name, token in (
             ("DollarsScreen", "ForEach(model.lines)"),
             ("DollarsViewModel", "DollarsLine.group("),
-            ("DollarsScreen", ".id(reader.bottomGeneration)"),
+            ("DollarsScreen", ".id(generation)"),
+            ("DollarsScreen", "generation == reader.bottomGeneration { reader.forget("),
             ("DollarsScreen", ".onChange(of: reader.bottomGeneration)"),
             ("DollarsScreen", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)"),
             ("DollarsScreen", "RoomReplyTile("),
             ("DollarsScreen", "GlassEffectContainer("),
             ("DollarsScreen", "reader.follow("),
-            ("DollarsScreen", "reader.resize(height)"),
-            ("DollarsScreen", "reader.position.scrollTo(id: last, anchor: .bottom)"),
-            ("RoomReader", "position.scrollTo(edge: .bottom)"),
-            ("RoomReader", "atBottom, !tracking, trail.depth == 0"),
+            ("DollarsScreen", "reader.moved(to: viewport)"),
+            ("DollarsScreen", "reader.requestedPosition.scrollTo(id: last, anchor: .bottom)"),
+            ("DollarsScreen", ".scrollPosition($position)"),
+            ("DollarsScreen", "showsMicrophone: action == .record"),
+            ("DollarsScreen", "voice: { recordingRequest = true }"),
+            ("DollarsScreen", "isSmileyPickerOpen: smileys, isSending: media.recording"),
+            ("DollarsScreen", ".onChange(of: reader.scrollRevision)"),
+            ("RoomReader", "viewport.bottomCorrection(after: previous)"),
+            ("RoomReader", "guard atBottom, trail.depth == 0"),
+            ("RoomReader", "!pendingLayout, !animating, !tracking"),
+            ("DollarsViewModel", "upload.task.cancel()"),
+            ("DollarsViewModel", "!Task.isCancelled, uploadingID == attachmentID"),
+            ("RoomSheet", "model.cancelUpload(media.attachmentID)"),
             ("DollarsScreen", ".frame(in: .named("),
             ("RoomReader", "offset + rect.minY - shift"),
             ("RoomBubble", "RoomReplyTile("),
             ("RoomBubble", "RoomMessageStack"),
             ("RoomReader", "DollarsTrail("),
-            ("RoomReader", "position.scrollTo(y:"),
+            ("RoomReader", "requestedPosition.scrollTo(y:"),
             ("RoomSheet", "reader.back("),
             ("DollarsViewModel", "try next.stage("),
             ("DollarsScreen", ".topBarPinnedTrailing"),
@@ -113,6 +123,42 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
                                        (reader, line.replace("last", "target.id"), False), (screen, line, False)):
             errors = check_file_content(file, source)
             self.assertEqual(any("estimated last row" in hit for hit in errors), expected)
+
+    def test_room_does_not_feed_scroll_updates_into_its_observable_reader(self) -> None:
+        screen = "Chogumi/Features/Messages/DollarsScreen.swift"
+        reader = "Chogumi/Features/Messages/RoomReader.swift"
+        for file, source, expected in (
+            (screen, ".scrollPosition($reader.position)", True),
+            (screen, ".scrollPosition( $reader.requestedPosition )", True),
+            (reader, "position.scrollTo(edge: .bottom)", True),
+            (screen, ".scrollPosition($position)", False),
+            (reader, "requestedPosition.scrollTo(y: y)", False),
+            (screen, "// .scrollPosition($reader.position)", False),
+        ):
+            with self.subTest(source=source):
+                errors = check_file_content(file, source)
+                self.assertEqual(any("scroll feedback" in error for error in errors), expected)
+
+    def test_room_attachment_menu_is_native_and_does_not_open_a_sheet(self) -> None:
+        path = "Chogumi/Features/Messages/DollarsScreen.swift"
+        menu = """private var attachmentMenu: some View {
+            Menu {
+                Button("选择图片") { showPicker = true }
+                if action == .send { Button("录制语音") { recordingRequest = true } }
+                Button("标记文字剧透") { model.notes.masked.toggle() }
+            } label: { Image(systemName: "plus") }
+        }"""
+        for text, invalid in (
+            (menu, False), (menu.replace("Menu {", "List {"), True),
+            (menu.replace("showPicker = true", "/* showPicker = true */"), True),
+            (menu.replace("model.notes.masked.toggle()", ""), True),
+            (menu.replace("if action == .send", "if true"), True),
+            (menu + "\nButton { panel = .attach }", True), (menu + "\n// panel = .attach", False),
+        ):
+            with self.subTest(text=text):
+                errors = check_file_content(path, text)
+                self.assertEqual(any("attachment menu" in error or "present a sheet" in error
+                                     or "menu recording" in error for error in errors), invalid)
 
     def test_room_cannot_clear_media_on_late_receipt(self) -> None:
         source = ".onChange(of: model.sent) { _, _ in media.clear() }"

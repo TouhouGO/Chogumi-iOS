@@ -30,21 +30,27 @@ final class RoomMedia {
     func load(_ choice: PhotosPickerItem) async {
         do {
             guard let data = try await choice.loadTransferable(type: Data.self),
-                  let image = UIImage(data: data),
-                  let thumb = await image.byPreparingThumbnail(ofSize: CGSize(width: 2048, height: 2048)),
-                  let jpeg = thumb.jpegData(compressionQuality: 0.88) else {
-                error = "图片无法读取，请重新选择。"
+                  let prepared = await Self.preparePhoto(data) else {
+                if !Task.isCancelled { error = "图片无法读取，请重新选择。" }
                 return
             }
             try Task.checkCancellation()
             clear()
-            bytes = jpeg
-            photo = thumb
+            bytes = prepared.jpeg
+            photo = prepared.thumbnail
         } catch is CancellationError {
             return
         } catch {
-            self.error = "图片无法读取，请重新选择。"
+            if !Task.isCancelled { self.error = "图片无法读取，请重新选择。" }
         }
+    }
+
+    @concurrent
+    private static func preparePhoto(_ data: Data) async -> (thumbnail: UIImage, jpeg: Data)? {
+        guard !Task.isCancelled, let image = UIImage(data: data),
+              let thumbnail = await image.byPreparingThumbnail(ofSize: CGSize(width: 2048, height: 2048)),
+              !Task.isCancelled, let jpeg = thumbnail.jpegData(compressionQuality: 0.88) else { return nil }
+        return (thumbnail, jpeg)
     }
 
     func record() async {
