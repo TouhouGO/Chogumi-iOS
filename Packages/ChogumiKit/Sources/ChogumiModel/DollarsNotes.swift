@@ -3,7 +3,10 @@ import Foundation
 public struct DollarsNotes: Codable, Equatable, Sendable {
     public init() {}
 
-    public var enhanced: Bool?
+    public var enhanced: Bool? {
+        didSet { if enhanced != true { sharePresence = false } }
+    }
+    public var sharePresence = false
     public var draft = ""
     public var reply: Int64?
     public var masked = false
@@ -16,7 +19,7 @@ public struct DollarsNotes: Codable, Equatable, Sendable {
     public private(set) var outbox: [DollarsPost] = []
 
     private enum CodingKeys: String, CodingKey {
-        case enhanced, draft, reply, masked, mentions, read, anchor, blocked, saved, alerts, outbox
+        case enhanced, sharePresence, draft, reply, masked, mentions, read, anchor, blocked, saved, alerts, outbox
     }
 
     private enum Legacy: String, CodingKey { case pending, seen, rejected }
@@ -24,6 +27,7 @@ public struct DollarsNotes: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let fields = try decoder.container(keyedBy: CodingKeys.self)
         enhanced = try fields.decodeIfPresent(Bool.self, forKey: .enhanced)
+        sharePresence = enhanced == true && (try? fields.decode(Bool.self, forKey: .sharePresence)) == true
         draft = try fields.decodeIfPresent(String.self, forKey: .draft) ?? ""
         reply = try fields.decodeIfPresent(Int64.self, forKey: .reply)
         masked = try fields.decodeIfPresent(Bool.self, forKey: .masked) ?? false
@@ -43,6 +47,19 @@ public struct DollarsNotes: Codable, Equatable, Sendable {
                 outbox = [DollarsPost(wire: wire, seen: rejected ? nil : seen)]
             }
         }
+    }
+
+    /// 原站摘要包含正文，编辑后要跟随组件编号迁移。只处理实际改写，翻页裁掉的消息仍保留收藏。
+    public mutating func applyRevision(from old: DollarsMessage?, to new: DollarsMessage) {
+        guard let id = new.roomID else { return }
+        // 关闭页面期间原消息也可能被撤回，此时只有持久化的回复编号。
+        if new.removed && reply == id { reply = nil }
+        guard let old, old.roomID == id, old.uid == new.uid, !old.removed,
+              old.id != new.id || new.removed else { return }
+        let target = new.removed ? nil : new.id
+        if saved.remove(old.id) != nil, let target { saved.insert(target) }
+        if anchor == old.id { anchor = target }
+        if read == old.id { read = target }
     }
 
     public func wire(attachment: String?, connected: Bool) -> String {

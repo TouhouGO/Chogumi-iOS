@@ -6,7 +6,6 @@ struct RoomSheet: View {
     let page: RoomPanel
     @Bindable var model: DollarsViewModel
     let jump: (DollarsMessage) -> Void
-    @State private var token = ""
     @Environment(\.dismiss) private var dismiss
 
     private var title: String {
@@ -25,7 +24,7 @@ struct RoomSheet: View {
                 case .settings: settings
                 case .privacy: List { privacy }
                 case .search: search(.all)
-                case .authorize: List { authorization }
+                case .authorize: RoomAuthorization(model: model)
                 }
             }
             .navigationTitle(title)
@@ -45,36 +44,34 @@ struct RoomSheet: View {
 
     private var privacy: some View {
         Section {
-            Text("公共发言会提交给 Bangumi，也可能被第三方收录。连接 rd.ry.mk 可同步历史、引用和回应。图片和语音由 up.ry.mk 公开托管。不会转交 Bangumi 登录凭据。")
+            Text("这里的发言所有人可见。消息会提交给 Bangumi，也可能被第三方收录。连接 rd.ry.mk 可同步历史、引用和回应，并查询发言人的在线状态。分享自己的在线状态默认关闭。图片和语音由 up.ry.mk 公开托管。不会转交 Bangumi 登录凭据。")
             Button("连接 Re:Dollars") { model.selectService(true); dismiss() }
             Button("仅使用 Bangumi 原站") { model.selectService(false); dismiss() }
-        }
-    }
-
-    @ViewBuilder private var authorization: some View {
-        if model.authorized {
-            Button("解除组件授权", role: .destructive) { model.logout() }
-        } else {
-            Section {
-                SecureField("Re:Dollars 专用令牌", text: $token)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never)
-                Button("验证身份") { model.authorize(token.trimmingCharacters(in: .whitespacesAndNewlines)); dismiss() }
-                    .disabled(model.busy || token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            } footer: {
-                Text("授权后可回应消息。必须匹配当前账号，令牌仅在本次聊天室保留。请勿输入 Bangumi 令牌或 Cookie。")
-            }
         }
     }
 
     private var settings: some View {
         List {
             Section {
-                NavigationLink(model.connected ? "已连接 Re:Dollars" : "使用 Bangumi 原站") {
+                NavigationLink(model.notes.enhanced == true ? (model.connected ? "已连接 Re:Dollars" : "Re:Dollars 暂时离线") : "使用 Bangumi 原站") {
                     List { privacy }.navigationTitle("服务与隐私")
                 }
-                if model.connected {
-                    NavigationLink("回应授权") { List { authorization }.navigationTitle("组件独立授权") }
+                if model.notes.enhanced == true {
+                    NavigationLink {
+                        RoomAuthorization(model: model).navigationTitle("组件独立授权")
+                    } label: {
+                        LabeledContent("组件授权", value: model.authorized ? "已授权" : "未授权")
+                    }
+                    Toggle("分享在线状态", isOn: $model.notes.sharePresence)
                 }
+            } footer: {
+                if model.notes.enhanced == true {
+                    if !model.notes.sharePresence { Text("仅查看其他人的在线状态，不公开自己的账号。") }
+                    else if model.online == nil { Text("正在等待连接，连接成功后才会分享在线状态。") }
+                    else { Text("在聊天室前台使用时，Re:Dollars 会向其他人显示你在线。") }
+                }
+            }
+            Section {
                 Picker("聊天室内提醒", selection: $model.notes.alerts) {
                     Text("全部消息").tag(0)
                     Text("回复与提及").tag(1)

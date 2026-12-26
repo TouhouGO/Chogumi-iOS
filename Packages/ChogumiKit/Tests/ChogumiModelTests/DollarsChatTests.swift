@@ -50,6 +50,15 @@ final class DollarsChatTests: XCTestCase {
         XCTAssertEqual(trail.depth, 0)
     }
 
+    func testEditMigratesNestedReturnAnchorsAndLastMessage() {
+        var trail = DollarsTrail()
+        trail.push([.init(id: "原始", shift: 20)], latest: "末条")
+        trail.push([.init(id: "原始", shift: 45)], latest: nil)
+        trail.remap(["原始": "修改", "末条": "新末条"])
+        XCTAssertEqual(trail.pop(available: ["修改"], latest: "新末条"), .anchor(.init(id: "修改", shift: 45)))
+        XCTAssertTrue(trail.returnsToLatest("新末条"))
+    }
+
     func testStageFailureKeepsDraftAndReplyAndDoesNotPublishPending() {
         struct WriteFailed: Error {}
         var notes = DollarsNotes()

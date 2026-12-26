@@ -10,6 +10,8 @@ struct RoomActions<Preview: View>: View {
     let reply: (DollarsMessage) -> Void
     let mention: (DollarsMessage) -> Void
     let confirmBlock: () -> Void
+    let edit: () -> Void
+    let withdraw: () -> Void
     @ViewBuilder let preview: () -> Preview
     @Environment(\.chogumiLoginGate) private var loginGate
 
@@ -58,7 +60,7 @@ struct RoomActions<Preview: View>: View {
         return VStack(spacing: 0) {
             if message.roomID != nil, model.connected {
                 action("回复", "arrowshape.turn.up.left") { reply(message) }
-                if !model.authorized { action("授权后回应消息", "face.smiling", authorize) }
+                if !model.authorized { action("组件授权", "face.smiling", authorize) }
             }
             if !message.mine && message.uid > 0 {
                 action("提及", "at") { mention(message) }
@@ -68,7 +70,13 @@ struct RoomActions<Preview: View>: View {
                 else { model.notes.saved.insert(message.id) }
             }
             action("复制文字", "doc.on.doc") { UIPasteboard.general.string = copyTextOf(message.content) }
-            if !message.mine && message.uid > 0 {
+            if model.canManage(message) {
+                action("编辑消息", "pencil", model.authorized ? edit : authorize)
+                    .disabled(model.busy)
+                action("撤回消息", "arrow.uturn.backward", model.authorized ? withdraw : authorize)
+                    .foregroundStyle(ChogumiColors.danger)
+                    .disabled(model.busy)
+            } else if !message.mine && message.uid > 0 {
                 action("在聊天室屏蔽", "eye.slash", confirmBlock)
             }
         }

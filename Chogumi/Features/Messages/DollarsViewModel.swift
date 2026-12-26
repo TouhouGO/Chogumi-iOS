@@ -20,6 +20,7 @@ final class DollarsRoomState {
     private(set) var firstUnread: String?
     @ObservationIgnored private var didMarkUnread = false
     private(set) var parents: [Int64: DollarsMessage] = [:]
+    private(set) var presenceIDs: Set<Int> = []
     private(set) var editGeneration: UInt64 = 0
     var notes: DollarsNotes {
         didSet {
@@ -48,8 +49,15 @@ final class DollarsRoomState {
         guard UserDefaults.standard.data(forKey: storageKey) == encoded else { throw Failure.storage }
     }
 
-    func receive(_ next: DollarsHistory) {
+    func receive(_ next: DollarsHistory, updating updated: inout DollarsNotes) {
         guard next != history.valueOrNil else { return }
+        for row in next.messages {
+            guard let id = row.roomID else { continue }
+            let previous = parents[id]
+            guard row.removed || (previous != nil && previous?.id != row.id) else { continue }
+            updated.applyRevision(from: previous, to: row)
+            if let previous, firstUnread == previous.id { firstUnread = row.removed ? nil : row.id }
+        }
         history = .ready(next)
         rebuildRows()
     }
@@ -58,6 +66,7 @@ final class DollarsRoomState {
         let blocked = notes.blocked
         rows = history.valueOrNil?.messages.filter { !$0.removed && !blocked.contains($0.uid) } ?? []
         parents = Dictionary(uniqueKeysWithValues: rows.compactMap { row in row.roomID.map { ($0, row) } })
+        presenceIDs = Set(rows.lazy.map(\.uid).filter { [owner] in $0 > 0 && $0 != owner?.userId })
         if !didMarkUnread, !rows.isEmpty {
             didMarkUnread = true
             if let read = notes.read, let index = rows.firstIndex(where: { $0.id == read }), index + 1 < rows.count {
@@ -77,7 +86,10 @@ final class DollarsViewModel {
     private var owner: AccountSession? { room.owner }
     private var cooldown = 0
     private var ticks = 0
-    private var identity: (token: String, nickname: String)?
+    private var identity: DollarsIdentity?
+    private var authorizationGeneration = 0
+    @ObservationIgnored private var presenceGeneration = 0
+    private(set) var online: Set<Int>?
     private(set) var busy = false
 
     init(container: AppContainer) {
@@ -108,7 +120,9 @@ final class DollarsViewModel {
 
     var viewer: Int { owner?.userId ?? 0 }
     var connected: Bool { notes.enhanced == true && history.valueOrNil?.connected == true }
-    var authorized: Bool { identity != nil }
+    var authorized: Bool { identity != nil && owner == container.accountSession }
+    var presenceMode: Bool? { owner == container.accountSession && connected ? notes.sharePresence : nil }
+    var webSessionBridge: WebSessionBridge { container.webSessionBridge }
     var lastID: String? { notes.outbox.last?.id.uuidString ?? rows.last?.id }
 
     func parent(_ id: Int64?) -> DollarsMessage? {
@@ -125,6 +139,34 @@ final class DollarsViewModel {
 
     func addressed(_ message: DollarsMessage) -> Bool {
         !message.mine && (message.mentions(viewer) || parent(message.replyTo)?.mine == true)
+    }
+
+    /// 订阅者随可见消息集合增减。共享选择改变时由页面取消整个任务，旧连接不能回写新名单。
+    func watchPresence() async {
+        guard let owner, let share = presenceMode, !Task.isCancelled else { return }
+        presenceGeneration &+= 1
+        let generation = presenceGeneration
+        defer { if generation == presenceGeneration { online = nil } }
+        while !Task.isCancelled && share == presenceMode && generation == presenceGeneration {
+            let users = Observations { [room] in room.presenceIDs }
+            do {
+                try await container.dollarsRepository.observePresence(
+                    container.dollarsPresence, session: owner, share: share, users: users
+                ) { [weak self] current in
+                    await self?.receivePresence(current, generation: generation, share: share)
+                }
+            } catch is CancellationError { return }
+            catch Failure.sessionChanged { return }
+            catch { /* 在线服务不可用不影响聊天收发。 */ }
+            guard !Task.isCancelled, generation == presenceGeneration else { return }
+            online = nil
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+        }
+    }
+
+    private func receivePresence(_ current: Set<Int>, generation: Int, share: Bool) {
+        guard !Task.isCancelled, generation == presenceGeneration, presenceMode == share else { return }
+        online = current
     }
 
     func watch() async {
@@ -173,11 +215,17 @@ final class DollarsViewModel {
             var updated = notes
             if older { updated.beforePaging(before) }
             else { updated.reconcile(next) }
-            room.receive(next)
+            room.receive(next, updating: &updated)
             if updated != notes { notes = updated }
             return nil
         case .failed(let failure):
-            room.history = history.advance(to: .failed(failure))
+            if component, var cached = history.valueOrNil, cached.connected {
+                // 组件和原站都失败时保留已读消息，并停止在线订阅与组件写入。
+                cached.connected = false
+                room.history = .ready(cached)
+            } else {
+                room.history = history.advance(to: .failed(failure))
+            }
             return failure
         }
     }
@@ -223,35 +271,88 @@ final class DollarsViewModel {
         }
     }
 
-    func logout() { identity = nil }
+    func logout() {
+        authorizationGeneration &+= 1
+        identity = nil
+    }
 
-    func authorize(_ token: String) {
-        guard let owner, !busy, connected else { return }
+    func reportComponent(_ error: Failure, to notices: FailureNoticeCenter? = nil) {
+        guard owner == container.accountSession, error != .sessionChanged else { return }
+        if case .http(401, _) = error {
+            (notices ?? container.failureNotices).post(failure: error, message: "Re:Dollars 授权已失效，请重新授权组件。")
+        } else if let notices {
+            notices.post(failure: error)
+        } else {
+            report(error)
+        }
+    }
+
+    func authorize(_ token: String, oauth: Bool) async throws(CancellationError) -> Failure? {
+        guard let owner, owner == container.accountSession, !busy, notes.enhanced == true else { return .sessionChanged }
+        let generation = authorizationGeneration
         busy = true
-        perform { [self] in
+        defer { busy = false }
+        let result = try await container.dollarsRepository.authorize(token, oauth: oauth, session: owner)
+        guard !Task.isCancelled, generation == authorizationGeneration, owner == container.accountSession,
+              notes.enhanced == true else { throw CancellationError() }
+        switch result {
+        case .success(let verified): identity = verified; return nil
+        case .failed(let failure): return failure
+        }
+    }
+
+    func canManage(_ message: DollarsMessage) -> Bool {
+        connected && owner == container.accountSession && message.canManage(viewer: viewer)
+    }
+
+    func revise(_ message: DollarsMessage, replacement: String?, completion: @escaping @MainActor (Failure?) -> Void) {
+        guard let owner, canManage(message), let identity, !busy else { completion(.badResponse); return }
+        let generation = authorizationGeneration
+        busy = true
+        Task {
             defer { busy = false }
-            let result = try await container.dollarsRepository.authorize(token, session: owner)
-            guard owner == container.accountSession, notes.enhanced == true else { return }
-            switch result {
-            case .success(let nickname): identity = (token, nickname)
-            case .failed(let failure): report(failure)
-            }
+            do {
+                let failure: Failure? = try await room.queue.withLock { @MainActor [self] in
+                    guard generation == authorizationGeneration, canManage(message),
+                          let row = parent(message.roomID), row.id == message.id,
+                          let before = history.valueOrNil else { return .badResponse }
+                    let outcome = try await container.dollarsRepository.revise(
+                        row, replacement: replacement, identity: identity, expectedSession: owner
+                    )
+                    guard owner == container.accountSession, generation == authorizationGeneration else { return .sessionChanged }
+                    switch outcome {
+                    case .success(let updated):
+                        // 即使修改的是最近一页以外的消息，也应立即生效。网络等待期间允许修改下一条草稿。
+                        var current = notes
+                        room.receive(before.merging([updated]), updating: &current)
+                        if current != notes { notes = current }
+                        return nil
+                    case .failed(let failure):
+                        if case .http(401, _) = failure { logout() }
+                        return failure
+                    }
+                }
+                completion(failure)
+            } catch is CancellationError { completion(.interrupted) }
+            catch { completion(.badResponse) }
         }
     }
 
     func react(_ id: Int64, emoji: String) {
         guard let owner, let identity, !busy, connected else { return }
+        let generation = authorizationGeneration
         busy = true
         perform { [self] in
             defer { busy = false }
-            let result = try await container.dollarsRepository.react(id: id, emoji: emoji, token: identity.token,
-                                                                      nickname: identity.nickname, expectedSession: owner)
-            guard owner == container.accountSession else { return }
+            let result = try await container.dollarsRepository.react(id: id, emoji: emoji, identity: identity, expectedSession: owner)
+            guard owner == container.accountSession, generation == authorizationGeneration else { return }
             switch result {
             case .success:
                 let failure = try await room.queue.withLock { @MainActor in try await self.refresh(owner, force: true) }
                 if let failure { report(failure) }
-            case .failed(let failure): report(failure)
+            case .failed(let failure):
+                if case .http(401, _) = failure { logout() }
+                reportComponent(failure)
             }
         }
     }
@@ -276,7 +377,7 @@ final class DollarsViewModel {
                 if uploadingID == attachmentID { room.upload = nil }
             }
             try Task.checkCancellation()
-            let result = try await container.dollarsRepository.upload(file, audio: audio, token: identity?.token, session: owner)
+            let result = try await container.dollarsRepository.upload(file, audio: audio, identity: identity, session: owner)
             // 已取消的上传即使返回了链接，也不能再进入公开发言队列。
             guard !Task.isCancelled, uploadingID == attachmentID, owner == container.accountSession else { return }
             switch result {

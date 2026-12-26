@@ -21,6 +21,8 @@ struct DollarsScreen: View {
     @State private var selected: String?
     @State private var masks = BBCodeMaskRevealStore(maxEntries: DollarsHistory.maximumLoaded)
     @State private var blocking: DollarsMessage?
+    @State private var editing: DollarsMessage?
+    @State private var withdrawing: DollarsMessage?
     @State private var reactionTarget: RoomReactionTarget?
     @Namespace private var reactionNamespace
     @State private var retry = 0
@@ -43,23 +45,11 @@ struct DollarsScreen: View {
     var body: some View {
         access
             .chogumiCanvasBackground()
-            .navigationTitle("Re:Dollars")
+            .navigationTitle("Dollars")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(ChogumiColors.canvas, for: .navigationBar)
             .toolbarBackgroundVisibility(.visible, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    VStack(spacing: 0) {
-                        Text("Re:Dollars").font(ChogumiTypography.navigationTitle)
-                        Text("所有人可见")
-                            .font(.caption2)
-                            .foregroundStyle(ChogumiColors.inkSecondary)
-                            .accessibilityLabel("公共聊天室，所有人可见")
-                    }
-                    .lineLimit(1)
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                }
-                .sharedBackgroundVisibility(.hidden)
                 if #available(iOS 27, *) {
                     ToolbarItem(placement: .topBarTrailing) { searchButton }
                         .visibilityPriority(.high)
@@ -85,7 +75,8 @@ struct DollarsScreen: View {
                     GeometryReader { geometry in
                         RoomActions(message: message, model: model, dismiss: { self.selected = nil },
                                     authorize: { panel = .authorize }, reply: reply, mention: mention,
-                                    confirmBlock: { blocking = message }) {
+                                    confirmBlock: { blocking = message },
+                                    edit: { editing = message }, withdraw: { withdrawing = message }) {
                             bubble(message, starts: true, ends: true, width: geometry.size.width)
                         }
                     }
@@ -108,6 +99,9 @@ struct DollarsScreen: View {
             .sheet(item: $panel) { presented in
                 RoomSheet(page: presented, model: model, jump: jump)
             }
+            .sheet(item: $editing) { message in
+                RoomRevision(message: message, model: model)
+            }
             .photosPicker(isPresented: $showPicker, selection: $picked, matching: .images)
             .task(id: picked) {
                 guard let picked else { return }
@@ -120,8 +114,10 @@ struct DollarsScreen: View {
             .onChange(of: media.error) { _, message in
                 if let message { container.failureNotices.post(failure: .badResponse, message: message); media.error = nil }
             }
-            .onChange(of: model.rows) { _, rows in
+            .onChange(of: model.rows) { previous, rows in
                 if let selected, !rows.contains(where: { $0.id == selected }) { self.selected = nil }
+                if let withdrawing, model.parent(withdrawing.roomID)?.id != withdrawing.id { self.withdrawing = nil }
+                reader.applyRevisions(from: previous, to: rows)
             }
             .onChange(of: scenePhase) { _, phase in if phase != .active { media.stop() } }
             .onDisappear {
@@ -153,10 +149,13 @@ struct DollarsScreen: View {
             }
         case .unauthenticated:
             PageStatusView(state: PageState<Never>.unauthenticated(
-                PageStateCopy(title: "Re:Dollars", message: "登录后即可加入公共聊天室。", primaryActionTitle: SignInPrompt.defaultActionTitle)
+                PageStateCopy(title: "Dollars", message: "登录后即可加入公共聊天室。", primaryActionTitle: SignInPrompt.defaultActionTitle)
             ), onPrimaryAction: { container.requestLogin() })
         case .authenticated:
             room
+                .task(id: scenePhase == .active ? model.presenceMode : nil) {
+                    if scenePhase == .active { await model.watchPresence() }
+                }
                 .task(id: WatchKey(phase: scenePhase, service: model.notes.enhanced)) {
                     if scenePhase == .active {
                         if model.notes.enhanced == nil { panel = .privacy; return }
@@ -367,6 +366,22 @@ struct DollarsScreen: View {
                     onBegan: { _ in showActions(message) }, onEnded: {}
                 )
                 .accessibilityAction(named: Text("消息操作")) { showActions(message) }
+                .confirmationDialog("从 Re:Dollars 撤回这条消息？", isPresented: Binding(
+                    get: { withdrawing?.id == message.id },
+                    set: { if !$0, withdrawing?.id == message.id { withdrawing = nil } }
+                ), titleVisibility: .visible, presenting: withdrawing) { target in
+                    Button("撤回消息", role: .destructive) {
+                        loginGate.run {
+                            model.revise(target, replacement: nil) { failure in
+                                if let failure { model.reportComponent(failure) }
+                            }
+                        }
+                    }
+                    .disabled(!model.canManage(target) || !model.authorized || model.busy)
+                    Button("取消", role: .cancel) {}
+                } message: { _ in
+                    Text("只会移除 Re:Dollars 中的消息。Bangumi 原站发言和已上传的文件仍会保留。")
+                }
         }
         .padding(.horizontal, ChogumiSpacing.sm)
         .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
@@ -387,6 +402,7 @@ struct DollarsScreen: View {
         ) { body in
             RoomBubble(message: message, starts: starts, parent: model.parent(ref), text: body,
                        saved: model.notes.saved.contains(message.id), addressed: model.addressed(message),
+                       online: model.online?.contains(message.uid) == true,
                        follow: { follow($0, from: message.id) }, showActions: { showActions(message) },
                        revealed: revealBinding(message.id)) {
                 if let id = message.subject {

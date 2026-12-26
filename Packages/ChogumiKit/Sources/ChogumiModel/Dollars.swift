@@ -15,6 +15,7 @@ public struct DollarsMessage: Identifiable, Equatable, Sendable {
     public let replyTo: Int64?
     public let reactions: [Int: DollarsReaction]
     public let removed: Bool
+    public let edited: Bool
     public let content: String
     public var name: String { userDisplayNameOf(username: "", nickname: nickname, uid: uid) }
     public var userKey: String { userKeyOrNull(username: nil, uid: uid) ?? "" }
@@ -50,8 +51,12 @@ public struct DollarsMessage: Identifiable, Equatable, Sendable {
     private static let attachment = #"\[(img|photo|audio|video|emoji|sticker)(?:=[^\]]+)?\][\s\S]*?\[/\1\]"#
 
     public init(id: String, uid: Int, nickname: String, avatar: String?, timestamp: Int64, body: String, mine: Bool,
-                roomID: Int64? = nil, parent: Int64? = nil, reactions: [Int: DollarsReaction] = [:], removed: Bool = false) {
-        self.id = Data(SHA256.hash(data: Data("\(timestamp):\(uid):\(id.utf8.count):\(id):\(body)".utf8))).base64EncodedString()
+                roomID: Int64? = nil, parent: Int64? = nil, reactions: [Int: DollarsReaction] = [:],
+                removed: Bool = false, edited: Bool = false) {
+        // 原站和未修改的组件副本共用摘要。编辑后的正文可能碰巧与同秒的另一条消息相同。
+        let version = edited && !removed ? roomID.map { "edited:\($0):" } ?? "" : ""
+        let key = "\(version)\(timestamp):\(uid):\(id.utf8.count):\(id):\(body)"
+        self.id = Data(SHA256.hash(data: Data(key.utf8))).base64EncodedString()
         wireID = id
         self.uid = uid
         self.timestamp = timestamp
@@ -62,6 +67,7 @@ public struct DollarsMessage: Identifiable, Equatable, Sendable {
         self.roomID = roomID
         self.reactions = reactions
         self.removed = removed
+        self.edited = edited && !removed
         let quote = Self.splitQuote(body)
         replyTo = parent ?? quote.parent
         content = quote.content
@@ -74,6 +80,24 @@ public struct DollarsMessage: Identifiable, Equatable, Sendable {
     public func mentions(_ viewer: Int) -> Bool {
         viewer > 0 && content.localizedCaseInsensitiveContains("[user=\(viewer)]")
     }
+
+    public func canManage(viewer: Int) -> Bool {
+        viewer > 0 && mine && uid == viewer && !removed && (roomID ?? 0) > 0
+    }
+
+    /// 只改引用后的正文。nil 表示明确撤回，空白或没有修改的输入都不能提交。
+    public func revision(_ replacement: String?, viewer: Int) -> Self? {
+        guard canManage(viewer: viewer) else { return nil }
+        var wire = ""
+        if let replacement {
+            let text = replacement.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty, text != content else { return nil }
+            wire = (Self.splitQuote(body).parent.map { "[quote=\($0)][/quote]" } ?? "") + text
+        }
+        return Self(id: wireID, uid: uid, nickname: nickname, avatar: avatar, timestamp: timestamp,
+                    body: wire, mine: mine, roomID: roomID, parent: replyTo,
+                    reactions: replacement == nil ? [:] : reactions, removed: replacement == nil, edited: replacement != nil)
+    }
 }
 
 public struct DollarsHistory: Equatable, Sendable {
@@ -81,7 +105,7 @@ public struct DollarsHistory: Equatable, Sendable {
     public private(set) var messages: [DollarsMessage] = []
     public var connected = false
     public var oldestReached = false
-    private var deletedKeys: [Int64: String] = [:]
+    private var originalKeys: [Int64: String] = [:]
 
     private struct Origin: Hashable {
         let id: String
@@ -122,32 +146,38 @@ public struct DollarsHistory: Equatable, Sendable {
             let match = row.roomID.flatMap { records[$0] } ?? (row.removed ? nil : keys[row.id])
             if match != nil && row.roomID == nil { continue }
             if let match, !next.messages[match].removed {
-                let old = next.messages[match].id
-                keys[old] = nil
-                if row.removed, let room = row.roomID { next.deletedKeys[room] = old }
+                let old = next.messages[match]
+                keys[old.id] = nil
+                // 第一次看到的可能已是编辑版。不能拿中间版本的摘要代替原站正文。
+                if let room = row.roomID, !old.edited, row.removed || row.id != old.id,
+                   next.originalKeys[room] == nil { next.originalKeys[room] = old.id }
             }
             let index = match ?? next.messages.count
             if let room = row.roomID {
                 records[room] = index
-                if !row.removed { next.deletedKeys[room] = nil }
+                if !row.removed, next.originalKeys[room] == row.id { next.originalKeys[room] = nil }
             }
             if !row.removed { keys[row.id] = index }
             if let match { next.messages[match] = row } else { next.messages.append(row) }
         }
-        // 已映射的删除只按原文摘要遮挡。未映射时按原站编号、作者与时间遮挡原站副本。
-        let hidden = Set(next.deletedKeys.values)
+        // 编辑和撤回只遮住原站副本，保留同秒内有独立组件编号的其他消息。
+        let hidden = Set(next.originalKeys.values)
         let unmapped = Set(next.messages.compactMap { row -> Origin? in
-            guard row.removed, let room = row.roomID, next.deletedKeys[room] == nil else { return nil }
+            guard row.removed || row.edited, let room = row.roomID, next.originalKeys[room] == nil else { return nil }
             return Origin(row)
         })
         next.messages.removeAll {
             $0.roomID == nil && (hidden.contains($0.id) || unmapped.contains(Origin($0)))
         }
         next.messages.sort { $0.timestamp < $1.timestamp }
-        if !older { next.messages = Array(next.messages.suffix(max(500, messages.count))) }
-        if !next.deletedKeys.isEmpty {
+        let limit = max(500, messages.count)
+        if !older && next.messages.count > limit {
+            next.messages = Array(next.messages.suffix(limit))
+            next.oldestReached = false
+        }
+        if !next.originalKeys.isEmpty {
             let kept = Set(next.messages.compactMap(\.roomID))
-            next.deletedKeys = next.deletedKeys.filter { kept.contains($0.key) }
+            next.originalKeys = next.originalKeys.filter { kept.contains($0.key) }
         }
         return next
     }

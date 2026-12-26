@@ -30,7 +30,7 @@ final class RoomReader {
     @ObservationIgnored private var frames: [String: CGRect] = [:]
     @ObservationIgnored private var viewport = DollarsViewport(top: 0, height: 0, contentHeight: 0)
     private struct Destination {
-        let id: String
+        var id: String
         let shift: CGFloat?
         var mention = false
         var returning: DollarsTrail?
@@ -50,6 +50,21 @@ final class RoomReader {
     }
 
     func forget(_ id: String) { frames[id] = nil }
+
+    func applyRevisions(from previous: [DollarsMessage], to rows: [DollarsMessage]) {
+        guard !previous.isEmpty, trail.depth > 0 || !visited.isEmpty || destination != nil else { return }
+        var changes: [String: String] = [:]
+        let byRoom = Dictionary(uniqueKeysWithValues: previous.compactMap { old in old.roomID.map { ($0, old.id) } })
+        for row in rows where row.edited {
+            guard let room = row.roomID, let old = byRoom[room], old != row.id else { continue }
+            changes[old] = row.id
+        }
+        guard !changes.isEmpty else { return }
+        trail.remap(changes)
+        visited = Set(visited.map { changes[$0] ?? $0 })
+        destination?.returning?.remap(changes)
+        if let id = destination?.id, let updated = changes[id] { destination?.id = updated }
+    }
 
     func moved(to next: DollarsViewport) {
         let previous = viewport

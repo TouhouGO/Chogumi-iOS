@@ -14,13 +14,14 @@ public struct ReDollarsAPI: Sendable {
         self.download = download
     }
 
-    private func request(_ address: String, token: String? = nil, body: Data? = nil, type: String = "application/json") async throws -> Data {
+    private func request(_ address: String, method: String = "GET", token: String? = nil, body: Data? = nil,
+                         type: String = "application/json") async throws -> Data {
         guard let url = URL(string: address) else { throw Failure.badResponse }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: body == nil ? 10 : 45)
         req.httpShouldHandleCookies = false
+        req.httpMethod = method
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let body {
-            req.httpMethod = "POST"
             req.setValue(type, forHTTPHeaderField: "Content-Type")
             req.httpBody = body
         }
@@ -38,19 +39,68 @@ public struct ReDollarsAPI: Sendable {
         return try DollarsRow.parse(await request(path), component: true)
     }
 
+    private struct Authentication: Decodable {
+        let status: Bool
+        let token: String?
+        let user: User
+
+        struct User: Decodable {
+            let id: Int
+            let nickname: String
+            private enum Field: CodingKey { case id, nickname }
+
+            init(from decoder: Decoder) throws {
+                let fields = try decoder.container(keyedBy: Field.self)
+                guard let value = (try? fields.decode(Int.self, forKey: .id)) ??
+                    (try? fields.decode(String.self, forKey: .id)).flatMap(Int.init) else { throw Failure.badResponse }
+                id = value
+                nickname = try fields.decodeIfPresent(String.self, forKey: .nickname) ?? ""
+            }
+        }
+    }
+
+    private func verified(_ data: Data, viewer: Int) throws -> Authentication {
+        guard viewer > 0, let result = try? JSONDecoder().decode(Authentication.self, from: data),
+              result.status, result.user.id == viewer else { throw Failure.badResponse }
+        return result
+    }
+
+    /// 授权窗口的返回值仅用于换取组件凭据，不作为后续请求的 Bearer。
+    public func exchange(_ result: String, viewer: Int) async throws -> String {
+        let body = try JSONEncoder().encode(["token": result])
+        let data = try await request(service + "/auth/token-login", method: "POST", body: body)
+        guard let token = try verified(data, viewer: viewer).token, !token.isEmpty,
+              !token.contains(where: \.isWhitespace) else { throw Failure.badResponse }
+        return token
+    }
+
     public func authorize(token: String, viewer: Int) async throws -> String {
         let data = try await request(service + "/auth/me", token: token)
-        guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              result["status"] as? Bool == true, let user = result["user"] as? [String: Any],
-              let raw = user["id"], Int(String(describing: raw)) == viewer else { throw Failure.badResponse }
-        return user["nickname"] as? String ?? ""
+        return try verified(data, viewer: viewer).user.nickname
+    }
+
+    private struct Receipt: Decodable { let status: Bool }
+
+    private func confirm(_ data: Data) throws {
+        guard (try? JSONDecoder().decode(Receipt.self, from: data))?.status == true else { throw Failure.badResponse }
+    }
+
+    public func revise(id: Int64, content: String?, token: String) async throws {
+        guard id > 0 else { throw Failure.badResponse }
+        let url = "\(service)/messages/\(id)"
+        if let content {
+            let text = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { throw Failure.badResponse }
+            let body = try JSONEncoder().encode(["content": text])
+            try confirm(await request(url, method: "PUT", token: token, body: body))
+        } else {
+            try confirm(await request(url, method: "DELETE", token: token))
+        }
     }
 
     public func react(id: Int64, emoji: String, token: String, viewer: Int, nickname: String) async throws {
         let body = try JSONSerialization.data(withJSONObject: ["emoji": emoji, "user_id": viewer, "nickname": nickname])
-        let data = try await request("\(service)/messages/\(id)/reactions", token: token, body: body)
-        guard let result = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              result["status"] as? Bool == true else { throw Failure.badResponse }
+        try confirm(await request("\(service)/messages/\(id)/reactions", method: "POST", token: token, body: body))
     }
 
     public func voice(_ url: URL) async throws -> Data {
@@ -83,7 +133,7 @@ public struct ReDollarsAPI: Sendable {
         form.append(bytes)
         form.append(Data("\r\n--\(boundary)--\r\n".utf8))
         let auth = !audio && token?.split(separator: ".").count == 3 ? token : nil
-        let result = try await request(uploads + "/api/upload" + (audio ? "/file" : ""), token: auth, body: form,
+        let result = try await request(uploads + "/api/upload" + (audio ? "/file" : ""), method: "POST", token: auth, body: form,
                                        type: "multipart/form-data; boundary=\(boundary)")
         guard let json = try JSONSerialization.jsonObject(with: result) as? [String: Any],
               json["status"] as? Bool != false else { throw Failure.badResponse }

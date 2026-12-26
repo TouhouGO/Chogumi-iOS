@@ -42,6 +42,14 @@ final class WebSessionBridge {
         return store
     }
 
+    /// 第三方组件使用全新的临时存储，只继承网络线路，不继承应用登录会话或 Cookie 定制。
+    func makeIsolatedDataStore() -> WKWebsiteDataStore {
+        let store = WKWebsiteDataStore.nonPersistent()
+        store.proxyConfigurations = currentProxyConfiguration.map { [$0] } ?? []
+        liveDataStores.add(store)
+        return store
+    }
+
     /// 实时同步应用内代理配置至活跃的 `WKWebsiteDataStore`（覆盖站内 Turnstile 与网页登录视图）。
     func updateProxyConfiguration(_ configuration: ProxyConfiguration?) {
         currentProxyConfiguration = configuration

@@ -113,6 +113,7 @@ struct RoomBubble<Extras: View>: View {
     let text: BBCodeView
     let saved: Bool
     let addressed: Bool
+    let online: Bool
     let follow: (DollarsMessage) -> Void
     let showActions: () -> Void
     @Binding var revealed: Bool
@@ -122,9 +123,15 @@ struct RoomBubble<Extras: View>: View {
     var body: some View {
         RoomMessageStack {
             if starts && !message.mine {
-                Text(verbatim: message.name).font(ChogumiTypography.meta.weight(.semibold))
-                    .lineLimit(1).foregroundStyle(message.nameColor(scheme))
-                    .onTapGesture(perform: showActions)
+                HStack(spacing: ChogumiSpacing.xs) {
+                    Text(verbatim: message.name).font(ChogumiTypography.meta.weight(.semibold))
+                        .foregroundStyle(message.nameColor(scheme))
+                    if online {
+                        Text("在线").font(.caption2).foregroundStyle(ChogumiColors.inkSecondary).layoutPriority(1)
+                    }
+                }
+                .lineLimit(1)
+                .onTapGesture(perform: showActions)
             }
             if message.replyTo != nil {
                 RoomReplyTile(parent: parent, mine: message.mine, follow: follow)
@@ -152,6 +159,7 @@ struct RoomBubble<Extras: View>: View {
             HStack(spacing: ChogumiSpacing.xxs) {
                 if saved { Image(systemName: "bookmark.fill").accessibilityLabel("已收藏") }
                 if addressed { Image(systemName: "at").accessibilityLabel("提及或回复了我") }
+                if message.edited { Text("已编辑") }
                 Text(Date(timeIntervalSince1970: TimeInterval(message.timestamp)), format: .dateTime.hour().minute(.twoDigits))
             }
             .environment(\.timeZone, BangumiSite.displayTimeZone)

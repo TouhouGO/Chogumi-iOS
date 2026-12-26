@@ -40,12 +40,37 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
         self.assertTrue(violations(source + source))
         self.assertTrue(violations(source.replace("destination.isAvailable(in: container.resolvedFeatures)", "true")))
         bad = check_file_content("Chogumi/Features/Messages/DollarsScreen.swift", "struct DollarsScreen {}")
-        for token in ("ChatBubble(", "ChatComposerRow(", "所有人可见", "scenePhase == .active", "loginGate.run"):
+        for token in ("ChatBubble(", "ChatComposerRow(", '.navigationTitle("Dollars")', "scenePhase == .active", "loginGate.run"):
             self.assertTrue(any(token in hit for hit in bad), bad)
+
+    def test_dollars_title_uses_only_the_native_single_line(self) -> None:
+        screen = "Chogumi/Features/Messages/DollarsScreen.swift"
+        title = '.navigationTitle("Dollars")'
+        for suffix, expected in (("", False), (' // .navigationSubtitle("隐藏")', False),
+                                 ('.navigationSubtitle("所有人可见")', True), ("ToolbarItem(placement: .principal)", True)):
+            errors = check_file_content(screen, title + suffix)
+            self.assertEqual(any("single native Dollars title" in error for error in errors), expected)
+
+    def test_room_oauth_and_revision_isolation(self) -> None:
+        path = "Chogumi/Features/Messages/RoomOAuth.swift"
+        for check in ("event.source !== child", "event.origin !== origin", "data.type !== 'rymk_auth'", "data.state !== state"):
+            self.assertTrue(any(check in e for e in check_file_content(path, "// " + check)))
+            self.assertFalse(any(check in e for e in check_file_content(path, 'let script = "' + check + '"')))
+        revision = "Chogumi/Features/Messages/RoomRevision.swift"
+        self.assertTrue(any("outgoing draft" in e for e in check_file_content(revision, "model.notes.draft = text")))
+        self.assertFalse(any("outgoing draft" in e for e in check_file_content(revision, "// model.notes.draft")))
 
     def test_room_layout_and_reply_lifetime(self) -> None:
         for name, token in (
             ("DollarsScreen", "ForEach(model.lines)"),
+            ("DollarsScreen", "await model.watchPresence()"),
+            ("DollarsScreen", "withdrawing?.id == message.id"),
+            ("RoomRevision", "model.revise(message, replacement: draft)"),
+            ("RoomActions", "model.canManage(message)"),
+            ("RoomAuthorization", "verification?.cancel()"),
+            ("RoomOAuth", "bridge.makeIsolatedDataStore()"),
+            ("RoomOAuth", "in: .defaultClient"),
+            ("DollarsViewModel", "row.id == message.id"),
             ("DollarsViewModel", "DollarsLine.group("),
             ("DollarsScreen", ".id(generation)"),
             ("DollarsScreen", "generation == reader.bottomGeneration { reader.forget("),

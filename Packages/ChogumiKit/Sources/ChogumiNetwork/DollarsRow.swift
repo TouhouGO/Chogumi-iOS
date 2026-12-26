@@ -13,6 +13,7 @@ public struct DollarsRow: Sendable, Decodable {
     public let roomID: Int64?
     public let replyTo: Int64?
     public let removed: Bool
+    public let edited: Bool
     public let reactions: [Int: DollarsReaction]
     public var body: String {
         if isHTML { return WebHTMLParser.bbcodeOfHtml(message) }
@@ -27,6 +28,7 @@ public struct DollarsRow: Sendable, Decodable {
         case room = "db_id"
         case parent = "reply_to_id"
         case removed = "is_deleted"
+        case edited = "edited_at"
     }
 
     private struct Reaction: Decodable {
@@ -64,7 +66,8 @@ public struct DollarsRow: Sendable, Decodable {
         func flag(_ key: Field) -> Bool {
             (try? data.decode(Bool.self, forKey: key)) ?? (field(key) == "1" || field(key) == "true")
         }
-        let component = data.contains(.original) || data.contains(.room) || (data.contains(.message) && !data.contains(.msg))
+        let component = data.contains(.original) || data.contains(.room) ||
+            (!data.contains(.msg) && (data.contains(.message) || flag(.removed)))
         roomID = component ? (field(.room) ?? field(.id)).flatMap(Int64.init) : nil
         guard !component || (roomID ?? 0) > 0,
               let wire = component ? field(.original).flatMap({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }) ?? roomID.map({ "rd-\($0)" }) : field(.id),
@@ -80,10 +83,11 @@ public struct DollarsRow: Sendable, Decodable {
         avatar = field(.avatar) ?? ""
         isHTML = flag(.isHTML)
         removed = component && flag(.removed)
+        edited = component && !removed && field(.edited)?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
         message = removed ? "" : try data.decode(String.self, forKey: component ? .message : .msg)
         replyTo = field(.parent).flatMap(Int64.init)
         let items = (try? data.decode([Reaction].self, forKey: .reactions)) ?? []
-        reactions = Dictionary(items.compactMap(\.member), uniquingKeysWith: { _, last in last })
+        reactions = removed ? [:] : Dictionary(items.compactMap(\.member), uniquingKeysWith: { _, last in last })
     }
 
     static func parse(_ data: Data, component: Bool = false) throws -> [Self] {

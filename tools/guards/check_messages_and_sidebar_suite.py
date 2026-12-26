@@ -142,10 +142,14 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         (".onScrollTargetVisibilityChange(", "Preserve the return point while reading a quote"),
         ("ChatBubble(", "Dollars uses the shared BBCode bubble"),
         ("ChatComposerRow(", "Dollars uses the shared chat input"),
-        ('Text("所有人可见")', "Public visibility must be explicit before sending"),
+        ('.navigationTitle("Dollars")', "Use a single native Dollars title"),
         (".safeAreaBar(edge: .bottom)", "The input belongs in the native bottom bar"),
         ("scenePhase == .active", "Poll only while in the foreground"),
         ("loginGate.run", "Gate public writes before submitting"),
+    ],
+    "Chogumi/Features/Messages/RoomSheet.swift": [
+        ("发言所有人可见", "The service choice must explain public visibility"),
+        ('Toggle("分享在线状态", isOn: $model.notes.sharePresence)', "Presence sharing is a per-account choice"),
     ],
     "Chogumi/Features/Messages/PmConversationScreen.swift": [
         ("placement: .principal", "PmConversationScreen must display tappable peer header chip in .principal"),
@@ -304,6 +308,8 @@ def _check_inbox_segmented_toolbar_stability(rel: str, code_only: str) -> list[s
 # 群聊的交互只检查实际代码，不把注释或字符串算作实现。
 ROOM_CODE = {
     "Chogumi/Features/Messages/DollarsScreen.swift": (
+        ".task(id: scenePhase == .active ? model.presenceMode : nil)", "await model.watchPresence()",
+        "RoomRevision(", "model.revise(target, replacement: nil)", "withdrawing?.id == message.id",
         "RoomPostBubble(", "RoomNavigation(", "RoomSkeleton(", "revealBinding(", "contentKey: message.id", "BBCodeMaskRevealStore(",
         ".topBarPinnedTrailing", ".visibilityPriority(.high)", ".confirmationDialog(",
         "ChogumiLongPressInterceptingTouchView", "RoomReactionUsers(",
@@ -317,7 +323,7 @@ ROOM_CODE = {
         "attachmentMenu(action: action)", "showsMicrophone: action == .record", "voice: { recordingRequest = true }",
         "canRecord: model.connected", "isSmileyPickerOpen: smileys, isSending: media.recording",
     ),
-    "Chogumi/Features/Messages/RoomBubble.swift": ("RoomReplyTile(", "RoomMessageStack", "parent?.preview"),
+    "Chogumi/Features/Messages/RoomBubble.swift": ("RoomReplyTile(", "RoomMessageStack", "parent?.preview", "if message.edited", "if online"),
     "Chogumi/Features/Messages/RoomReader.swift": (
         "DollarsTrail(", "requestedPosition.scrollTo(y:", "offset + rect.minY - shift",
         "@ObservationIgnored var requestedPosition", "viewport.bottomCorrection(after: previous)",
@@ -327,11 +333,25 @@ ROOM_CODE = {
         "model.cancelUpload(media.attachmentID)", "reader.back(", "reader.latest()", "GlassEffectContainer(spacing: 0)", "returnsToLatest(",
         "DollarsUnread(", "mention: true", ".glassEffect(.regular.interactive()", ".searchable(", ".safeAreaBar(edge: .top",
     ),
-    "Chogumi/Features/Messages/RoomActions.swift": ("ChogumiReactionPickerGridView(", "commonReactions", "DollarsReaction.wire("),
+    "Chogumi/Features/Messages/RoomActions.swift": (
+        "ChogumiReactionPickerGridView(", "commonReactions", "DollarsReaction.wire(", "model.canManage(message)",
+        "model.authorized ? edit : authorize", "model.authorized ? withdraw : authorize",
+    ),
+    "Chogumi/Features/Messages/RoomRevision.swift": (
+        "State(initialValue: message.content)", "model.revise(message, replacement: draft)", "model.parent(message.roomID)?.id",
+    ),
+    "Chogumi/Features/Messages/RoomAuthorization.swift": (
+        "RoomOAuth(", "SecureField(", "verification?.cancel()", "model.authorize(",
+    ),
+    "Chogumi/Features/Messages/RoomOAuth.swift": (
+        "bridge.makeIsolatedDataStore()", "DollarsOAuth.isOpener(", "action.sourceFrame.isMainFrame",
+        "allowsContentJavaScript = false", "in: .defaultClient", "DollarsOAuth.allows(",
+    ),
     "Chogumi/Features/Messages/RoomReactions.swift": (
         "ChogumiReactionTouchOverlay(", "ReactionUsersSheet(", ".chogumiAnchoredSheetTransition(",
     ),
     "Chogumi/Features/Messages/DollarsViewModel.swift": (
+        "row.id == message.id", "updated.applyRevision(", "owner == container.accountSession", "generation == authorizationGeneration",
         "DollarsLine.group(", "try next.stage(", "submitted()", "generation == room.editGeneration",
         "current.owner == container.accountSession", "room.activePosts.append(", "room.queue.withLock",
         "upload.task.cancel()", "!Task.isCancelled, uploadingID == attachmentID",
@@ -355,6 +375,8 @@ def check_file_content(rel: str, text: str) -> list[str]:
         if re.search(r"\.scrollTo\s*\(\s*id:\s*last\s*,\s*anchor:\s*\.bottom\s*\)", code_only):
             violations.append(f"{rel}: follow the bottom edge instead of the estimated last row")
     if rel == "Chogumi/Features/Messages/DollarsScreen.swift":
+        if re.search(r"\.navigationSubtitle\s*\(|placement\s*:\s*\.principal\b", code_only):
+            violations.append(f"{rel}: keep the single native Dollars title without a subtitle or custom title stack")
         menu = re.search(r"\b(?:func|var)\s+attachmentMenu\b[^{]*\{", code_only)
         actions = _extract_brace_block(code_only, menu.end() - 1) if menu else ""
         if not re.search(r"\bMenu\s*\{", actions) or "showPicker = true" not in actions or "model.notes.masked.toggle()" not in actions:
@@ -371,6 +393,12 @@ def check_file_content(rel: str, text: str) -> list[str]:
         if re.search(r"\.onChange\s*\(\s*of:\s*model\.(?:sent|notes\.pending)\b", code_only):
             violations.append(f"{rel}: a late receipt must never consume the next attachment")
 
+    if rel == "Chogumi/Features/Messages/RoomRevision.swift" and "model.notes.draft" in code_only:
+        violations.append(f"{rel}: editing a message must preserve the outgoing draft")
+    if rel == "Chogumi/Features/Messages/RoomOAuth.swift":
+        for token in ("event.source !== child", "event.origin !== origin", "data.type !== 'rymk_auth'", "data.state !== state"):
+            if token not in prod_code:
+                violations.append(f"{rel}: missing OAuth popup check `{token}`")
     for token, reason in REQUIRED_TOKENS_BY_FILE.get(rel, []):
         if token not in prod_code:
             violations.append(f"{rel}: missing required `{token}` ({reason})")

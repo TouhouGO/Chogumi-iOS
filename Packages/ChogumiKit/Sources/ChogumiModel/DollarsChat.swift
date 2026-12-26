@@ -86,6 +86,15 @@ public struct DollarsTrail: Sendable {
         stops.count == 1 && last != nil && stops.last?.latest == last
     }
 
+    /// 已编辑消息改用新摘要，屏内偏移和返回层次不变。撤回仍由 pop 选择同屏替补。
+    public mutating func remap(_ edits: [String: String]) {
+        stops = stops.map { stop in
+            let anchors = stop.anchors.map { Anchor(id: edits[$0.id] ?? $0.id, shift: $0.shift) }
+            let latest = stop.latest.map { edits[$0] ?? $0 }
+            return Stop(anchors: anchors, latest: latest, mention: stop.mention)
+        }
+    }
+
     public mutating func push(_ anchors: [Anchor], latest: String?, mention: Bool = false) {
         guard !anchors.isEmpty, stops.last?.anchors != anchors, !mention || stops.last?.mention != true else { return }
         let next = Stop(anchors: anchors, latest: latest, mention: mention)

@@ -22,6 +22,104 @@ private struct VoiceDownloadStub: HTTPFileDownloadTransport {
 }
 
 final class DollarsAPITests: XCTestCase {
+    func testOAuthOpensOnlyFromTheSiteAndNeverReusesState() throws {
+        let flow = DollarsOAuth()
+        XCTAssertNotEqual(flow.state, DollarsOAuth().state)
+        let url = try XCTUnwrap(flow.startURL)
+        let start = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(url.host(), "auth.ry.mk")
+        XCTAssertEqual(url.path, "/api/auth/bangumi/start")
+        XCTAssertEqual(start.queryItems?.first(where: { $0.name == "state" })?.value, flow.state)
+        XCTAssertEqual(start.queryItems?.first(where: { $0.name == "origin" })?.value, BangumiSite.webBaseURL.absoluteString)
+        XCTAssertTrue(DollarsOAuth.allows(url))
+        XCTAssertTrue(DollarsOAuth.isOpener(URL(string: "https://bgm.tv/")))
+        XCTAssertFalse(DollarsOAuth.isOpener(URL(string: "https://bgm.tv/login")))
+        for value in ["http://bgm.tv", "https://bgm.tv:443/", "https://auth.ry.mk.example.org",
+                      "https://example.org@auth.ry.mk/", "https://bgm.tv.evil.example/", "file:///test"] {
+            XCTAssertFalse(DollarsOAuth.allows(try XCTUnwrap(URL(string: value))))
+        }
+    }
+
+    func testOAuthUsesExchangeOnlyOnceAndRevisionsUseTheComponentCredential() async throws {
+        let transport = StubHTTPTransport { request, follow, index in
+            let url = try XCTUnwrap(request.url)
+            XCTAssertEqual(url.host(), "rd.ry.mk")
+            XCTAssertFalse(follow)
+            XCTAssertFalse(request.httpShouldHandleCookies)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+            let auth = request.value(forHTTPHeaderField: "Authorization")
+            let body = try request.httpBody.map { try JSONDecoder().decode([String: String].self, from: $0) }
+            let json: String
+            switch index {
+            case 0:
+                XCTAssertEqual(request.httpMethod, "POST")
+                XCTAssertEqual(url.path, "/api/v1/auth/token-login")
+                XCTAssertNil(auth)
+                XCTAssertEqual(body, ["token": "popup"])
+                json = #"{"status":true,"token":"component","user":{"id":42}}"#
+            case 1:
+                XCTAssertEqual(request.httpMethod, "GET")
+                XCTAssertEqual(url.path, "/api/v1/auth/me")
+                XCTAssertEqual(auth, "Bearer component")
+                json = #"{"status":true,"user":{"id":"42","nickname":"本人"}}"#
+            default:
+                XCTAssertEqual(request.httpMethod, index == 2 ? "PUT" : "DELETE")
+                XCTAssertEqual(url.path, "/api/v1/messages/87")
+                XCTAssertEqual(auth, "Bearer component")
+                XCTAssertEqual(body, index == 2 ? ["content": "新正文"] : nil)
+                json = #"{"status":true}"#
+            }
+            return (Data(json.utf8), StubHTTPTransport.response(url: url, status: 200))
+        }
+        let api = ReDollarsAPI(transport: transport)
+        let token = try await api.exchange("popup", viewer: 42)
+        let name = try await api.authorize(token: token, viewer: 42)
+        XCTAssertEqual(name, "本人")
+        try await api.revise(id: 87, content: " 新正文 ", token: token)
+        try await api.revise(id: 87, content: nil, token: token)
+        XCTAssertEqual(transport.recordedRequests.count, 4)
+    }
+
+    func testRejectWrongIdentityInvalidCredentialAndNegativeReceipts() async throws {
+        let payloads = [
+            #"{"status":true,"token":"wrong","user":{"id":77}}"#,
+            #"{"status":true,"token":"has space","user":{"id":42}}"#,
+            #"{"status":true,"user":{"id":42}}"#,
+            #"{"status":false}"#
+        ]
+        let transport = StubHTTPTransport { request, _, index in
+            (Data(payloads[index].utf8), StubHTTPTransport.response(url: request.url!, status: 200))
+        }
+        let api = ReDollarsAPI(transport: transport)
+        for index in 0..<6 {
+            do {
+                switch index {
+                case 0...2: _ = try await api.exchange("popup", viewer: 42)
+                case 3: try await api.revise(id: 10, content: nil, token: "ok")
+                case 4: try await api.revise(id: 0, content: nil, token: "ok")
+                default: try await api.revise(id: 10, content: "  ", token: "ok")
+                }
+                XCTFail("不应接受异常授权或写入结果")
+            } catch { XCTAssertEqual(error as? Failure, .badResponse) }
+        }
+        XCTAssertEqual(transport.recordedRequests.count, 4)
+    }
+
+    func testEditedAndDeletedRowsAreDistinct() async throws {
+        let json = """
+        [{"id":7,"uid":42,"message":"已改","timestamp":10,"edited_at":"2026-12-26"},
+         {"id":8,"uid":42,"message":"原文","timestamp":11,"edited_at":null},
+         {"id":9,"uid":42,"is_deleted":true,"timestamp":12,"edited_at":13,"reactions":[{"user_id":42,"emoji":"(bgm67)"}]}]
+        """
+        let transport = StubHTTPTransport { request, _, _ in
+            (Data(json.utf8), StubHTTPTransport.response(url: request.url!, status: 200))
+        }
+        let rows = try await ReDollarsAPI(transport: transport).messages(after: nil, before: nil)
+        XCTAssertEqual(rows.map(\.edited), [true, false, false])
+        XCTAssertTrue(rows[2].removed)
+        XCTAssertTrue(rows[2].reactions.isEmpty)
+    }
+
     func testSiteAndComponentKeepOneQuotedMessageAndOneLayerOfEntities() async throws {
         let site = #"[{"id":"msg_0012-3","uid":42,"timestamp":99,"msg":"[quote=4][/quote]a&amp;b&nbsp;&amp;lt;"}]"#
         let component = #"[{"db_id":87,"bangumi_id":"00123","uid":"42","timestamp":"99","message":"[quote=4][/quote]a&b &lt;","reactions":[{"user_id":"7","emoji":"(bgm67)","nickname":"小七","avatar":"/user/l/7.jpg"},{"user_id":1}]}]"#

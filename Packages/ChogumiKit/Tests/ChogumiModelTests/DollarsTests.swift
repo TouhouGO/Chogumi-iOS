@@ -2,6 +2,116 @@ import ChogumiModel
 import XCTest
 
 final class DollarsTests: XCTestCase {
+    func testEditMatchingAnotherMessageInTheSameSecondKeepsBothTargetsDistinct() throws {
+        let first = message("甲", at: 100, roomID: 7)
+        let second = message("乙", at: 100, roomID: 8)
+        let edited = try XCTUnwrap(first.revision("乙", viewer: 42))
+        let batch = [message("甲", at: 100), message("乙", at: 100)]
+        let known = DollarsHistory().merging([first, second]).merging([edited]).merging(batch)
+        let fresh = DollarsHistory().merging([edited, second]).merging(batch)
+        for history in [known, fresh] {
+            XCTAssertEqual(history.messages.count, 2)
+            XCTAssertEqual(Set(history.messages.map(\.id)).count, 2)
+            XCTAssertEqual(history.resolve(7), edited)
+            XCTAssertEqual(history.resolve(8), second)
+        }
+    }
+
+    func testRestoringOriginalTextKeepsUnrelatedSiteMessageInTheSameSecond() throws {
+        let first = message("甲", at: 100, roomID: 7)
+        let other = message("乙", at: 100)
+        let edited = try XCTUnwrap(first.revision("修改", viewer: 42))
+        let restored = try XCTUnwrap(edited.revision(first.body, viewer: 42))
+        let history = DollarsHistory().merging([first, other]).merging([edited]).merging([restored])
+        XCTAssertEqual(history.merging([message("甲", at: 100), other]).messages, [restored, other])
+        let removed = try XCTUnwrap(restored.revision(nil, viewer: 42))
+        XCTAssertEqual(history.merging([removed]).merging([message("甲", at: 100), other]).messages, [removed, other])
+    }
+
+    func testFirstSnapshotAlreadyEditedCannotTeachUsTheOriginalText() throws {
+        let site = message("原文", at: 100)
+        let other = message("另一条", at: 100, roomID: 8)
+        let first = try XCTUnwrap(message("原文", at: 100, roomID: 7).revision("修改", viewer: 42))
+        let history = DollarsHistory().merging([first, other]).merging([site])
+        for content: String? in ["再改", nil] {
+            let updated = try XCTUnwrap(first.revision(content, viewer: 42))
+            let next = history.merging([updated]).merging([site])
+            XCTAssertEqual(next.messages, [updated, other])
+            XCTAssertEqual(next.resolve(7), content == nil ? nil : updated)
+        }
+    }
+
+    func testRevisionRequiresOwnLiveRecordAndKeepsQuoteDraftAndReadingPosition() throws {
+        let old = message("[quote=12][/quote]旧", at: 99, roomID: 15)
+        XCTAssertNil(old.revision("", viewer: 42))
+        XCTAssertNil(old.revision(" 旧 ", viewer: 42))
+        XCTAssertNil(old.revision(nil, viewer: 7))
+        XCTAssertNil(message("原站", at: 99).revision(nil, viewer: 42))
+        XCTAssertNil(message("其他人", at: 99, mine: false, roomID: 15).revision("嗯", viewer: 7))
+        let new = try XCTUnwrap(old.revision(" 新\n", viewer: 42))
+        XCTAssertEqual(new.body, "[quote=12][/quote]新")
+        XCTAssertTrue(new.edited)
+        XCTAssertEqual(new.replyTo, 12)
+        var notes = DollarsNotes()
+        notes.draft = "另一条消息"
+        notes.saved = [old.id]
+        notes.read = old.id
+        notes.anchor = old.id
+        notes.reply = old.roomID
+        notes.applyRevision(from: old, to: new)
+        XCTAssertEqual(notes.saved, [new.id])
+        XCTAssertEqual(notes.read, new.id)
+        XCTAssertEqual(notes.anchor, new.id)
+        XCTAssertEqual(notes.reply, old.roomID)
+        let gone = try XCTUnwrap(new.revision(nil, viewer: 42))
+        XCTAssertNil(gone.revision("重发", viewer: 42))
+        XCTAssertFalse(gone.edited)
+        XCTAssertEqual(gone.body, "")
+        notes.applyRevision(from: new, to: gone)
+        XCTAssertNil(notes.read)
+        XCTAssertNil(notes.anchor)
+        XCTAssertNil(notes.reply)
+        XCTAssertTrue(notes.saved.isEmpty)
+        XCTAssertEqual(notes.draft, "另一条消息")
+        notes.reply = old.roomID
+        notes.applyRevision(from: nil, to: gone)
+        XCTAssertNil(notes.reply)
+        XCTAssertEqual(notes.draft, "另一条消息")
+    }
+
+    func testPresenceIsExplicitAndClearedOnDisconnect() throws {
+        let decoder = JSONDecoder()
+        var notes = try decoder.decode(DollarsNotes.self, from: Data(#"{"enhanced":true}"#.utf8))
+        XCTAssertFalse(notes.sharePresence)
+        notes.sharePresence = true
+        XCTAssertTrue(try decoder.decode(DollarsNotes.self, from: JSONEncoder().encode(notes)).sharePresence)
+        notes.enhanced = false
+        notes.enhanced = true
+        XCTAssertFalse(notes.sharePresence)
+        XCTAssertFalse(try decoder.decode(DollarsNotes.self, from: Data(#"{"enhanced":false,"sharePresence":true}"#.utf8)).sharePresence)
+    }
+
+    func testEditingThenDeletingHidesOriginalWithoutHidingAnotherPost() {
+        let site = message("原文", at: 100)
+        let sameSecond = message("另一条", at: 100)
+        let first = message("原文", at: 100, roomID: 7)
+        let edited = message("修改", at: 100, roomID: 7)
+        let gone = message("", at: 100, roomID: 7, removed: true)
+        let history = DollarsHistory().merging([first, sameSecond]).merging([edited])
+        XCTAssertEqual(history.merging([site, sameSecond]).messages, [edited, sameSecond])
+        XCTAssertEqual(history.merging([gone]).merging([site, sameSecond]).messages, [gone, sameSecond])
+    }
+
+    func testDroppedOldestMessageReopensPagingButAnOverlapDoesNot() {
+        let batch = (1...500).map { message("消息", at: Int64($0), roomID: Int64($0)) }
+        var history = DollarsHistory().merging(batch)
+        history.oldestReached = true
+        XCTAssertTrue(history.merging([batch[0]]).oldestReached)
+        let moved = history.merging([message("下一条", at: 501, roomID: 501)])
+        XCTAssertFalse(moved.oldestReached)
+        XCTAssertEqual(moved.merging([batch[0]], older: true).messages.first, batch[0])
+    }
+
     func testDeletionSuppressesAnUnmappedSiteCopyAndReplay() {
         let site = message("已删除", at: 100)
         let other = message("已删除", at: 100, mine: false)
