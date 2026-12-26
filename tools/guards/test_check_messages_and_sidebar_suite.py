@@ -77,7 +77,6 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
             ("DollarsScreen", "history == nil || draggingSkeleton"),
             ("DollarsScreen", "reader.forget(line.id)"),
             ("DollarsScreen", ".onChange(of: reader.latestRevision)"),
-            ("DollarsScreen", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)"),
             ("DollarsScreen", "RoomReplyTile("),
             ("DollarsScreen", "GlassEffectContainer("),
             ("DollarsScreen", "reader.follow("),
@@ -215,13 +214,28 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
             errors = check_file_content("Chogumi/Features/Messages/DollarsScreen.swift", text)
             self.assertEqual(any("late receipt" in error for error in errors), expected)
 
-    def test_dollars_stream_requires_soft_top_edge(self) -> None:
-        path = "Chogumi/Features/Messages/DollarsScreen.swift"
+    def test_chat_streams_require_soft_top_edge_without_bar_override(self) -> None:
         soft = ".scrollEdgeEffectStyle(.soft, for: .top)"
-        for edge in ("", ".scrollEdgeEffectStyle(.hard, for: .top)", ".scrollEdgeEffectStyle(.soft, for: .bottom)", "// " + soft, soft):
-            with self.subTest(edge=edge):
-                errors = check_file_content(path, "ScrollView { messages }\n" + edge)
-                self.assertEqual(any(soft in error for error in errors), edge != soft)
+        canvas = ".toolbarBackground(ChogumiColors.canvas, for: .navigationBar)"
+        visible = ".toolbarBackgroundVisibility(.visible, for: .navigationBar)"
+        for screen, method in (("DollarsScreen", "stream"), ("PmConversationScreen", "messageStreamView")):
+            path = f"Chogumi/Features/Messages/{screen}.swift"
+            for edge in ("", ".scrollEdgeEffectStyle(.hard, for: .top)", ".scrollEdgeEffectStyle(.soft, for: .bottom)",
+                         "// " + soft, f'let example = "{soft}"', soft):
+                with self.subTest(screen=screen, edge=edge):
+                    source = f"func {method}() -> some View {{ ScrollView {{ messages }}\n{edge}\n}}\nvar skeleton: some View {{ view{soft} }}"
+                    self.assertEqual(any(soft in error for error in check_file_content(path, source)), edge != soft)
+            for modifier, invalid in (
+                (canvas, True), (visible, True), (canvas + "\n" + visible, True),
+                (".toolbarBackground(.visible, for: .navigationBar)", True),
+                (".toolbarBackground(Color.white.opacity(1),\n for: .navigationBar)", True),
+                ("// " + visible, False), (f'let example = "{canvas}"', False),
+                (".toolbarBackground(.visible, for: .bottomBar)", False), ("", False),
+            ):
+                with self.subTest(screen=screen, modifier=modifier):
+                    source = f"func {method}() -> some View {{ ScrollView {{ messages }}{soft} }}\n{modifier}"
+                    errors = check_file_content(path, source)
+                    self.assertEqual(any("navigation bar background" in error for error in errors), invalid)
 
     def test_dollars_requires_profile_long_press_and_settings(self) -> None:
         screen = "Chogumi/Features/Messages/DollarsScreen.swift"

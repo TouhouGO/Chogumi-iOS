@@ -48,8 +48,6 @@ struct DollarsScreen: View {
             .chogumiCanvasBackground()
             .navigationTitle("Dollars")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(ChogumiColors.canvas, for: .navigationBar)
-            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
             .toolbar {
                 if #available(iOS 27, *) {
                     ToolbarItem(placement: .topBarTrailing) { searchButton }

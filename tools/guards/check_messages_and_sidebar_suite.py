@@ -11,6 +11,7 @@ from tools.guards.sources import (
     format_violations,
     mask_swift,
     strip_debug_blocks,
+    swift_call_arguments,
 )
 
 REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
@@ -132,7 +133,6 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
     "Chogumi/Features/Messages/DollarsScreen.swift": [
         ("navigation.onOpenUser(message.userKey)", "Open the author profile by UID"),
         (".defaultScrollAnchor(atBottom ? .bottom : nil, for: .sizeChanges)", "Follow keyboard resizing only at the end of the chat"),
-        (".scrollEdgeEffectStyle(.soft, for: .top)", "Dollars messages must fade under the navigation bar"),
         ("ChogumiScrollSafeLongPressPolicy.shouldSuppressTapAfterLongPress(", "A long press must not also open the profile"),
         (".chogumiScrollSafeLongPress(", "Use the shared scroll-safe long press for mentions"),
         ("insertMention: { mention(message) }", "Long press inserts a mention"),
@@ -315,7 +315,7 @@ ROOM_CODE = {
         "ChogumiLongPressInterceptingTouchView", "RoomReactionUsers(",
         "ForEach(model.lines)", "RoomReplyTile(", "GlassEffectContainer(", "reader.follow(",
         "case .pending, .ready:", ".onChange(of: reader.latestRevision)", "reader.phaseChanged(phase)",
-        "reader.forget(line.id)", ".chogumiHorizontalPanGesture", "history == nil || draggingSkeleton", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)",
+        "reader.forget(line.id)", ".chogumiHorizontalPanGesture", "history == nil || draggingSkeleton",
         "if line.ends", "reader.moved(to: viewport, loading: loading)", "reader.requestedPosition.scrollTo(id: last, anchor: .bottom)",
         ".frame(in: .named(", "media.consume(", "RoomActions(", ".scrollPosition($position)",
         "@State private var position = ScrollPosition(", ".onChange(of: reader.scrollRevision)",
@@ -361,10 +361,33 @@ ROOM_CODE = {
 }
 
 
+CHAT_STREAMS = {
+    "Chogumi/Features/Messages/DollarsScreen.swift": "stream",
+    "Chogumi/Features/Messages/PmConversationScreen.swift": "messageStreamView",
+}
+
+
+def _check_chat_top_edge(rel: str, code: str) -> list[str]:
+    # 只检查消息流，不能让加载占位页的软边替真实消息通过检查。
+    stream = re.search(r"\bfunc\s+" + CHAT_STREAMS[rel] + r"\s*\([^{]*\{", code)
+    body = _extract_brace_block(code, stream.end() - 1) if stream else ""
+    errors = []
+    if not re.search(r"\.scrollEdgeEffectStyle\s*\(\s*\.soft\s*,\s*for\s*:\s*\.top\s*\)", body):
+        errors.append(f"{rel}: message stream requires .scrollEdgeEffectStyle(.soft, for: .top)")
+    for call in re.finditer(r"\.toolbarBackground(?:Visibility)?\s*\(", code):
+        args = swift_call_arguments(code, call.end() - 1)
+        if re.search(r"\bfor\s*:.*?\.navigationBar\b", args, re.S):
+            errors.append(f"{rel}: remove {call.group()[:-1].strip()} and leave the navigation bar background to the system")
+    return errors
+
+
 def check_file_content(rel: str, text: str) -> list[str]:
     violations: list[str] = []
     prod_code = mask_swift(strip_debug_blocks(text), keep_strings=True)
     code_only = mask_swift(strip_debug_blocks(text), keep_strings=False)
+
+    if rel in CHAT_STREAMS:
+        violations.extend(_check_chat_top_edge(rel, code_only))
 
     for token in ROOM_CODE.get(rel, ()):
         if token not in code_only:
