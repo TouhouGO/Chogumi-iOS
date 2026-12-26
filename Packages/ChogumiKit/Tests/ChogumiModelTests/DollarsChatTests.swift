@@ -53,9 +53,13 @@ final class DollarsChatTests: XCTestCase {
     func testEditMigratesNestedReturnAnchorsAndLastMessage() {
         var trail = DollarsTrail()
         trail.push([.init(id: "原始", shift: 20)], latest: "末条")
-        trail.push([.init(id: "原始", shift: 45)], latest: nil)
+        trail.push([.init(id: "原始", shift: 45, height: 110)], latest: nil)
         trail.remap(["原始": "修改", "末条": "新末条"])
-        XCTAssertEqual(trail.pop(available: ["修改"], latest: "新末条"), .anchor(.init(id: "修改", shift: 45)))
+        let expected = DollarsTrail.Anchor(id: "修改", shift: 45, height: 110)
+        XCTAssertEqual(trail.pop(available: ["修改"], latest: "新末条"), .anchor(expected))
+        XCTAssertEqual(expected.alignment(in: 200), 0.5)
+        XCTAssertEqual(expected.alignment(in: 110), 0)
+        XCTAssertEqual(expected.alignment(in: 130), 1)
         XCTAssertTrue(trail.returnsToLatest("新末条"))
     }
 

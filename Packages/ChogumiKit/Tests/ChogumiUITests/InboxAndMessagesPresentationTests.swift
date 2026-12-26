@@ -328,6 +328,20 @@ struct InboxAndMessagesPresentationTests {
     }
 
     @Test
+    func dollarsFirstDragCarriesOnlyTheScrolledDistanceAcrossLoading() {
+        let placeholder = DollarsViewport(top: 180, height: 740, contentHeight: 1100)
+        let rows = DollarsViewport(top: 0, height: 740, contentHeight: 2165)
+        #expect(placeholder.distanceFromBottom == 180)
+        #expect(rows.offsetFromBottom(placeholder.distanceFromBottom) == 1245)
+        let bounce = DollarsViewport(top: 392, height: 740, contentHeight: 1100)
+        #expect(bounce.distanceFromBottom == 0)
+        #expect(rows.offsetFromBottom(bounce.distanceFromBottom) == rows.bottom)
+        let short = DollarsViewport(top: 0, height: 740, contentHeight: 600)
+        #expect(short.offsetFromBottom(placeholder.distanceFromBottom) == 0)
+        #expect(DollarsViewport(top: -28, height: 740, contentHeight: 1100).distanceFromBottom == 360)
+    }
+
+    @Test
     func dollarsAttachmentCollapseAndOffsetWritebackDoNotTriggerMoreScrollRequests() {
         let preview = DollarsViewport(top: 2523, height: 438, contentHeight: 2961)
         let pending = DollarsViewport(top: 2545, height: 502, contentHeight: 3047)

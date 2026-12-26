@@ -72,6 +72,13 @@ public struct DollarsViewport: Equatable, Sendable {
 
     public var nearBottom: Bool { bottom == 0 || bottom - top < ChogumiSpacing.sm }
 
+    /// 首屏到达时只继承用户向上翻过的距离，不继承占位内容的回弹或估高。
+    public var distanceFromBottom: CGFloat { nearBottom ? 0 : bottom - max(0, top) }
+
+    public func offsetFromBottom(_ distance: CGFloat) -> CGFloat {
+        min(bottom, max(0, bottom - distance))
+    }
+
     /// 只校正内容边界变化后留下的空隙或遮挡。单独的系统位置回写不能再触发定位。
     public func bottomCorrection(after previous: Self) -> CGFloat? {
         guard height > 0, bottom > 0, abs(bottom - previous.bottom) > 0.5,

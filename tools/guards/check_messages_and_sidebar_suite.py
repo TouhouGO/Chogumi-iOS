@@ -314,9 +314,9 @@ ROOM_CODE = {
         ".topBarPinnedTrailing", ".visibilityPriority(.high)", ".confirmationDialog(",
         "ChogumiLongPressInterceptingTouchView", "RoomReactionUsers(",
         "ForEach(model.lines)", "RoomReplyTile(", "GlassEffectContainer(", "reader.follow(",
-        "let generation = reader.bottomGeneration", ".id(generation)", ".onChange(of: reader.bottomGeneration)",
-        "generation == reader.bottomGeneration { reader.forget(", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)",
-        "if line.ends", "reader.moved(to: viewport)", "reader.requestedPosition.scrollTo(id: last, anchor: .bottom)",
+        "case .pending, .ready:", ".onChange(of: reader.latestRevision)", "reader.phaseChanged(phase)",
+        "reader.forget(line.id)", ".chogumiHorizontalPanGesture", "history == nil || draggingSkeleton", ".toolbarBackgroundVisibility(.visible, for: .navigationBar)",
+        "if line.ends", "reader.moved(to: viewport, loading: loading)", "reader.requestedPosition.scrollTo(id: last, anchor: .bottom)",
         ".frame(in: .named(", "media.consume(", "RoomActions(", ".scrollPosition($position)",
         "@State private var position = ScrollPosition(", ".onChange(of: reader.scrollRevision)",
         "position = reader.requestedPosition", ".photosPicker(", "model.notes.masked.toggle()",
@@ -325,9 +325,10 @@ ROOM_CODE = {
     ),
     "Chogumi/Features/Messages/RoomBubble.swift": ("RoomReplyTile(", "RoomMessageStack", "parent?.preview", "if message.edited", "if online"),
     "Chogumi/Features/Messages/RoomReader.swift": (
-        "DollarsTrail(", "requestedPosition.scrollTo(y:", "offset + rect.minY - shift",
+        "DollarsTrail(", "requestedPosition.scrollTo(y: y)", "offset + rect.minY - shift",
         "@ObservationIgnored var requestedPosition", "viewport.bottomCorrection(after: previous)",
-        "guard atBottom, trail.depth == 0", "!pendingLayout, !animating, !tracking", "trail.pop(", "trail.push(",
+        "guard atBottom, trail.depth == 0", "!pendingLayout, !animating, !tracking, !navigating", "trail.pop(", "trail.push(",
+        "phase == .tracking || phase == .interacting", "revision == scrollRevision", "requestedPosition.scrollTo(y: viewport.bottom)",
     ),
     "Chogumi/Features/Messages/RoomSheet.swift": (
         "model.cancelUpload(media.attachmentID)", "reader.back(", "reader.latest()", "GlassEffectContainer(spacing: 0)", "returnsToLatest(",
@@ -371,6 +372,10 @@ def check_file_content(rel: str, text: str) -> list[str]:
     if rel in ("Chogumi/Features/Messages/DollarsScreen.swift", "Chogumi/Features/Messages/RoomReader.swift"):
         if re.search(r"\.scrollPosition\s*\(\s*\$reader\s*\.|\.scrollTo\s*\(\s*edge:\s*\.bottom\b", code_only):
             violations.append(f"{rel}: avoid scroll feedback from shared bindings or forced edge jumps")
+    if rel.endswith("/RoomBubble.swift"):
+        skeleton = code_only.partition("struct RoomSkeleton:")[2]
+        if re.search(r"\bScrollView\s*[{(]|\.scrollDisabled\s*\(", skeleton):
+            violations.append(f"{rel}: loading bubbles must share the interactive room scroll view")
     if rel == "Chogumi/Features/Messages/RoomReader.swift":
         if re.search(r"\.scrollTo\s*\(\s*id:\s*last\s*,\s*anchor:\s*\.bottom\s*\)", code_only):
             violations.append(f"{rel}: follow the bottom edge instead of the estimated last row")
@@ -388,6 +393,12 @@ def check_file_content(rel: str, text: str) -> list[str]:
         if not re.search(r"\.overlay\s*\(\s*alignment:\s*\.bottom\s*\)\s*\{\s*RoomNavigation\s*\(", code_only):
             violations.append(f"{rel}: reading controls belong in a bottom overlay above the message stream")
         composer = code_only.partition("private var composer:")[2]
+        if re.search(r"\.background\s*\(\s*ChogumiColors\.canvas\b", composer):
+            violations.append(f"{rel}: keep the composer backdrop transparent")
+        if re.search(r"\.id\s*\(\s*(?:generation|reader\.bottomGeneration)\s*\)", code_only):
+            violations.append(f"{rel}: preserve the chat scroll view during navigation")
+        if not re.search(r"withAnimation\s*\([^{}]*\)\s*\{\s*position\s*=\s*reader\.requestedPosition", code_only):
+            violations.append(f"{rel}: animate the local scroll position write for navigation")
         if re.search(r"\bRoomNavigation\s*\(", composer):
             violations.append(f"{rel}: reading controls must not increase composer height")
         if re.search(r"\.onChange\s*\(\s*of:\s*model\.(?:sent|notes\.pending)\b", code_only):

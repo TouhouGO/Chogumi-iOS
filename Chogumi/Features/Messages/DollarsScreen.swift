@@ -28,6 +28,7 @@ struct DollarsScreen: View {
     @State private var retry = 0
     @State private var smileys = false
     @State private var reader = RoomReader()
+    @State private var draggingSkeleton = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var recordingRequest = false
     @FocusState private var focused: Bool
@@ -168,8 +169,6 @@ struct DollarsScreen: View {
 
     @ViewBuilder private var room: some View {
         switch model.history {
-        case .pending:
-            RoomSkeleton(navigation: navigation, readingTextSize: container.preferences?.readingTextSize ?? .standard)
         case .failed(.rejected(.webLoginRequired)):
             WebSessionRecoveryStage(container: container) {
                 navigation.openExternal(BgmWeb.dollarsURL, fallback: openURL)
@@ -178,9 +177,10 @@ struct DollarsScreen: View {
             PageStateScrollStage(canvasColor: ChogumiColors.canvas) {
                 PageStatusView(state: resolvePageFailure(from: error) as PageState<Never>, onPrimaryAction: { retry += 1 })
             }
-        case .ready(let history, _):
+        case .pending, .ready:
+            let history = model.history.valueOrNil
             let rows = model.rows
-            if rows.isEmpty && model.notes.outbox.isEmpty {
+            if history != nil && rows.isEmpty && model.notes.outbox.isEmpty {
                 PageStatusView(state: PageState<Never>.empty(PageStateCopy(title: "还没有发言", message: "在下方输入第一条公开消息。")))
             } else {
                 stream(rows, history: history)
@@ -188,41 +188,17 @@ struct DollarsScreen: View {
         }
     }
 
-    private func stream(_ rows: [DollarsMessage], history: DollarsHistory) -> some View {
+    private func stream(_ rows: [DollarsMessage], history: DollarsHistory?) -> some View {
         let atBottom = reader.atBottom
-        let generation = reader.bottomGeneration
+        let loading = history == nil || draggingSkeleton
         return GeometryReader { geometry in
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    if model.connected && !history.oldestReached && history.messages.count < DollarsHistory.maximumLoaded {
-                        Button("加载更早的消息") { model.refreshNow(older: true) }.disabled(model.busy)
-                    }
-                    ForEach(model.lines) { line in
-                        VStack(spacing: ChogumiSpacing.xs) {
-                            if line.newDay { dayLabel(line.message.timestamp) }
-                            if model.firstUnread == line.id {
-                                Text("以下是新消息").font(ChogumiTypography.meta).foregroundStyle(ChogumiColors.accent)
-                            }
-                            row(line, width: geometry.size.width)
-                        }
-                        .padding(.top, line.starts ? ChogumiSpacing.sm : ChogumiSpacing.xxs)
-                        .background(reader.flash == line.id ? ChogumiColors.accent.opacity(0.16) : .clear)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("roomViewport")) } action: { rect in
-                            if generation == reader.bottomGeneration { reader.measured(line.id, rect) }
-                        }
-                        .onDisappear {
-                            // 回到最新时同一行可能先在新列表量完，再从旧列表消失。
-                            if generation == reader.bottomGeneration { reader.forget(line.id) }
-                        }
-                        .id(line.id)
-                    }
-                    ForEach(model.notes.outbox) { post in
-                        RoomPostBubble(post: post, width: geometry.size.width, model: model, navigation: navigation, jump: jump)
-                            .id(post.id.uuidString)
-                    }
+                if let history, !loading {
+                    messages(history, width: geometry.size.width)
+                } else {
+                    RoomSkeleton(width: geometry.size.width, navigation: navigation,
+                                 readingTextSize: container.preferences?.readingTextSize ?? .standard)
                 }
-                .scrollTargetLayout()
-                .padding(.bottom, ChogumiSpacing.xxs)
             }
             .coordinateSpace(name: "roomViewport")
             .modifier(RoomScrollPosition(reader: reader))
@@ -233,24 +209,21 @@ struct DollarsScreen: View {
             .scrollEdgeEffectStyle(.soft, for: .bottom)
             .scrollDismissesKeyboard(.interactively)
             .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) { ids in
-                if generation == reader.bottomGeneration { reader.visible = ids }
+                reader.visible = ids
             }
             .onScrollPhaseChange { _, phase in
-                guard generation == reader.bottomGeneration else { return }
-                reader.animating = phase == .animating
-                if phase == .interacting { reader.tracking = true }
-                if reader.restored && phase == .idle {
-                    reader.tracking = false
-                    rememberReading()
-                }
+                reader.phaseChanged(phase)
+                // 拖动中把短占位内容换成长记录会把用户带到最早一屏。
+                if loading && (phase == .tracking || phase == .interacting) { draggingSkeleton = true }
+                if draggingSkeleton && phase == .idle { draggingSkeleton = false }
+                if reader.restored && phase == .idle { rememberReading() }
             }
             .onScrollGeometryChange(for: DollarsViewport.self) { scroll in
                 DollarsViewport(top: scroll.contentOffset.y + scroll.contentInsets.top,
                                 height: scroll.containerSize.height, contentHeight: scroll.contentSize.height)
             } action: { _, viewport in
-                guard generation == reader.bottomGeneration else { return }
-                reader.moved(to: viewport)
-                guard reader.tracking else { return }
+                reader.moved(to: viewport, loading: loading)
+                guard reader.tracking, !loading else { return }
                 let near = viewport.nearBottom
                 if reader.atBottom != near {
                     reader.atBottom = near
@@ -260,30 +233,24 @@ struct DollarsScreen: View {
                     }
                 }
             }
-            .onAppear {
-                guard !reader.restored else { return }
-                reader.restored = true
-                if let position = DollarsHistory.resume(in: rows, anchor: model.notes.anchor, read: model.notes.read) {
-                    reader.atBottom = false
-                    reader.requestedPosition.scrollTo(id: position, anchor: .bottom)
-                } else {
-                    model.notes.read = rows.last?.id
-                }
+            .onChange(of: loading, initial: true) { _, pending in
+                guard !pending, !reader.restored else { return }
+                let resume = DollarsHistory.resume(in: rows, anchor: model.notes.anchor, read: model.notes.read)
+                reader.restore(resume)
+                if reader.atBottom && !reader.tracking { model.notes.read = rows.last?.id }
             }
-            .onChange(of: model.lastID) { _, last in
-                if reader.atBottom, let last {
-                    reader.requestedPosition.scrollTo(id: last, anchor: .bottom)
-                    model.notes.read = rows.last?.id
-                }
+            .onChange(of: model.lastID) { previous, last in
+                guard previous != nil, let last, reader.followsNewMessages else { return }
+                reader.requestedPosition.scrollTo(id: last, anchor: .bottom)
+                model.notes.read = rows.last?.id
             }
-            .onChange(of: rows.last?.id) { _, last in
-                if reader.atBottom { model.notes.read = last }
+            .onChange(of: rows.last?.id) { previous, last in
+                if previous != nil && reader.followsNewMessages { model.notes.read = last }
             }
             .overlay(alignment: .bottom) {
                 RoomNavigation(model: model, reader: reader)
             }
-            .id(generation)
-            .onChange(of: reader.bottomGeneration) {
+            .onChange(of: reader.latestRevision) {
                 model.notes.read = rows.last?.id
                 model.notes.anchor = nil
             }
@@ -295,6 +262,36 @@ struct DollarsScreen: View {
                 } catch { return }
             }
         }
+    }
+
+    private func messages(_ history: DollarsHistory, width: CGFloat) -> some View {
+        LazyVStack(spacing: 0) {
+            if model.connected && !history.oldestReached && history.messages.count < DollarsHistory.maximumLoaded {
+                Button("加载更早的消息") { model.refreshNow(older: true) }.disabled(model.busy)
+            }
+            ForEach(model.lines) { line in
+                VStack(spacing: ChogumiSpacing.xs) {
+                    if line.newDay { dayLabel(line.message.timestamp) }
+                    if model.firstUnread == line.id {
+                        Text("以下是新消息").font(ChogumiTypography.meta).foregroundStyle(ChogumiColors.accent)
+                    }
+                    row(line, width: width)
+                }
+                .padding(.top, line.starts ? ChogumiSpacing.sm : ChogumiSpacing.xxs)
+                .background(reader.flash == line.id ? ChogumiColors.accent.opacity(0.16) : .clear)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("roomViewport")) } action: { rect in
+                    reader.measured(line.id, rect)
+                }
+                .onDisappear { reader.forget(line.id) }
+                .id(line.id)
+            }
+            ForEach(model.notes.outbox) { post in
+                RoomPostBubble(post: post, width: width, model: model, navigation: navigation, jump: jump)
+                    .id(post.id.uuidString)
+            }
+        }
+        .scrollTargetLayout()
+        .padding(.bottom, ChogumiSpacing.xxs)
     }
 
     private var motion: Animation? { ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion) }
@@ -326,7 +323,7 @@ struct DollarsScreen: View {
 
     private func follow(_ message: DollarsMessage, from source: String?) {
         guard model.rows.contains(where: { $0.id == message.id }) else { return }
-        withAnimation(motion) { reader.follow(message, from: source, last: model.lastID) }
+        reader.follow(message, from: source, last: model.lastID)
     }
 
     private func reply(_ message: DollarsMessage) {
@@ -508,7 +505,6 @@ struct DollarsScreen: View {
             .padding(.horizontal, ChogumiSpacing.sm).padding(.vertical, ChogumiSpacing.xs)
             ChatSmileys(text: $model.notes.draft, isSmileyPickerOpen: smileys, isSending: media.recording)
         }
-        .background(ChogumiColors.canvas.ignoresSafeArea(edges: .bottom))
     }
 
     private func send() {
@@ -525,12 +521,23 @@ struct DollarsScreen: View {
 private struct RoomScrollPosition: ViewModifier {
     let reader: RoomReader
     @State private var position = ScrollPosition(idType: String.self)
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         content
             .scrollPosition($position)
-            .onChange(of: reader.scrollRevision) {
-                position = reader.requestedPosition
+            .onChange(of: reader.scrollRevision) { _, revision in
+                guard !reader.tracking else { return }
+                if reader.navigating {
+                    let motion = ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion)
+                    withAnimation(motion, completionCriteria: .removed) {
+                        position = reader.requestedPosition
+                    } completion: {
+                        reader.finished(revision)
+                    }
+                } else {
+                    position = reader.requestedPosition
+                }
             }
     }
 }
@@ -538,7 +545,7 @@ private struct RoomScrollPosition: ViewModifier {
 private struct RoomSwipe: ViewModifier {
     let enabled: Bool
     let reply: () -> Void
-    @GestureState private var offset: CGFloat = 0
+    @State private var offset: CGFloat = 0
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let distance = ChogumiSpacing.xxl + ChogumiSpacing.lg
@@ -555,17 +562,12 @@ private struct RoomSwipe: ViewModifier {
                         .opacity(min(1, offset / distance))
                         .accessibilityHidden(true)
                 }
-                .simultaneousGesture(DragGesture(minimumDistance: ChogumiSpacing.lg)
-                    .updating($offset) { value, shift, _ in
-                        if value.translation.width > abs(value.translation.height) * 1.6 {
-                            shift = min(value.translation.width, distance * 1.32)
-                        }
-                    }
-                    .onEnded { value in
-                        if value.translation.width >= distance && value.translation.width > abs(value.translation.height) * 1.6 {
-                            reply()
-                        }
-                    })
+                .chogumiHorizontalPanGesture(onChanged: { translation in
+                    offset = min(max(0, translation), distance * 1.32)
+                }, onEnded: { translation, _, cancelled in
+                    offset = 0
+                    if !cancelled && translation >= distance { reply() }
+                })
                 .sensoryFeedback(.selection, trigger: offset >= distance) { _, ready in ready }
                 .accessibilityAction(named: Text("回复"), reply)
         } else { content }

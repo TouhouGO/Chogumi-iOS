@@ -230,9 +230,7 @@ struct RoomStatus: View {
 struct RoomNavigation: View {
     let model: DollarsViewModel
     let reader: RoomReader
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    private var motion: Animation? { ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion) }
     private var side: CGFloat { ChogumiControlMetrics.circularIconSide }
 
     var body: some View {
@@ -248,7 +246,7 @@ struct RoomNavigation: View {
                     if !reader.atBottom, let next = unread.mentions.first {
                         let count = unread.mentions.count
                         action("at", count: count, label: "下一条提及，还有 \(count) 条") {
-                            withAnimation(motion) { reader.follow(next, last: last, mention: true) }
+                            reader.follow(next, last: last, mention: true)
                         }
                     }
                     Spacer(minLength: 0)
@@ -295,7 +293,7 @@ struct RoomNavigation: View {
         let depth = reader.trail.depth
         let source = rows.first { $0.id == reader.trail.source }?.preview ?? ""
         return Button {
-            withAnimation(motion) { reader.back(rows, last: last) }
+            reader.back(rows, last: last)
         } label: {
             HStack(spacing: ChogumiSpacing.xs) {
                 ViewThatFits(in: .horizontal) {

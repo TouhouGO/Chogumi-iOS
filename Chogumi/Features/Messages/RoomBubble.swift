@@ -270,46 +270,42 @@ struct RoomPostBubble: View {
 
 /// 加载时用真实气泡、字阶和组尾头像预留版面，读屏只报告一次加载状态。
 struct RoomSkeleton: View {
+    let width: CGFloat
     let navigation: MessagesNavigationActions
     let readingTextSize: ReadingTextSize
 
     var body: some View {
-        GeometryReader { geometry in
-            ScrollView {
-                VStack(spacing: ChogumiSpacing.sm) {
-                    ForEach(0..<12) { index in
-                        let mine = index.isMultiple(of: 3)
-                        let starts = index % 3 != 2
-                        let ends = index % 3 != 1
-                        HStack(alignment: .bottom, spacing: ChogumiSpacing.xs) {
-                            if !mine {
-                                Circle().fill(ChogumiColors.skeletonFill)
-                                    .frame(width: InboxLayoutMetrics.pmBubbleAvatarSize, height: InboxLayoutMetrics.pmBubbleAvatarSize)
-                                    .opacity(ends ? 1 : 0)
-                            }
-                            ChatBubble(
-                                source: "", contentKey: nil, mine: mine, startsRun: starts, endsRun: ends,
-                                maxBubbleWidth: PmBubbleMaxWidthLayout.resolvedMaxBubbleWidth(containerWidth: geometry.size.width, mine: mine),
-                                readingTextSize: readingTextSize, navigation: navigation, grouped: true
-                            ) { _ in
-                                RoomMessageStack {
-                                    if !mine && starts { Text("发言人").font(ChogumiTypography.meta) }
-                                    Text(index.isMultiple(of: 2) ? "正在加载公共聊天室的消息" : "正在加载消息")
-                                        .font(ChogumiTypography.bodyReading)
-                                    Text("00:00").font(.caption2)
-                                }
-                                .redacted(reason: .placeholder)
-                            }
-                            .opacity(mine ? 0.25 : 1)
-                        }
-                        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+        VStack(spacing: ChogumiSpacing.sm) {
+            ForEach(0..<20) { index in
+                let mine = index.isMultiple(of: 3)
+                let starts = index % 3 != 2
+                let ends = index % 3 != 1
+                HStack(alignment: .bottom, spacing: ChogumiSpacing.xs) {
+                    if !mine {
+                        Circle().fill(ChogumiColors.skeletonFill)
+                            .frame(width: InboxLayoutMetrics.pmBubbleAvatarSize, height: InboxLayoutMetrics.pmBubbleAvatarSize)
+                            .opacity(ends ? 1 : 0)
                     }
+                    ChatBubble(
+                        source: "", contentKey: nil, mine: mine, startsRun: starts, endsRun: ends,
+                        maxBubbleWidth: PmBubbleMaxWidthLayout.resolvedMaxBubbleWidth(containerWidth: width, mine: mine),
+                        readingTextSize: readingTextSize, navigation: navigation, grouped: true
+                    ) { _ in
+                        RoomMessageStack {
+                            if !mine && starts { Text("发言人").font(ChogumiTypography.meta) }
+                            Text(index.isMultiple(of: 2) ? "正在加载公共聊天室的消息" : "正在加载消息")
+                                .font(ChogumiTypography.bodyReading)
+                            Text("00:00").font(.caption2)
+                        }
+                        .redacted(reason: .placeholder)
+                    }
+                    .opacity(mine ? 0.25 : 1)
                 }
-                .padding(ChogumiSpacing.sm)
+                .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
             }
-            .defaultScrollAnchor(.bottom)
-            .scrollDisabled(true)
         }
+        .padding(ChogumiSpacing.sm)
+        .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("正在加载聊天室消息")
     }
