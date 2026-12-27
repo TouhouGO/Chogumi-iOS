@@ -2,6 +2,32 @@ import ChogumiModel
 import XCTest
 
 final class DollarsTests: XCTestCase {
+    func testIdenticalOriginalsKeepBothRoomTargetsThroughReplayAndRemoval() throws {
+        let site = message("同文", at: 100)
+        let first = message("同文", at: 100, roomID: 7)
+        let second = message("同文", at: 100, roomID: 8)
+        let baseline = DollarsHistory().merging([site, first])
+        let batch = [first, second]
+        let incoming = baseline.merging([second])
+        XCTAssertTrue(incoming.confirms(previous: baseline, text: "同文"))
+        for history in [incoming, DollarsHistory().merging(batch), DollarsHistory().merging([second, site, first])] {
+            XCTAssertEqual(history.messages.count, 2)
+            XCTAssertEqual(Set(history.messages.map(\.id)).count, 2)
+            XCTAssertEqual(history.resolve(7)?.body, "同文")
+            XCTAssertEqual(history.resolve(8)?.body, "同文")
+            XCTAssertEqual(history.merging([second, first, site, site]), history)
+            let edited = try XCTUnwrap(first.revision("修改", viewer: 42))
+            let afterEdit = history.merging([edited, second, site])
+            XCTAssertEqual(afterEdit.resolve(7), edited)
+            XCTAssertEqual(afterEdit.resolve(8)?.id, history.resolve(8)?.id)
+            XCTAssertEqual(afterEdit.messages.count, 2)
+            let gone = try XCTUnwrap(second.revision(nil, viewer: 42))
+            let afterRemoval = afterEdit.merging([gone, site])
+            XCTAssertNil(afterRemoval.resolve(8))
+            XCTAssertEqual(afterRemoval.messages.filter { !$0.removed }, [edited])
+        }
+    }
+
     func testEditMatchingAnotherMessageInTheSameSecondKeepsBothTargetsDistinct() throws {
         let first = message("甲", at: 100, roomID: 7)
         let second = message("乙", at: 100, roomID: 8)

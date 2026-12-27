@@ -3,7 +3,8 @@ import CryptoKit
 
 /// 原站可能复用编号。组件的记录号单独参与定向回复和回应。
 public struct DollarsMessage: Identifiable, Equatable, Sendable {
-    public let id: String
+    public fileprivate(set) var id: String
+    fileprivate let digest: String
     public let wireID: String
     public let uid: Int
     public let timestamp: Int64
@@ -56,7 +57,8 @@ public struct DollarsMessage: Identifiable, Equatable, Sendable {
         // 原站和未修改的组件副本共用摘要。编辑后的正文可能碰巧与同秒的另一条消息相同。
         let version = edited && !removed ? roomID.map { "edited:\($0):" } ?? "" : ""
         let key = "\(version)\(timestamp):\(uid):\(id.utf8.count):\(id):\(body)"
-        self.id = Data(SHA256.hash(data: Data(key.utf8))).base64EncodedString()
+        digest = Data(SHA256.hash(data: Data(key.utf8))).base64EncodedString()
+        self.id = digest
         wireID = id
         self.uid = uid
         self.timestamp = timestamp
@@ -136,38 +138,52 @@ public struct DollarsHistory: Equatable, Sendable {
     public func merging(_ batch: [DollarsMessage], older: Bool = false) -> Self {
         guard !batch.isEmpty else { return self }
         var next = self
-        var keys = [String: Int]()
+        var siteCopies = [String: Int]()
         var records = [Int64: Int]()
+        var occupied = Set<String>()
         for (index, row) in messages.enumerated() {
-            if !row.removed { keys[row.id] = index }
-            if let room = row.roomID { records[room] = index }
-        }
-        for row in batch {
-            let match = row.roomID.flatMap { records[$0] } ?? (row.removed ? nil : keys[row.id])
-            if match != nil && row.roomID == nil { continue }
-            if let match, !next.messages[match].removed {
-                let old = next.messages[match]
-                keys[old.id] = nil
-                // 第一次看到的可能已是编辑版。不能拿中间版本的摘要代替原站正文。
-                if let room = row.roomID, !old.edited, row.removed || row.id != old.id,
-                   next.originalKeys[room] == nil { next.originalKeys[room] = old.id }
-            }
-            let index = match ?? next.messages.count
             if let room = row.roomID {
                 records[room] = index
-                if !row.removed, next.originalKeys[room] == row.id { next.originalKeys[room] = nil }
+                occupied.insert(row.id)
+            } else {
+                siteCopies[row.digest] = index
             }
-            if !row.removed { keys[row.id] = index }
+        }
+        for var row in batch {
+            guard let room = row.roomID else {
+                if siteCopies[row.digest] == nil {
+                    siteCopies[row.digest] = next.messages.count
+                    next.messages.append(row)
+                }
+                continue
+            }
+            // 只允许未映射的原站副本按摘要升级。不同组件编号即使同秒同文也各自保留。
+            let match = records[room] ?? (row.removed || row.edited ? nil : siteCopies.removeValue(forKey: row.digest))
+            if let match {
+                let old = next.messages[match]
+                if old.roomID != nil { occupied.remove(old.id) }
+                if old.digest == row.digest { row.id = old.id }
+                if !old.removed, !old.edited, row.removed || row.digest != old.digest,
+                   next.originalKeys[room] == nil { next.originalKeys[room] = old.digest }
+            }
+            // 首次映射沿用原站阅读锚点，发生冲突才追加组件编号。重放时沿用已分配的键。
+            if occupied.contains(row.id) { row.id = "\(row.digest):\(room)" }
+            occupied.insert(row.id)
+            records[room] = match ?? next.messages.count
+            if !row.removed, next.originalKeys[room] == row.digest { next.originalKeys[room] = nil }
             if let match { next.messages[match] = row } else { next.messages.append(row) }
         }
         // 编辑和撤回只遮住原站副本，保留同秒内有独立组件编号的其他消息。
-        let hidden = Set(next.originalKeys.values)
+        var hidden = Set(next.originalKeys.values)
+        for row in next.messages where row.roomID != nil && !row.edited && !row.removed {
+            hidden.insert(row.digest)
+        }
         let unmapped = Set(next.messages.compactMap { row -> Origin? in
             guard row.removed || row.edited, let room = row.roomID, next.originalKeys[room] == nil else { return nil }
             return Origin(row)
         })
         next.messages.removeAll {
-            $0.roomID == nil && (hidden.contains($0.id) || unmapped.contains(Origin($0)))
+            $0.roomID == nil && (hidden.contains($0.digest) || unmapped.contains(Origin($0)))
         }
         next.messages.sort { $0.timestamp < $1.timestamp }
         let limit = max(500, messages.count)
