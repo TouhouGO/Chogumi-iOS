@@ -8,6 +8,14 @@ from tools.guards.check_messages_and_sidebar_suite import check_file_content
 
 
 class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
+    def test_room_only_tracks_a_post_inside_the_send_callback(self) -> None:
+        rel = "Chogumi/Features/Messages/DollarsViewModel.swift"
+        track = "try next.prepare(id, history: history, persist: room.persist)"
+        send = "try await container.dollarsRepository.post(post.wire, session: session)"
+        for body, expected in ((f"{track}\n{send} {{}}", True), (f"{send} {{ {track} }}", False)):
+            errors = check_file_content(rel, f"private func submit() async throws {{ {body} }}")
+            self.assertEqual(any("beforeSend" in error for error in errors), expected)
+
     def test_dollars_is_one_authenticated_community_shortcut(self) -> None:
         source = """
         private var quickMenuItems: [SidebarMenuItem] {
@@ -107,6 +115,7 @@ class CheckMessagesAndSidebarSuiteTests(unittest.TestCase):
             ("DollarsScreen", ".topBarPinnedTrailing"),
             ("DollarsScreen", ".visibilityPriority(.high)"),
             ("DollarsScreen", "RoomPostBubble("),
+            ("DollarsScreen", "model.notes.insertMention(message)"),
             ("DollarsScreen", ".confirmationDialog("),
             ("RoomActions", "ChogumiReactionPickerGridView("),
             ("RoomReactions", "ChogumiReactionTouchOverlay("),

@@ -430,23 +430,23 @@ final class DollarsViewModel {
     }
 
     private func submit(_ id: UUID, session: AccountSession) async throws {
-        guard session == container.accountSession, let history = history.valueOrNil else { return }
-        var next = notes
-        let wire: String
-        do {
-            guard let text = try next.prepare(id, history: history, persist: room.persist) else { return }
-            wire = text
+        guard session == container.accountSession, history.valueOrNil != nil,
+              let post = notes.outbox.first(where: { $0.id == id && $0.canRetry }) else { return }
+        let outcome = try await container.dollarsRepository.post(post.wire, session: session) { @MainActor [self] in
+            // 账号核验期间保留重试资格。只在提交前落盘基线，不能覆盖核验期间的新草稿。
+            guard session == container.accountSession else { throw Failure.sessionChanged }
+            var next = notes
+            guard let history = history.valueOrNil,
+                  try next.prepare(id, history: history, persist: room.persist) == post.wire else { throw Failure.storage }
             room.notes = next
-        } catch {
-            report(.storage)
-            return
         }
-        let outcome = try await container.dollarsRepository.post(wire, session: session)
         guard session == container.accountSession else { return }
-        if case .failed(let error) = outcome, !error.mayHaveReachedServer {
-            notes.reject(id)
-            report(error)
-            return
+        if case .failed(let error) = outcome {
+            if !error.mayHaveReachedServer { notes.reject(id) }
+            if notes.outbox.contains(where: { $0.id == id && $0.canRetry }) {
+                report(error)
+                return
+            }
         }
         // 只立即读一次原站，迟到的回执留给前台轮询，不阻塞下一条发言。
         _ = try await refresh(session, site: true)

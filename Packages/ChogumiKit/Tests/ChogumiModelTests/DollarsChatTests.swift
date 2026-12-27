@@ -7,6 +7,33 @@ final class DollarsChatTests: XCTestCase {
                        timestamp: time, body: text, mine: false, roomID: time)
     }
 
+    func testMentionsKeepSeparateUIDsForIdenticalNamesAcrossDraftRestore() throws {
+        var notes = DollarsNotes()
+        notes.draft = "你好 @作"
+        notes.insertMention(row(1, 7))
+        notes.insertMention(row(2, 8))
+        notes.insertMention(row(3, 7))
+        let saved = try JSONDecoder().decode(DollarsNotes.self, from: JSONEncoder().encode(notes))
+        XCTAssertEqual(saved.wire(attachment: nil, connected: true),
+                       "你好 [user=7]作者[/user] [user=8]作者[/user] [user=7]作者[/user]")
+        XCTAssertEqual(saved.wire(attachment: nil, connected: false), "你好 @作者 @作者 @作者")
+    }
+
+    func testMentionAliasSurvivesEditingWithoutRetargetingLegacyDraft() throws {
+        let data = Data(#"{"draft":"@作者 ","mentions":{"作者":7}}"#.utf8)
+        var notes = try JSONDecoder().decode(DollarsNotes.self, from: data)
+        notes.insertMention(row(1, 8))
+        XCTAssertEqual(notes.draft, "@作者 @作者（#8） ")
+        notes.draft.removeFirst("@作者 ".count)
+        notes.draft += "你好"
+        let wire = notes.wire(attachment: nil, connected: true)
+        XCTAssertEqual(wire, "[user=8]作者[/user] 你好")
+        _ = try notes.stage(wire, clearDraft: true) { _ in }
+        notes.insertMention(row(1, 8))
+        XCTAssertEqual(notes.draft, "@作者 ")
+        XCTAssertEqual(notes.wire(attachment: nil, connected: true), "[user=8]作者[/user]")
+    }
+
     func testGroupStopsAtDayUnreadUnknownUserAndThreeMinuteGap() {
         let rows = [row(86_399), row(86_400), row(86_580), row(86_761), row(86_762), row(86_763, 0), row(86_764, 0)]
         let lines = DollarsLine.group(rows, firstUnread: rows[4].id, zone: .gmt)
@@ -76,9 +103,9 @@ final class DollarsChatTests: XCTestCase {
 
     func testStageAndLateReceiptPreserveNextDraftAndRetryDoesNotClearIt() throws {
         var notes = DollarsNotes()
+        notes.insertMention(row(1, 8))
         notes.draft = "同文"
         notes.reply = 7
-        notes.mentions["昵称"] = 8
         notes.masked = true
         let wire = notes.wire(attachment: nil, connected: true)
         let id = try notes.stage(wire, clearDraft: true) { value in

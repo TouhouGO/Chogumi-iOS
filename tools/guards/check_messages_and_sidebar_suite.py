@@ -310,7 +310,7 @@ ROOM_CODE = {
     "Chogumi/Features/Messages/DollarsScreen.swift": (
         ".task(id: scenePhase == .active ? model.presenceMode : nil)", "await model.watchPresence()",
         "RoomRevision(", "model.revise(target, replacement: nil)", "withdrawing?.id == message.id",
-        "RoomPostBubble(", "RoomNavigation(", "RoomSkeleton(", "revealBinding(", "contentKey: message.id", "BBCodeMaskRevealStore(",
+        "model.notes.insertMention(message)", "RoomPostBubble(", "RoomNavigation(", "RoomSkeleton(", "revealBinding(", "contentKey: message.id", "BBCodeMaskRevealStore(",
         ".topBarPinnedTrailing", ".visibilityPriority(.high)", ".confirmationDialog(",
         "ChogumiLongPressInterceptingTouchView", "RoomReactionUsers(",
         "ForEach(model.lines)", "RoomReplyTile(", "GlassEffectContainer(", "reader.follow(",
@@ -392,6 +392,14 @@ def check_file_content(rel: str, text: str) -> list[str]:
     for token in ROOM_CODE.get(rel, ()):
         if token not in code_only:
             violations.append(f"{rel}: missing room interaction `{token}`")
+    if rel == "Chogumi/Features/Messages/DollarsViewModel.swift":
+        submit = re.search(r"\bfunc\s+submit\s*\([^{}]*\{", code_only)
+        if submit:
+            body = _extract_brace_block(code_only, submit.end() - 1)
+            send = re.search(r"\bdollarsRepository\.post\([^{}]*\)\s*\{", body)
+            callback = _extract_brace_block(body, send.end() - 1) if send else ""
+            if "try next.prepare(" not in callback or body.count("try next.prepare(") != 1:
+                violations.append(f"{rel}: prepare the receipt baseline only in the beforeSend callback")
     if rel in ("Chogumi/Features/Messages/DollarsScreen.swift", "Chogumi/Features/Messages/RoomReader.swift"):
         if re.search(r"\.scrollPosition\s*\(\s*\$reader\s*\.|\.scrollTo\s*\(\s*edge:\s*\.bottom\b", code_only):
             violations.append(f"{rel}: avoid scroll feedback from shared bindings or forced edge jumps")

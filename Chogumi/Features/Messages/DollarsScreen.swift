@@ -334,10 +334,7 @@ struct DollarsScreen: View {
     private func mention(_ message: DollarsMessage) {
         guard message.uid > 0 else { return }
         smileys = false
-        let text = model.notes.draft
-        let prefix = text.replacingOccurrences(of: #"(?:^|(?<=\s))@[^@\s]*$"#, with: "", options: .regularExpression)
-        model.notes.mentions[message.name] = message.uid
-        model.notes.draft = message.appendingMention(to: prefix)
+        model.notes.insertMention(message)
         focused = true
     }
 

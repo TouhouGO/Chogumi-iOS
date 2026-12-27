@@ -51,8 +51,12 @@ public struct DollarsRepository: Sendable {
         }
     }
 
-    public func post(_ text: String, session: AccountSession) async throws(CancellationError) -> Outcome<Void> {
-        try await withViewer(session) { _ in try await web.postDollars(knownSession: session, text: text) }
+    public func post(
+        _ text: String, session: AccountSession, beforeSend: @escaping @Sendable () async throws -> Void
+    ) async throws(CancellationError) -> Outcome<Void> {
+        try await withViewer(session) { _ in
+            try await web.postDollars(knownSession: session, text: text, beforeSend: beforeSend)
+        }
     }
 
     public func observePresence<Users: AsyncSequence & Sendable>(

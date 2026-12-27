@@ -10,7 +10,8 @@ public struct DollarsNotes: Codable, Equatable, Sendable {
     public var draft = ""
     public var reply: Int64?
     public var masked = false
-    public var mentions: [String: Int] = [:]
+    public private(set) var mentions: [String: Int] = [:]
+    private var mentionNames: [String: String]?
     public var read: String?
     public var anchor: String?
     public var blocked: Set<Int> = []
@@ -19,7 +20,7 @@ public struct DollarsNotes: Codable, Equatable, Sendable {
     public private(set) var outbox: [DollarsPost] = []
 
     private enum CodingKeys: String, CodingKey {
-        case enhanced, sharePresence, draft, reply, masked, mentions, read, anchor, blocked, saved, alerts, outbox
+        case enhanced, sharePresence, draft, reply, masked, mentions, mentionNames, read, anchor, blocked, saved, alerts, outbox
     }
 
     private enum Legacy: String, CodingKey { case pending, seen, rejected }
@@ -32,6 +33,7 @@ public struct DollarsNotes: Codable, Equatable, Sendable {
         reply = try fields.decodeIfPresent(Int64.self, forKey: .reply)
         masked = try fields.decodeIfPresent(Bool.self, forKey: .masked) ?? false
         mentions = try fields.decodeIfPresent([String: Int].self, forKey: .mentions) ?? [:]
+        mentionNames = try fields.decodeIfPresent([String: String].self, forKey: .mentionNames)
         read = try fields.decodeIfPresent(String.self, forKey: .read)
         anchor = try fields.decodeIfPresent(String.self, forKey: .anchor)
         blocked = try fields.decodeIfPresent(Set<Int>.self, forKey: .blocked) ?? []
@@ -62,16 +64,51 @@ public struct DollarsNotes: Codable, Equatable, Sendable {
         if read == old.id { read = target }
     }
 
-    public func wire(attachment: String?, connected: Bool) -> String {
-        var body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if connected {
-            body.append(" ")
-            for (name, uid) in mentions.sorted(by: { $0.key.count > $1.key.count })
-            where uid > 0 && !name.contains("[") && !name.contains("]") {
-                body = body.replacingOccurrences(of: "@\(name) ", with: "[user=\(uid)]\(name)[/user] ")
-            }
-            body = body.trimmingCharacters(in: .whitespacesAndNewlines)
+    public mutating func insertMention(_ message: DollarsMessage) {
+        guard message.uid > 0 else { return }
+        let prefix = draft.replacingOccurrences(of: #"(?:^|(?<=\s))@[^@\s]*$"#, with: "", options: .regularExpression)
+        // 已插入的标记始终绑定原账号。仅在同名冲突时为编辑器追加可辨识的 UID。
+        let name = message.name
+        var label = name
+        while let uid = mentions[label], uid != message.uid || (mentionNames?[label] ?? label) != name {
+            label += "（#\(message.uid)）"
         }
+        if label != name {
+            if mentionNames == nil { mentionNames = [:] }
+            mentionNames?[label] = name
+        }
+        mentions[label] = message.uid
+        draft = message.appendingMention(to: prefix, label: label)
+    }
+
+    private func encodedDraft(connected: Bool) -> String {
+        guard !mentions.isEmpty else { return draft }
+        let labels = mentions.keys.sorted { $0.count > $1.count }
+        var remaining = draft[...]
+        var result = ""
+        // 只扫描原草稿，避免把昵称内的 @ 或刚生成的标签再次展开。
+        while let start = remaining.firstIndex(of: "@") {
+            result += remaining[..<start]
+            remaining = remaining[remaining.index(after: start)...]
+            guard let label = labels.first(where: { label in
+                remaining.hasPrefix(label) && remaining.dropFirst(label.count).first?.isWhitespace != false
+            }), let uid = mentions[label] else {
+                result += "@"
+                continue
+            }
+            let name = mentionNames?[label] ?? label
+            if connected && uid > 0 && !name.contains("[") && !name.contains("]") {
+                result += "[user=\(uid)]\(name)[/user]"
+            } else {
+                result += "@\(name)"
+            }
+            remaining = remaining.dropFirst(label.count)
+        }
+        return result + remaining
+    }
+
+    public func wire(attachment: String?, connected: Bool) -> String {
+        var body = encodedDraft(connected: connected).trimmingCharacters(in: .whitespacesAndNewlines)
         if masked && !body.isEmpty { body = "[mask]\(body)[/mask]" }
         if let attachment { body += (body.isEmpty ? "" : "\n") + attachment }
         return (reply.map { "[quote=\($0)][/quote]" } ?? "") + body
@@ -88,6 +125,7 @@ public struct DollarsNotes: Codable, Equatable, Sendable {
             next.draft = ""
             next.masked = false
             next.mentions = [:]
+            next.mentionNames = nil
             next.reply = nil
         }
         try persist(next)

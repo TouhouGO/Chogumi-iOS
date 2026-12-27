@@ -231,10 +231,15 @@ public final class WebSessionRepository: Sendable {
         }
     }
 
-    func postDollars(knownSession: AccountSession, text: String) async throws {
+    func postDollars(
+        knownSession: AccountSession, text: String, beforeSend: @Sendable () async throws -> Void
+    ) async throws {
         try await tokenStore.withSessionToken(knownSession: knownSession) { _, _ in
             let (session, _) = try await self.verified(knownSession)
             try await self.api.postDollars(session: session, text: text) {
+                try await self.tokenStore.requireCurrent(knownSession)
+                try Task.checkCancellation()
+                try await beforeSend()
                 try await self.tokenStore.requireCurrent(knownSession)
             }
         }

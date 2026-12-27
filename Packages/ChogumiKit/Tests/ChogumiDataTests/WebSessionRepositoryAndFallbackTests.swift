@@ -44,6 +44,42 @@ final class DollarsRepositoryTests: XCTestCase {
         return DollarsRepository(tokenStore: store, webSessions: web, api: ReDollarsAPI(transport: transport))
     }
 
+    func testVerificationFailureLeavesPostRetryableUntilActualSubmission() async throws {
+        let store = TokenStore(backend: InMemoryTokenStorageBackend())
+        let pending = try await store.beginSession(accessToken: "app")
+        let session = try await store.completeSession(pending, userId: 42, username: "viewer")
+        let transport = StubWebTransport { request, _, index in
+            if index == 0 { throw URLError(.timedOut) }
+            if index == 1 { throw URLError(.networkConnectionLost) }
+            if request.httpMethod == "POST" { throw URLError(.timedOut) }
+            let html = #"<script>var CHOBITS_UID = 42;</script><input type="hidden" name="formhash" value="f1">"#
+            return (Data(html.utf8), StubWebTransport.response(url: request.url!, status: 200))
+        }
+        let key = SymmetricKey(size: .bits256)
+        let web = WebSessionRepository(
+            tokenStore: store, cipher: KeychainCookieCipher { key }, api: WebSessionAPI(transport: transport)
+        )
+        try await web.save(for: session, session: WebSession(cookie: "chii_auth=fixture"))
+        let room = DollarsRepository(tokenStore: store, webSessions: web, api: ReDollarsAPI(transport: transport))
+        var initial = DollarsNotes()
+        let id = try initial.stage("你好", clearDraft: true) { _ in }
+        initial.draft = "下一条"
+        let notes = Mutex(initial)
+        for (index, expected) in [Failure.timeout, .interrupted, .timeout].enumerated() {
+            let result = try await room.post("你好", session: session) {
+                try notes.withLock { state in
+                    guard try state.prepare(id, history: .init(), persist: { _ in }) != nil else { throw Failure.storage }
+                }
+            }
+            XCTAssertEqual(result.failureOrNil, expected)
+            let saved = try notes.withLock { try JSONEncoder().encode($0) }
+            let restored = try JSONDecoder().decode(DollarsNotes.self, from: saved)
+            XCTAssertEqual(restored.draft, "下一条")
+            XCTAssertEqual(restored.outbox.first?.canRetry, index < 2)
+        }
+        XCTAssertEqual(transport.recordedRequests.map(\.httpMethod), ["GET", "GET", "GET", "POST"])
+    }
+
     func testFirstComponentPageCannotHideTrimmedHistory() async throws {
         let store = TokenStore(backend: InMemoryTokenStorageBackend())
         let pending = try await store.beginSession(accessToken: "app")

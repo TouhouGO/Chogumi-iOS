@@ -73,8 +73,8 @@ public struct DollarsMessage: Identifiable, Equatable, Sendable {
         content = quote.content
     }
 
-    public func appendingMention(to text: String) -> String {
-        text + (text.last?.isWhitespace == false ? " " : "") + "@\(name) "
+    public func appendingMention(to text: String, label: String? = nil) -> String {
+        text + (text.last?.isWhitespace == false ? " " : "") + "@\(label ?? name) "
     }
 
     public func mentions(_ viewer: Int) -> Bool {
