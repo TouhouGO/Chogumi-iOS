@@ -109,6 +109,39 @@ final class B32CommentFloorTests: XCTestCase {
 
     // MARK: - 3. 楼层头部投影：状态紧跟昵称、时间在昵称下方、右上角评分受 publicRatings 门控、零中点零逗号
 
+    func testTimeLabelCanAdvanceWithoutRebuildingTheHeader() {
+        let createdAt: Int64 = 1_764_000_000_000
+        let header = CommentFloorHeaderPresentation(item: Self.makeSampleComment(createdAtMillis: createdAt))
+        XCTAssertEqual(header.timeText(nowMillis: createdAt + 59_999), "刚刚")
+        XCTAssertEqual(header.timeText(nowMillis: createdAt + 60_000), "1 分钟前")
+        XCTAssertEqual(header.timeText(nowMillis: createdAt + 3_600_000), "1 小时前")
+
+        for isReply in [false, true] {
+            let missing = CommentFloorHeaderPresentation(
+                item: Self.makeSampleComment(createdAtMillis: 0),
+                isReply: isReply
+            )
+            XCTAssertFalse(missing.showsInlineTime)
+            XCTAssertFalse(missing.showsSublineTime)
+            XCTAssertEqual(missing.timeText(nowMillis: createdAt), "")
+        }
+    }
+
+    func testCommentBodyWidthTracksColumnAndReplyIndent() {
+        for isReply in [false, true] {
+            let inset = 2 * CommentFloorMetrics.horizontalPadding + (isReply ? CommentFloorMetrics.replyIndent : 0)
+            for columnWidth: CGFloat in [320, 393, 440, 852] {
+                XCTAssertEqual(
+                    CommentFloorMetrics.bodyWidth(columnWidth: columnWidth, isReply: isReply),
+                    columnWidth - inset
+                )
+            }
+            for invalid: CGFloat? in [nil, .nan, .infinity, 0, inset, inset + 1] {
+                XCTAssertNil(CommentFloorMetrics.bodyWidth(columnWidth: invalid, isReply: isReply))
+            }
+        }
+    }
+
     func testSubjectCommentHeaderPlacementAndPublicRatingsGate() {
         let nowMillis: Int64 = 1_764_007_200_000
         let twoHoursAgo = nowMillis - 2 * 3_600_000
@@ -123,15 +156,13 @@ final class B32CommentFloorTests: XCTestCase {
             opCreatorId: nil,
             floorNumber: nil,
             isReply: false,
-            publicRatings: true,
-            nowMillis: nowMillis,
-            timeZone: BangumiSite.displayTimeZone
+            publicRatings: true
         )
         XCTAssertEqual(withRatings.userName, "芙莉莲")
         XCTAssertEqual(withRatings.userKey, "frieren")
         XCTAssertFalse(withRatings.isOP)
         XCTAssertEqual(withRatings.collectionStatusLabel, "看过")
-        XCTAssertEqual(withRatings.timeText, "2 小时前")
+        XCTAssertEqual(withRatings.timeText(nowMillis: nowMillis), "2 小时前")
         XCTAssertTrue(withRatings.showsSublineTime)
         XCTAssertFalse(withRatings.showsInlineTime)
         XCTAssertEqual(withRatings.topRightRatingText, "★ 9")
@@ -144,9 +175,7 @@ final class B32CommentFloorTests: XCTestCase {
             opCreatorId: nil,
             floorNumber: nil,
             isReply: false,
-            publicRatings: false,
-            nowMillis: nowMillis,
-            timeZone: BangumiSite.displayTimeZone
+            publicRatings: false
         )
         XCTAssertEqual(hiddenRatings.collectionStatusLabel, "读过")
         XCTAssertNil(hiddenRatings.topRightRatingText)
@@ -160,9 +189,7 @@ final class B32CommentFloorTests: XCTestCase {
         let unratedHeader = CommentFloorHeaderPresentation(
             item: unratedItem,
             subjectType: .anime,
-            publicRatings: true,
-            nowMillis: nowMillis,
-            timeZone: BangumiSite.displayTimeZone
+            publicRatings: true
         )
         XCTAssertNil(unratedHeader.collectionStatusLabel)
         XCTAssertNil(unratedHeader.topRightRatingText)
@@ -184,9 +211,7 @@ final class B32CommentFloorTests: XCTestCase {
             opCreatorId: 99,
             floorNumber: 1200,
             isReply: false,
-            publicRatings: true,
-            nowMillis: nowMillis,
-            timeZone: BangumiSite.displayTimeZone
+            publicRatings: true
         )
         XCTAssertTrue(mainHeader.isOP)
         XCTAssertEqual(mainHeader.floorNumberText, "#1200")
@@ -200,9 +225,7 @@ final class B32CommentFloorTests: XCTestCase {
             floorNumber: 1200,
             replyIndex: 3,
             isReply: true,
-            publicRatings: true,
-            nowMillis: nowMillis,
-            timeZone: BangumiSite.displayTimeZone
+            publicRatings: true
         )
         XCTAssertFalse(replyHeader.isOP)
         XCTAssertEqual(replyHeader.floorNumberText, "#1200-3")
@@ -213,10 +236,10 @@ final class B32CommentFloorTests: XCTestCase {
         let renderedFields = [
             mainHeader.userName,
             mainHeader.collectionStatusLabel,
-            mainHeader.timeText,
+            mainHeader.timeText(nowMillis: nowMillis),
             mainHeader.topRightRatingText,
             mainHeader.floorNumberText,
-            replyHeader.timeText,
+            replyHeader.timeText(nowMillis: nowMillis),
             replyHeader.floorNumberText,
         ].compactMap { $0 }
 

@@ -3,6 +3,28 @@ import ChogumiUI
 import XCTest
 
 final class ReactionUsersPresentationTests: XCTestCase {
+    func testDollarsGroupsKeepWireIdentityAvatarAndViewerFirst() throws {
+        let reactions = [
+            7: DollarsReaction(code: "(bgm67)", nickname: "七", avatar: "https://lain.bgm.tv/pic/user/m/7.jpg"),
+            42: DollarsReaction(code: "(bgm67)", nickname: "四二"),
+            3: DollarsReaction(code: "bgm67"),
+            11: DollarsReaction(code: "🎉"),
+        ]
+        let groups = DollarsReactionGroup.groups(reactions, viewer: 42)
+        XCTAssertEqual(groups.count, 3)
+        let selected = try XCTUnwrap(groups.first(where: \.selected))
+        XCTAssertEqual(selected.id, "(bgm67)")
+        XCTAssertEqual(selected.members.map(\.displayName), ["我", "七"])
+        XCTAssertEqual(selected.members.map(\.userKey), ["42", "7"])
+        XCTAssertEqual(selected.members.last?.avatarURL, reactions[7]?.avatar)
+        XCTAssertNil(groups.first { $0.id == "🎉" }?.value)
+        XCTAssertNotNil(selected.value)
+        XCTAssertEqual(DollarsReaction.wire(for: selected.value, current: nil), "(bgm67)")
+        XCTAssertEqual(DollarsReaction.wire(for: nil, current: reactions[3]), "bgm67")
+        XCTAssertEqual(DollarsReaction.wire(for: nil, current: reactions[11]), "🎉")
+        XCTAssertTrue(DollarsReactionGroup.groups([:], viewer: 42).isEmpty)
+    }
+
     private let sampleReactions = [
         CommentReactionBo(
             value: 79,

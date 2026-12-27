@@ -353,6 +353,10 @@ struct AppDestinationRegistry {
             )
             .id(Self.sessionScopedViewId("notifications", container: container))
 
+        case .dollars:
+            DollarsScreen(container: container, navigation: Self.makeMessagesNavigationActions(router: router))
+                .id(container.accountSession)
+
         case .pmInbox:
             InboxScreen(
                 initialTab: .messages,

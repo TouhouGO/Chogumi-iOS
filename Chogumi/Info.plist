@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>仅在你选择录制聊天室语音时使用麦克风，发送前可试听或取消。</string>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>io.github.touhougo.chogumi.notifications.refresh</string>
@@ -30,6 +32,8 @@
 	<string>$(CHOGUMI_RELEASE_REPOSITORY)</string>
 	<key>ChogumiSourceRepository</key>
 	<string>$(CHOGUMI_SOURCE_REPOSITORY)</string>
+	<key>NSMotionUsageDescription</key>
+	<string>在探索页的扉页样式中，根据设备倾斜调整封面视角和高光。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用于连接你在网络设置中配置的局域网代理服务器。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

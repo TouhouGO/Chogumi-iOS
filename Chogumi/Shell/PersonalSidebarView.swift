@@ -413,6 +413,14 @@ struct PersonalSidebarView: View {
                 requiresCommunity: true
             ),
             SidebarMenuItem(
+                id: "dollars",
+                title: "Dollars",
+                systemImage: "ellipsis.bubble",
+                destination: .dollars,
+                requiresAuth: true,
+                requiresCommunity: true
+            ),
+            SidebarMenuItem(
                 id: "fullSchedule",
                 title: "每日放送",
                 systemImage: "calendar",
@@ -421,7 +429,12 @@ struct PersonalSidebarView: View {
                 requiresCommunity: false
             ),
         ]
-        return all.filter { container.isCommunityEnabled || !$0.requiresCommunity }
+        return all.filter { item in
+            if case .push(let destination) = item.action {
+                return destination.isAvailable(in: container.resolvedFeatures)
+            }
+            return container.isCommunityEnabled || !item.requiresCommunity
+        }
     }
 
     @ViewBuilder

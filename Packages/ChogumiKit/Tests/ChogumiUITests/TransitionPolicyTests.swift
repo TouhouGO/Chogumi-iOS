@@ -5,6 +5,29 @@ import SwiftUI
 import XCTest
 
 final class TransitionPolicyTests: XCTestCase {
+    func testFullBleedCoverRegistersWithoutChangingInvalidRadiusFallback() {
+        XCTAssertTrue(ChogumiTransitionPolicy.acceptsCardZoomSource(cornerRadius: nil))
+        XCTAssertTrue(ChogumiTransitionPolicy.acceptsCardZoomSource(cornerRadius: ChogumiRadius.xl))
+        for invalid: CGFloat in [0, -1, .infinity, .nan] {
+            XCTAssertFalse(ChogumiTransitionPolicy.acceptsCardZoomSource(cornerRadius: invalid))
+        }
+    }
+
+    func testVisibleTabRootReplacesStaleDetailAfterCoordinatorIsGone() {
+        // 普通卡片 A 收起后，探索根页已可操作，但 SwiftUI 的路径仍残留 A。
+        let trim = ChogumiPushZoomPopPolicy.stalePathTrimCount(
+            currentPathCount: 1, dismissingTargetStackIndex: nil, fromTabRoot: true
+        )
+        XCTAssertEqual(trim, 0)
+        XCTAssertNil(ChogumiPushZoomPopPolicy.stalePathTrimCount(
+            currentPathCount: 0, dismissingTargetStackIndex: nil, fromTabRoot: true
+        ))
+        // 详情内继续点作品必须保留上一级，不能统一清栈。
+        XCTAssertNil(ChogumiPushZoomPopPolicy.stalePathTrimCount(
+            currentPathCount: 1, dismissingTargetStackIndex: nil, fromTabRoot: false
+        ))
+    }
+
     // MARK: - 1. 策略解析完整矩阵（7 种核心语义 + cardExpand 别名 x 有无源锚点 x 是否减弱动态）
 
     func testResolveMatrixCoversAllKindsSourcesAndMotionSettings() {

@@ -3,17 +3,47 @@ import ChogumiNetwork
 import ChogumiUI
 import SwiftUI
 
-// MARK: - 共享「贴贴」人员名单抽屉（评论楼层、贴贴投票与动态本体共用唯一实现）
-
-/// 全应用唯一的「贴贴」名单抽屉（对齐安卓 `ReactionUsersSheet` 与 iOS `SubjectCollectorsSheet` 工艺标准）：
-/// - 顶部横向表情胶囊筛选条（Bangumi 原版表情图 + 等宽数字人数），点按切换表情并自动回到网格顶部；
-/// - 当前登录用户若已贴该表情，「我」排在第一格，后续为其余贴贴成员，点击任意成员直达个人主页；
-/// - 数据 100% 源自楼层/动态已有 `CommentReactionBo`，零额外网络请求；所有贴贴归零时自动收起。
+/// 评论、动态与聊天室共用同一份贴贴名单。筛选键保留原始值，未知表情仍可查看成员。
 struct ReactionUsersSheet: View {
-    let projection: ReactionUsersSheetProjection
+    struct Filter: Identifiable {
+        let id: String
+        let value: Int?
+        let count: Int
+
+        init(_ reaction: CommentReactionBo) {
+            id = String(reaction.value)
+            value = reaction.value
+            count = reaction.count
+        }
+
+        init(_ group: DollarsReactionGroup) {
+            id = group.id
+            value = group.value
+            count = group.members.count
+        }
+
+        @ViewBuilder var graphic: some View {
+            if let value {
+                CommentSmileyGraphicView(reactionValue: value, size: CommentFloorMetrics.reactionChipSmileySize)
+            } else if let code = SmileyCatalog.detect(id), let smiley = SmileyCatalog.entry(of: code) {
+                CommentSmileyGraphicView(smiley: smiley, size: CommentFloorMetrics.reactionChipSmileySize)
+            } else {
+                Text(verbatim: id).lineLimit(1)
+            }
+        }
+
+        func label(selected: Bool) -> String {
+            if let value { return ReactionGridLayout.accessibilityLabel(for: value, selected: selected, count: count) }
+            return "\(id)，\(count) 人"
+        }
+    }
+
+    let filters: [Filter]
+    let selectedID: String
+    let members: [ReactionUsersMemberItem]
     let contentKey: String
     let container: AppContainer
-    let onSelectReaction: @MainActor (Int) -> Void
+    let onSelectReaction: @MainActor (Filter) -> Void
     let onDismiss: @MainActor () -> Void
     let onOpenUser: @MainActor (String) -> Void
 
@@ -36,11 +66,10 @@ struct ReactionUsersSheet: View {
             isAccessibilitySize: dynamicTypeSize.isAccessibilitySize
         )
         let avatarSize = ChogumiPersonGridLayout.avatarDiameter(forColumnCount: columnCount)
-        let selectedValue = projection.selectedReaction.value
 
         NavigationStack {
             VStack(spacing: 0) {
-                filterBar(selectedValue: selectedValue)
+                filterBar
                     .padding(.vertical, ChogumiSpacing.xs)
 
                 ChogumiCommentFloorDivider(horizontalInset: 0)
@@ -50,13 +79,13 @@ struct ReactionUsersSheet: View {
                         columnCount: columnCount,
                         avatarSize: avatarSize
                     )
-                    .id("\(contentKey)-\(String(selectedValue))")
+                    .id("\(contentKey)-\(selectedID)")
                     .transition(ChogumiTransitionPolicy.inPlaceFadeTransition)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .animation(
                     ChogumiMotion.resolved(ChogumiMotion.stageCrossfade, reducedMotion: reduceMotion),
-                    value: selectedValue
+                    value: selectedID
                 )
             }
             .chogumiCanvasBackground()
@@ -80,7 +109,7 @@ struct ReactionUsersSheet: View {
                     .accessibilityLabel(Text(verbatim: "关闭"))
                 }
             }
-            .sensoryFeedback(.selection, trigger: selectedValue)
+            .sensoryFeedback(.selection, trigger: selectedID)
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -90,20 +119,16 @@ struct ReactionUsersSheet: View {
         .tint(ChogumiColors.accent)
     }
 
-    private func filterBar(selectedValue: Int) -> some View {
+    private var filterBar: some View {
         ScrollView(.horizontal) {
             HStack(spacing: ChogumiSpacing.xs) {
-                ForEach(projection.activeReactions, id: \.value) { reaction in
-                    let isSelected = reaction.value == selectedValue
+                ForEach(filters) { reaction in
+                    let isSelected = reaction.id == selectedID
                     Button {
-                        onSelectReaction(reaction.value)
+                        onSelectReaction(reaction)
                     } label: {
                         HStack(spacing: CommentFloorMetrics.reactionChipGap) {
-                            CommentSmileyGraphicView(
-                                reactionValue: reaction.value,
-                                size: CommentFloorMetrics.reactionChipSmileySize
-                            )
-
+                            reaction.graphic
                             Text(verbatim: String(reaction.count))
                                 .font(ChogumiTypography.reactionCount)
                                 .foregroundStyle(
@@ -141,22 +166,14 @@ struct ReactionUsersSheet: View {
                     }
                     .buttonStyle(.plain)
                     .zIndex(isSelected ? 1 : 0)
-                    .accessibilityLabel(
-                        Text(
-                            verbatim: ReactionGridLayout.accessibilityLabel(
-                                for: reaction.value,
-                                selected: isSelected,
-                                count: reaction.count
-                            )
-                        )
-                    )
+                    .accessibilityLabel(Text(verbatim: reaction.label(selected: isSelected)))
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
             .padding(.horizontal, ChogumiSpacing.md)
             .animation(
                 ChogumiMotion.resolved(ChogumiMotion.indicatorSpring, reducedMotion: reduceMotion),
-                value: selectedValue
+                value: selectedID
             )
         }
         .scrollIndicators(.hidden)
@@ -182,8 +199,8 @@ struct ReactionUsersSheet: View {
 
         return ScrollView(.vertical) {
             LazyVGrid(columns: columns, spacing: ChogumiPersonGridMetrics.verticalSpacing) {
-                ForEach(projection.members) { member in
-                    let avatarURL = BgmWeb.userAvatarURL(username: member.username)?.absoluteString
+                ForEach(members) { member in
+                    let avatarURL = member.avatarURL ?? BgmWeb.userAvatarURL(username: member.username)?.absoluteString
                     ChogumiPersonGridItem(
                         avatarURL: avatarURL,
                         displayName: member.displayName,
@@ -286,11 +303,13 @@ private struct CommentReactionUsersHostModifier: ViewModifier {
                         for: currentActive.selection
                     )
                     ReactionUsersSheet(
-                        projection: currentActive.projection,
+                        filters: currentActive.projection.activeReactions.map(ReactionUsersSheet.Filter.init),
+                        selectedID: String(currentActive.projection.selectedReaction.value),
+                        members: currentActive.projection.members,
                         contentKey: currentActive.contentKey,
                         container: container,
-                        onSelectReaction: { value in
-                            state.select(value: value)
+                        onSelectReaction: { filter in
+                            if let value = filter.value { state.select(value: value) }
                         },
                         onDismiss: {
                             state.close()

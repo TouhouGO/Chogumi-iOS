@@ -193,6 +193,7 @@ public struct ReactionUsersMemberItem: Identifiable, Equatable, Hashable, Sendab
     public let seed: Int
     public let userKey: String
     public let isMe: Bool
+    public let avatarURL: String?
 
     public nonisolated init(
         id: String,
@@ -200,7 +201,8 @@ public struct ReactionUsersMemberItem: Identifiable, Equatable, Hashable, Sendab
         username: String,
         seed: Int,
         userKey: String,
-        isMe: Bool
+        isMe: Bool,
+        avatarURL: String? = nil
     ) {
         self.id = id
         self.displayName = displayName
@@ -208,6 +210,33 @@ public struct ReactionUsersMemberItem: Identifiable, Equatable, Hashable, Sendab
         self.seed = seed
         self.userKey = userKey
         self.isMe = isMe
+        self.avatarURL = avatarURL
+    }
+}
+
+/// 聊天室允许不同原码映射到同一张图。按原码分组、切换与取消，保留组件提供的头像和 UID。
+public struct DollarsReactionGroup: Identifiable, Sendable {
+    public let id: String
+    public let members: [ReactionUsersMemberItem]
+    public var value: Int? { SmileyCatalog.reaction(ofCode: id) }
+    public var selected: Bool { members.first?.isMe == true }
+
+    public static func groups(_ reactions: [Int: DollarsReaction], viewer: Int) -> [Self] {
+        let groups = Dictionary(grouping: reactions, by: { $0.value.code })
+        return groups.keys.sorted().map { code in
+            let people = (groups[code] ?? []).sorted { lhs, rhs in
+                if lhs.key == viewer || rhs.key == viewer { return lhs.key == viewer && rhs.key != viewer }
+                return lhs.key < rhs.key
+            }
+            return Self(id: code, members: people.map { uid, reaction in
+                let name = userDisplayNameOf(username: "", nickname: reaction.nickname, uid: uid)
+                return ReactionUsersMemberItem(
+                    id: String(uid), displayName: uid == viewer ? ReactionUsersSheetProjection.meDisplayName : name,
+                    username: "", seed: uid, userKey: userKeyOf(username: "", uid: uid),
+                    isMe: uid == viewer, avatarURL: reaction.avatar
+                )
+            })
+        }
     }
 }
 

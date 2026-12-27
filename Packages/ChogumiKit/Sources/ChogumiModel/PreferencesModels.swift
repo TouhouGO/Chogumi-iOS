@@ -116,33 +116,38 @@ public struct AppFeatures: Sendable, Equatable, Hashable {
     public let publicRatings: Bool
     public let coverScores: Bool
     public let friendMarks: Bool
+    public let dollars: Bool
 
     public init(
         community: Bool,
         publicRatings: Bool,
         coverScores: Bool,
-        friendMarks: Bool
+        friendMarks: Bool,
+        dollars: Bool = false
     ) {
         self.community = community
         self.publicRatings = publicRatings
         self.coverScores = coverScores
         self.friendMarks = friendMarks
+        self.dollars = dollars
     }
 }
 
-/// 体验模式与三项开关 → 功能可见性的全仓唯一判定函数。
+/// 体验模式与四项开关 → 功能可见性的全仓唯一判定函数。
 public func appFeatures(
     mode: ExperienceMode,
     showPublicRatings: Bool,
     showCoverScores: Bool,
-    showFriendMarks: Bool
+    showFriendMarks: Bool,
+    showDollars: Bool = false
 ) -> AppFeatures {
     let community = mode == .full
     return AppFeatures(
         community: community,
         publicRatings: showPublicRatings,
         coverScores: showPublicRatings && showCoverScores,
-        friendMarks: community && showFriendMarks
+        friendMarks: community && showFriendMarks,
+        dollars: community && showDollars
     )
 }
 

@@ -2,11 +2,11 @@ import ChogumiModel
 import ChogumiUI
 import SwiftUI
 
-/// 探索页顶部全幅沉浸式「近期热门」影院舞台（嵌入 `ImmersiveHeroScrollView` 头部插槽，与 `ImmersiveHeroBackdrop` 实时溶底联动）：
-/// - 中央 3:4 抬升海报画廊支持 1:1 横向跟手滑动与轻点侧卡切焦，并经 `.chogumiWheelSwipeExcluded()` 与外层 5 分区切页手势和平隔离；
-/// - 玻璃眉标展示 `近期热门 #N` 与受 `AppFeatures.publicRatings` 门控的评分，下方直落单行加粗标题与弹性胶囊指示点；
-/// - 点击任意海报支持长按快捷收藏菜单与进入详情页。
+/// 近期热门的共享舞台。各样式只决定排版和转场，共用数据、索引、手势仲裁、收藏和详情入口。
 struct ExploreCinemaHeroView: View {
+    let style: ExploreCarouselStyle
+    let isPreviewing: Bool
+    let motionEnabled: Bool
     let type: SubjectType
     let heroContext: HeroLayoutContext
     let load: Load<[SubjectBo]>
@@ -25,6 +25,7 @@ struct ExploreCinemaHeroView: View {
     @State private var dragOffsetX: CGFloat = 0
     @State private var isHorizontalDragging = false
     @State private var pairLeadingIndex = 0
+    @GestureState private var touchingRuler = false
 
     private var coverQuality: CoverQuality {
         container.preferences?.coverQuality ?? .default
@@ -46,9 +47,21 @@ struct ExploreCinemaHeroView: View {
                     heroEmptyPlaceholder
                 } else {
                     let safeIndex = min(max(0, currentIndex), items.count - 1)
-                    let activeSubject = items[safeIndex]
-                    heroGalleryStage(items: items, activeIndex: safeIndex)
-                    heroMetadataBlock(subject: activeSubject, rankIndex: safeIndex, count: items.count)
+                    if style == .cinema {
+                        heroGalleryStage(items: items, activeIndex: safeIndex)
+                        heroMetadataBlock(subject: items[safeIndex], rankIndex: safeIndex, count: items.count)
+                            .disabled(isPreviewing)
+                    } else {
+                        ZStack(alignment: .bottom) {
+                            heroGalleryStage(items: items, activeIndex: safeIndex)
+                            if items.count > 1 {
+                                ExploreCarouselRuler(
+                                    items: items, selection: safeIndex, style: style,
+                                    quality: coverQuality, onSelect: onSelectIndex, touchState: $touchingRuler
+                                )
+                            }
+                        }
+                    }
                 }
 
             case .failed(let failure):
@@ -56,16 +69,28 @@ struct ExploreCinemaHeroView: View {
                     .frame(height: ExploreMetrics.heroStageHeight)
             }
         }
-        .padding(.top, max(heroContext.restingTopInset + ChogumiSpacing.xs, ExploreMetrics.heroTopContentOffset))
-        .padding(.bottom, ChogumiSpacing.md)
+        .padding(.top, style == .curtain ? 0 : max(heroContext.restingTopInset + ChogumiSpacing.xs, ExploreMetrics.heroTopContentOffset))
+        .padding(.bottom, style == .cinema ? ChogumiSpacing.md : 0)
         .frame(width: heroContext.screenWidth, height: heroContext.heroHeight, alignment: .bottom)
     }
 
-    // MARK: - 3:4 中央主海报与两侧景深画廊
+    private var stepOffset: CGFloat {
+        style == .cinema ? ExploreMetrics.heroSlideStepOffset : max(1, heroContext.screenWidth * 0.68)
+    }
+
+    private var stageHeight: CGFloat {
+        switch style {
+        case .cinema: ExploreMetrics.heroStageHeight
+        case .folio: heroContext.heroHeight - heroContext.restingTopInset - ChogumiSpacing.xs
+        case .curtain: heroContext.heroHeight
+        }
+    }
+
+    // MARK: - 层次与手势
 
     private func heroGalleryStage(items: [SubjectBo], activeIndex: Int) -> some View {
         let count = items.count
-        let dragDelta = dragOffsetX / ExploreMetrics.heroSlideStepOffset
+        let dragDelta = dragOffsetX / stepOffset
 
         return ZStack {
             ForEach(Array(items.enumerated()), id: \.element.id) { index, subject in
@@ -73,46 +98,43 @@ struct ExploreCinemaHeroView: View {
                     from: activeIndex, to: index, count: count, dragDelta: dragDelta,
                     pairLeadingIndex: pairLeadingIndex
                 )
-                if abs(effectiveDelta) <= ChogumiHorizontalCarouselSwipeMath.visibilityDeltaLimit {
-                    let geo = ExplorePresentation.cinemaSlideGeometry(
-                        delta: effectiveDelta,
-                        stepOffset: ExploreMetrics.heroSlideStepOffset
+                if style == .cinema && abs(effectiveDelta) <= ChogumiHorizontalCarouselSwipeMath.visibilityDeltaLimit {
+                    cinemaCard(subject: subject, index: index, active: activeIndex, delta: effectiveDelta)
+                } else if style != .cinema && abs(effectiveDelta) <= 1 {
+                    let active = index == activeIndex
+                    let score = features.publicRatings && subject.ratingScore > 0 ? subject.ratingScore : nil
+                    let caption = ExploreCarouselCaption(
+                        subject: subject, index: index, score: score, style: style
                     )
-                    let isActive = index == activeIndex
-                    heroSlideCard(
-                        subject: subject,
-                        isActive: isActive,
-                        dimOpacity: geo.dimOpacity,
-                        onTap: {
-                            guard !isHorizontalDragging else { return }
-                            if isActive {
-                                openSubject(subject)
-                            } else {
-                                let anim = ChogumiMotion.resolved(
-                                    ChogumiMotion.tapPlace,
-                                    reducedMotion: reduceMotion,
-                                    allowCrossFade: false
-                                )
-                                withAnimation(anim) {
-                                    onSelectIndex(index)
-                                }
-                            }
-                        }
-                    )
-                    .scaleEffect(geo.scale)
-                    .rotation3DEffect(
-                        .degrees(geo.rotationDegrees),
-                        axis: (x: 0, y: 1, z: 0),
-                        perspective: ExploreMetrics.heroSlidePerspective
-                    )
-                    .offset(x: geo.offsetX)
-                    .opacity(geo.opacity)
-                    .zIndex(geo.zIndex)
+                    let card = heroSlideCard(subject: subject, isActive: active, dimOpacity: 0) {
+                        guard !isHorizontalDragging, active else { return }
+                        openSubject(subject)
+                    }
+                    if style == .folio {
+                        ExploreFolioSlide(
+                            index: index, delta: effectiveDelta, width: heroContext.screenWidth,
+                            motionEnabled: motionEnabled && active && !isHorizontalDragging && !touchingRuler,
+                            poster: card, caption: caption
+                        )
+                        .padding(.bottom, ExploreMetrics.carouselRulerHeight)
+                        .zIndex(-effectiveDelta)
+                        .allowsHitTesting(active)
+                        .accessibilityHidden(!active)
+                    } else {
+                        ExploreCurtainSlide(
+                            delta: effectiveDelta, context: heroContext,
+                            poster: card, caption: caption.opacity(touchingRuler ? 0 : 1)
+                        )
+                        .zIndex(-effectiveDelta)
+                        .allowsHitTesting(active)
+                        .accessibilityHidden(!active)
+                    }
                 }
             }
+            .allowsHitTesting(!isPreviewing)
         }
         .frame(maxWidth: .infinity)
-        .frame(height: ExploreMetrics.heroStageHeight)
+        .frame(height: stageHeight)
         .contentShape(.rect)
         .chogumiWheelSwipeExcluded()
         .chogumiHorizontalPanGesture(
@@ -133,6 +155,7 @@ struct ExploreCinemaHeroView: View {
                 )
             }
         )
+        .onChange(of: style) { _, _ in resetHeroDragImmediately() }
         .onChange(of: reduceMotion) { _, isReduced in
             if isReduced, dragOffsetX != 0 || isHorizontalDragging {
                 resetHeroDragImmediately()
@@ -160,9 +183,10 @@ struct ExploreCinemaHeroView: View {
     private func handleHeroPanChanged(_ translationX: CGFloat, count: Int) {
         let clamped = ChogumiHorizontalCarouselSwipeMath.clampedDragOffsetX(
             translationX,
-            stepOffset: ExploreMetrics.heroSlideStepOffset,
+            stepOffset: stepOffset,
             itemCount: count,
-            reduceMotion: reduceMotion
+            reduceMotion: reduceMotion,
+            maxStepMultiple: style == .cinema ? ChogumiHorizontalCarouselSwipeMath.maxDragStepMultiple : 1
         )
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
@@ -220,6 +244,42 @@ struct ExploreCinemaHeroView: View {
         }
     }
 
+    private func cinemaCard(subject: SubjectBo, index: Int, active: Int, delta: CGFloat) -> some View {
+        let geo = ExplorePresentation.cinemaSlideGeometry(
+            delta: delta, stepOffset: ExploreMetrics.heroSlideStepOffset
+        )
+        return heroSlideCard(subject: subject, isActive: index == active, dimOpacity: geo.dimOpacity) {
+            guard !isHorizontalDragging else { return }
+            if index == active {
+                openSubject(subject)
+            } else {
+                let anim = ChogumiMotion.resolved(ChogumiMotion.tapPlace, reducedMotion: reduceMotion, allowCrossFade: false)
+                withAnimation(anim) { onSelectIndex(index) }
+            }
+        }
+        .scaleEffect(geo.scale)
+        .rotation3DEffect(
+            .degrees(geo.rotationDegrees), axis: (x: 0, y: 1, z: 0),
+            perspective: ExploreMetrics.heroSlidePerspective
+        )
+        .offset(x: geo.offsetX)
+        .opacity(geo.opacity)
+        .zIndex(geo.zIndex)
+    }
+
+    private var posterSize: CGSize {
+        switch style {
+        case .cinema:
+            return CGSize(width: ExploreMetrics.heroPosterWidth, height: ExploreMetrics.heroPosterHeight)
+        case .folio:
+            let height = min(heroContext.screenWidth * ExploreMetrics.folioHeightRatio,
+                             stageHeight - ExploreMetrics.carouselRulerHeight - ChogumiSpacing.lg)
+            return CGSize(width: height * ExploreMetrics.folioAspectRatio, height: height)
+        case .curtain:
+            return CGSize(width: heroContext.screenWidth, height: stageHeight)
+        }
+    }
+
     private func heroSlideCard(
         subject: SubjectBo,
         isActive: Bool,
@@ -228,14 +288,20 @@ struct ExploreCinemaHeroView: View {
     ) -> some View {
         let pendingMark = marks.pending(for: subject.id)
         let collectionType = pendingMark?.type ?? marks.types[subject.id]
-        let radius = ChogumiRadius.xl
+        let radius = switch style {
+        case .cinema: ChogumiRadius.xl
+        case .folio: ChogumiRadius.md
+        case .curtain: CGFloat.zero
+        }
 
         return Button(action: onTap) {
             SubjectPoster(
                 rawURL: subject.coverURL,
                 quality: coverQuality,
                 cornerRadius: radius,
-                maxPixelSize: ExploreMetrics.heroPosterMaxPixelSize,
+                alignment: style == .cinema ? .center : .top,
+                showsBorder: style != .curtain,
+                maxPixelSize: style == .curtain ? ExploreMetrics.curtainMaxPixelSize : ExploreMetrics.heroPosterMaxPixelSize,
                 onPaletteResolved: { palette in
                     onPaletteResolved(subject.id, palette)
                 }
@@ -258,13 +324,14 @@ struct ExploreCinemaHeroView: View {
                                 }
                             }
                         )
+                        .padding(.top, style == .curtain ? heroContext.restingTopInset : 0)
                     }
                 }
                 .allowsHitTesting(false)
             }
-            .frame(width: ExploreMetrics.heroPosterWidth, height: ExploreMetrics.heroPosterHeight)
+            .frame(width: posterSize.width, height: posterSize.height)
             .shadow(
-                color: Color.black.opacity(isActive ? (colorScheme == .dark ? 0.56 : 0.24) : 0.14),
+                color: style == .cinema ? Color.black.opacity(isActive ? (colorScheme == .dark ? 0.56 : 0.24) : 0.14) : .clear,
                 radius: isActive ? ExploreMetrics.heroPosterShadowRadius : 10,
                 x: 0,
                 y: isActive ? ExploreMetrics.heroPosterShadowY : 6
@@ -275,7 +342,7 @@ struct ExploreCinemaHeroView: View {
         .chogumiCardZoomSource(
             target: isActive ? .subject(id: subject.id) : nil,
             surface: "explore.cinemaHero.\(type.rawValue)",
-            cornerRadius: radius
+            cornerRadius: style == .curtain ? nil : radius
         )
         .subjectCollectionContextMenu(
             subjectId: subject.id,
@@ -326,8 +393,27 @@ struct ExploreCinemaHeroView: View {
 
     // MARK: - 骨架与空回落（与就绪态共享完全一致的垂直几何高度）
 
-    private var heroSkeletonContent: some View {
-        Group {
+    @ViewBuilder private var heroSkeletonContent: some View {
+        switch style {
+        case .curtain:
+            LinearGradient(
+                colors: [ChogumiColors.skeletonFill, .clear], startPoint: .center, endPoint: .bottom
+            )
+            .frame(width: posterSize.width, height: posterSize.height)
+            .accessibilityHidden(true)
+        case .folio:
+            ExploreFolioSlide(
+                index: 0, delta: 0, width: heroContext.screenWidth, motionEnabled: false,
+                poster: ChogumiCornerShape(radius: ChogumiRadius.md)
+                    .fill(ChogumiColors.skeletonFill)
+                    .frame(width: posterSize.width, height: posterSize.height),
+                caption: Capsule().fill(ChogumiColors.skeletonFill)
+                    .frame(width: ChogumiSpacing.lg, height: posterSize.height * 0.55)
+            )
+            .padding(.bottom, ExploreMetrics.carouselRulerHeight)
+            .frame(height: stageHeight)
+            .accessibilityHidden(true)
+        case .cinema:
             ZStack {
                 ChogumiCornerShape(radius: ChogumiRadius.xl)
                     .fill(ChogumiColors.skeletonFill)

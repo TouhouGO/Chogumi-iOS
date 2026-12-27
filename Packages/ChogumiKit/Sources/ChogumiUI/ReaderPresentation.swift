@@ -902,7 +902,7 @@ public enum BlogReadingPresentation {
     /// 构造日志作者副行无中点元信息片段（日期 + 预计阅读时长）。
     public nonisolated static func headerMetaParts(
         createdAtMillis: Int64,
-        rawContent: String,
+        readingMinutes: Int,
         nowMillis: Int64,
         timeZone: TimeZone = BangumiSite.displayTimeZone
     ) -> [String] {
@@ -915,8 +915,7 @@ public enum BlogReadingPresentation {
         if !dateText.isEmpty {
             parts.append(dateText)
         }
-        let minutes = estimatedReadingMinutes(for: rawContent)
-        parts.append("阅读约 \(String(minutes)) 分钟")
+        parts.append("阅读约 \(String(readingMinutes)) 分钟")
         return parts
     }
 }

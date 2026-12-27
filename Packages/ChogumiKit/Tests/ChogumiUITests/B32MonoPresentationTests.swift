@@ -424,14 +424,13 @@ final class B32MonoPresentationTests: XCTestCase {
             item: visibleFloors[0].thread.anchor,
             floorNumber: visibleFloors[0].number,
             isReply: false,
-            publicRatings: true,
-            nowMillis: 1_700_003_600_000,
-            timeZone: tz
+            publicRatings: true
         )
         XCTAssertEqual(firstHeader.floorNumberText, "#1")
-        XCTAssertEqual(firstHeader.timeText, "1 小时前")
+        let timeText = firstHeader.timeText(nowMillis: 1_700_003_600_000, timeZone: tz)
+        XCTAssertEqual(timeText, "1 小时前")
         assertZeroMiddleDotsAndCommas(in: firstHeader.floorNumberText ?? "")
-        assertZeroMiddleDotsAndCommas(in: firstHeader.timeText)
+        assertZeroMiddleDotsAndCommas(in: timeText)
     }
 
     // MARK: - 滚动阈值、乐观计数与圆形纹章视图渲染校验

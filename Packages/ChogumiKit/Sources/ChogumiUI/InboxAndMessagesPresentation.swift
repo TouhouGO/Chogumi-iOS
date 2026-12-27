@@ -47,6 +47,46 @@ public enum InboxLayoutMetrics {
     public static nonisolated let recipientAvatarSize: CGFloat = 40
 }
 
+/// 右侧操作和「+」菜单共用一个判断。未连接时只禁用附件，不影响文字发送。
+public enum DollarsComposerAction: Equatable, Sendable {
+    case record, send, uploading
+
+    public init(text: String, hasAttachment: Bool, uploading: Bool) {
+        if uploading { self = .uploading }
+        else if hasAttachment || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { self = .send }
+        else { self = .record }
+    }
+}
+
+/// 聊天室用扣除上下栏后的可见高度计算底边，所有位置都从正文起点量起。
+public struct DollarsViewport: Equatable, Sendable {
+    public let top: CGFloat
+    public let height: CGFloat
+    public let bottom: CGFloat
+
+    public init(top: CGFloat, height: CGFloat, contentHeight: CGFloat) {
+        self.top = top
+        self.height = height
+        bottom = max(0, contentHeight - height)
+    }
+
+    public var nearBottom: Bool { bottom == 0 || bottom - top < ChogumiSpacing.sm }
+
+    /// 首屏到达时只继承用户向上翻过的距离，不继承占位内容的回弹或估高。
+    public var distanceFromBottom: CGFloat { nearBottom ? 0 : bottom - max(0, top) }
+
+    public func offsetFromBottom(_ distance: CGFloat) -> CGFloat {
+        min(bottom, max(0, bottom - distance))
+    }
+
+    /// 只校正内容边界变化后留下的空隙或遮挡。单独的系统位置回写不能再触发定位。
+    public func bottomCorrection(after previous: Self) -> CGFloat? {
+        guard height > 0, bottom > 0, abs(bottom - previous.bottom) > 0.5,
+              abs(bottom - top) > ChogumiSpacing.sm else { return nil }
+        return bottom
+    }
+}
+
 /// 只读短信会话（系统通知或网页未渲染回复表单）的底部提示栏：
 /// 挂载于 `PmConversationScreen` 的 `.safeAreaBar(edge: .bottom)`，采用原生 Liquid Glass 承载，零交互动作、零中点符号与零硬编码色值。
 public struct ChogumiPmReadOnlyNoticeBar: View {

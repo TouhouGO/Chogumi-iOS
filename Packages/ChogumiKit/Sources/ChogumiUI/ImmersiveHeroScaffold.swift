@@ -119,6 +119,16 @@ public enum HeroLayoutMetrics {
         )
     }
 
+    /// 需要保留点击、上下文菜单和缩放源的滚动层封面，用与详情背板相同的贴顶高度。
+    /// 以底边为锚点等比放大，顶边抵消下拉位移，正常上滚时保持原尺寸。
+    public nonisolated static func pinnedArtworkScale(context: HeroLayoutContext, viewportMinY: CGFloat) -> CGFloat {
+        // 滚动层的头图有 -restingTopInset 偏移。还原物理顶边时只加静止基线，不能叠加刷新控件高度。
+        let top = viewportMinY + context.restingTopInset
+        let height = context.heroHeight
+        guard height.isFinite, height > 0, top.isFinite, top > 0 else { return 1 }
+        return pinnedArtworkLayout(heroHeight: height, scrolledY: -top).effectiveHeight / height
+    }
+
     /// 计算上滑越过头图时画布柔光沉降进度（`0...1`）：静止与下拉期间恒为 `0`，
     /// 当 `scrolledY` 自 `heroHeight * 0.10` 推至 `heroHeight * 0.65` 时平滑递增至 `1`，引导画面落定于纯黑/暖白阅读画布。
     public nonisolated static func scrollSinkProgress(

@@ -8,6 +8,18 @@ from tools.guards.check_explore import check_file_contract
 
 
 class CheckExploreTests(unittest.TestCase):
+    def test_carousel_stops_motion_and_keeps_curtain_full_bleed(self) -> None:
+        root = "Chogumi/Features/Explore/"
+        hits = check_file_contract(root + "ExploreFolioSlide.swift", "// stopDeviceMotionUpdates()")
+        self.assertTrue(any("stopDeviceMotionUpdates" in h for h in hits))
+        self.assertTrue(any("accessibilityReduceMotion" in h for h in hits))
+        self.assertTrue(any("onScrollVisibilityChange" in h for h in hits))
+        curtain = root + "ExploreCurtainSlide.swift"
+        pinned = "let scale = HeroLayoutMetrics.pinnedArtworkScale(context: context, viewportMinY: y)"
+        self.assertTrue(check_file_contract(curtain, pinned + "\nposter.overlay { SubjectPoster(rawURL: url) }"))
+        self.assertTrue(check_file_contract(curtain, "poster.mask { gradient }"))
+        self.assertEqual(check_file_contract(curtain, pinned + "\nposter.mask { gradient }"), [])
+
     def test_catches_forbidden_shelf_jargon_in_explore_and_search_strings(self) -> None:
         bad_search = 'let label = "固定到探索页货架"\n'
         hits = check_file_contract("Chogumi/Features/Search/SearchScreen.swift", bad_search)

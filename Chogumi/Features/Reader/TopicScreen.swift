@@ -349,6 +349,7 @@ struct TopicScreen: View {
                                     .id(floor.thread.anchor.id)
                                 }
                             }
+                            .modifier(CommentFloorColumnLayout())
                         }
                     }
                 }

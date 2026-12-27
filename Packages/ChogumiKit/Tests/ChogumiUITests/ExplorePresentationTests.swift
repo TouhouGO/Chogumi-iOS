@@ -8,6 +8,23 @@ import UIKit
 import XCTest
 
 final class ExplorePresentationTests: XCTestCase {
+    func testCarouselChoicesAndDomainIsolation() {
+        XCTAssertEqual(ExploreCarouselStyle.allCases.map(\.title), ["影院", "扉页", "流幕"])
+        XCTAssertEqual(ExploreCarouselStyle.stored("unknown"), .cinema)
+        XCTAssertEqual(ExploreCarouselStyle.stored("folio"), .folio)
+        XCTAssertEqual(Set(ExplorePresentation.subjectTypes.map(ExploreCarouselStyle.storageKey)).count, 5)
+    }
+
+    func testCarouselRulerClampsAndFolioLimitsMotion() {
+        XCTAssertEqual(ExploreCarouselStyle.index(at: -0.2, count: 8), 0)
+        XCTAssertEqual(ExploreCarouselStyle.index(at: 0.51, count: 8), 4)
+        XCTAssertEqual(ExploreCarouselStyle.index(at: 1.1, count: 8), 7)
+        XCTAssertEqual(ExploreCarouselStyle.index(at: 0.7, count: 1), 0)
+        XCTAssertEqual(ExploreCarouselStyle.tilt(radians: 0), 0)
+        XCTAssertEqual(ExploreCarouselStyle.tilt(radians: 1), 4)
+        XCTAssertEqual(ExploreCarouselStyle.tilt(radians: -1), -4)
+    }
+
     private let forbiddenMiddleDots: [Character] = [
         "\u{00B7}", "\u{2022}", "\u{30FB}", "\u{22C5}", "\u{2219}", "\u{2027}", "\u{FF65}",
     ]

@@ -18,6 +18,8 @@ struct ExploreScreen: View {
 
     @State private var viewModel: ExploreViewModel
     @State private var arranger: ExploreArranger
+    @State private var choosingStyle = false
+
     @State private var scrollStore = ChogumiWheelPagerScrollStore<SubjectType>()
     @State private var retapTracker = ChogumiRootTabRetapTracker()
     @State private var retapRefreshGeneration: UInt64 = 0
@@ -62,6 +64,15 @@ struct ExploreScreen: View {
     }
     #endif
 
+    private var showsArrangeList: Bool { arranger.isActive && !choosingStyle }
+
+    private var activeCover: String? {
+        let type = viewModel.selectedType
+        guard let items = viewModel.trendingLoad(for: type).valueOrNil?.prefix(ExploreMetrics.heroMaxItems),
+              !items.isEmpty else { return nil }
+        return items[min(max(0, viewModel.heroIndex(for: type)), items.count - 1)].coverURL
+    }
+
     private var isDomainSwipeEnabled: Bool {
         !arranger.isActive
             && editingCollectionTarget == nil
@@ -90,10 +101,10 @@ struct ExploreScreen: View {
             ) { domainType in
                 browsePage(for: domainType)
             }
-            .allowsHitTesting(!arranger.isActive)
-            .accessibilityHidden(arranger.isActive)
+            .allowsHitTesting(!showsArrangeList)
+            .accessibilityHidden(showsArrangeList)
 
-            if arranger.isActive {
+            if showsArrangeList {
                 arrangePage(for: viewModel.selectedType)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .chogumiCanvasBackground()
@@ -101,11 +112,11 @@ struct ExploreScreen: View {
                     .zIndex(1)
             }
         }
-        .animation(modeSwitchAnimation, value: arranger.isActive)
+        .animation(modeSwitchAnimation, value: showsArrangeList)
         .navigationTitle(Text(verbatim: "探索"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if arranger.isActive {
+            if showsArrangeList {
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
                         addSheetSourceID = Self.addModuleSourceID
@@ -120,7 +131,7 @@ struct ExploreScreen: View {
                     }
                 }
                 .chogumiSheetZoomSource(id: Self.addModuleSourceID, in: sheetTransitionNamespace)
-            } else {
+            } else if !choosingStyle {
                 ToolbarItem(placement: .topBarLeading) {
                     TodayLeadingAvatarButton(
                         rawAvatarURL: container.currentUserProfile.valueOrNil?.avatarURL,
@@ -143,28 +154,45 @@ struct ExploreScreen: View {
                 ) { type in
                     type.displayName
                 }
+                .disabled(choosingStyle)
             }
             .sharedBackgroundVisibility(.hidden)
 
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    if arranger.isActive {
-                        exitArrangeMode()
-                    } else {
-                        enterArrangeMode()
+            if !choosingStyle {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        if arranger.isActive {
+                            exitArrangeMode()
+                        } else {
+                            enterArrangeMode()
+                        }
+                    } label: {
+                        SwiftUI.Label {
+                            Text(verbatim: arranger.isActive ? "完成整理" : "整理模块")
+                        } icon: {
+                            Image(systemName: arranger.isActive ? "checkmark" : "square.grid.2x2")
+                                .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
+                                .foregroundStyle(arranger.isActive ? ChogumiColors.accent : ChogumiColors.inkPrimary)
+                        }
+                        .labelStyle(.iconOnly)
                     }
-                } label: {
-                    SwiftUI.Label {
-                        Text(verbatim: arranger.isActive ? "完成整理" : "整理模块")
-                    } icon: {
-                        Image(systemName: arranger.isActive ? "checkmark" : "square.grid.2x2")
-                            .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
-                            .foregroundStyle(arranger.isActive ? ChogumiColors.accent : ChogumiColors.inkPrimary)
-                    }
-                    .labelStyle(.iconOnly)
+                    .disabled(!arranger.isActive && !viewModel.isLayoutLoaded(for: viewModel.selectedType))
                 }
-                .disabled(!arranger.isActive && !viewModel.isLayoutLoaded(for: viewModel.selectedType))
             }
+        }
+        .sheet(isPresented: $choosingStyle) {
+            ExploreCarouselPicker(
+                type: viewModel.selectedType,
+                cover: activeCover,
+                quality: container.preferences?.coverQuality ?? .default,
+                onReturn: { choosingStyle = false },
+                onFinish: exitArrangeMode
+            )
+            .chogumiShellEnvironment(container: container, router: router)
+            .preferredColorScheme(container.preferredColorScheme)
+            .presentationDetents([.height(ExploreMetrics.stylePanelHeight)])
+            .presentationBackgroundInteraction(.enabled)
+            .presentationDragIndicator(.visible)
         }
         .sheet(
             isPresented: $bindableArranger.isAddSheetPresented,
@@ -228,6 +256,7 @@ struct ExploreScreen: View {
             viewModel.handleSessionOrNsfwChanged()
         }
         .onChange(of: arranger.isActive) { _, isActive in
+            if !isActive { choosingStyle = false }
             if router.isExploreArranging != isActive {
                 router.isExploreArranging = isActive
             }
@@ -267,26 +296,34 @@ struct ExploreScreen: View {
             },
             scrollPosition: ChogumiWheelPagerScrollModifier(store: scrollStore, item: domainType)
         ) { heroContext in
-            ExploreCinemaHeroView(
-                type: domainType,
-                heroContext: heroContext,
-                load: viewModel.trendingLoad(for: domainType),
-                currentIndex: viewModel.heroIndex(for: domainType),
-                container: container,
-                markOrigin: viewModel.markOrigin,
-                marks: viewModel.collectionMarks,
-                onSelectIndex: { idx in
-                    viewModel.setHeroIndex(idx, for: domainType)
-                },
-                onPaletteResolved: { subjectId, palette in
-                    viewModel.recordResolvedPalette(palette, for: subjectId)
-                },
-                onRetry: {
-                    viewModel.retryTrending(for: domainType)
-                },
-                onOpenSubject: openSubject,
-                onEditCollection: editSubjectCollection
-            )
+            ExploreCarouselPreference(type: domainType) { style in
+                ExploreCinemaHeroView(
+                    style: style.wrappedValue,
+                    isPreviewing: choosingStyle,
+                    motionEnabled: domainType == viewModel.selectedType && !showsArrangeList
+                        && router.selectedTab == .explore && !router.hasPushedSubpage
+                        && !router.isSidebarOpen && editingCollectionTarget == nil,
+                    type: domainType,
+                    heroContext: heroContext,
+                    load: viewModel.trendingLoad(for: domainType),
+                    currentIndex: viewModel.heroIndex(for: domainType),
+                    container: container,
+                    markOrigin: viewModel.markOrigin,
+                    marks: viewModel.collectionMarks,
+                    onSelectIndex: { idx in
+                        viewModel.setHeroIndex(idx, for: domainType)
+                    },
+                    onPaletteResolved: { subjectId, palette in
+                        viewModel.recordResolvedPalette(palette, for: subjectId)
+                    },
+                    onRetry: {
+                        viewModel.retryTrending(for: domainType)
+                    },
+                    onOpenSubject: openSubject,
+                    onEditCollection: editSubjectCollection
+                )
+                .animation(modeSwitchAnimation, value: style.wrappedValue)
+            }
         } body: {
             VStack(alignment: .leading, spacing: ExploreMetrics.sectionSpacing) {
                 ExploreConsoleStripView(entries: entries) { entry in
@@ -304,6 +341,8 @@ struct ExploreScreen: View {
                 }
             }
             .padding(.bottom, ExploreMetrics.pageBottomInset)
+            .allowsHitTesting(!choosingStyle)
+            .accessibilityHidden(choosingStyle)
         }
     }
 
@@ -422,6 +461,11 @@ struct ExploreScreen: View {
             )
             ExploreArrangeListView(
                 type: domainType,
+                activeCover: activeCover,
+                onChooseStyle: {
+                    scrollStore.scrollToTop(for: domainType)
+                    choosingStyle = true
+                },
                 rows: rows,
                 content: viewModel.content(for: domainType),
                 coverQuality: container.preferences?.coverQuality ?? .default,
@@ -516,6 +560,7 @@ struct ExploreScreen: View {
 
     private func exitArrangeMode() {
         withAnimation(modeSwitchAnimation) {
+            choosingStyle = false
             arranger.exit()
             router.isExploreArranging = false
         }
@@ -551,7 +596,7 @@ struct ExploreScreen: View {
     }
 
     private func openSubject(_ subjectId: Int) {
-        router.openSubject(id: subjectId)
+        router.openSubject(id: subjectId, fromRootOf: .explore)
     }
 
     private func editSubjectCollection(_ subject: SubjectBo) {

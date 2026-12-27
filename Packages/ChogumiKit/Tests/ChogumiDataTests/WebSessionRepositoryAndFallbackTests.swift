@@ -35,6 +35,136 @@ private final class StubWebTransport: HTTPTransport {
     }
 }
 
+final class DollarsRepositoryTests: XCTestCase {
+    private func makeRepository(_ store: TokenStore, _ transport: StubWebTransport) -> DollarsRepository {
+        let key = SymmetricKey(size: .bits256)
+        let web = WebSessionRepository(
+            tokenStore: store, cipher: KeychainCookieCipher { key }, api: WebSessionAPI(transport: transport)
+        )
+        return DollarsRepository(tokenStore: store, webSessions: web, api: ReDollarsAPI(transport: transport))
+    }
+
+    func testVerificationFailureLeavesPostRetryableUntilActualSubmission() async throws {
+        let store = TokenStore(backend: InMemoryTokenStorageBackend())
+        let pending = try await store.beginSession(accessToken: "app")
+        let session = try await store.completeSession(pending, userId: 42, username: "viewer")
+        let transport = StubWebTransport { request, _, index in
+            if index == 0 { throw URLError(.timedOut) }
+            if index == 1 { throw URLError(.networkConnectionLost) }
+            if request.httpMethod == "POST" { throw URLError(.timedOut) }
+            let html = #"<script>var CHOBITS_UID = 42;</script><input type="hidden" name="formhash" value="f1">"#
+            return (Data(html.utf8), StubWebTransport.response(url: request.url!, status: 200))
+        }
+        let key = SymmetricKey(size: .bits256)
+        let web = WebSessionRepository(
+            tokenStore: store, cipher: KeychainCookieCipher { key }, api: WebSessionAPI(transport: transport)
+        )
+        try await web.save(for: session, session: WebSession(cookie: "chii_auth=fixture"))
+        let room = DollarsRepository(tokenStore: store, webSessions: web, api: ReDollarsAPI(transport: transport))
+        var initial = DollarsNotes()
+        let id = try initial.stage("你好", clearDraft: true) { _ in }
+        initial.draft = "下一条"
+        let notes = Mutex(initial)
+        for (index, expected) in [Failure.timeout, .interrupted, .timeout].enumerated() {
+            let result = try await room.post("你好", session: session) {
+                try notes.withLock { state in
+                    guard try state.prepare(id, history: .init(), persist: { _ in }) != nil else { throw Failure.storage }
+                }
+            }
+            XCTAssertEqual(result.failureOrNil, expected)
+            let saved = try notes.withLock { try JSONEncoder().encode($0) }
+            let restored = try JSONDecoder().decode(DollarsNotes.self, from: saved)
+            XCTAssertEqual(restored.draft, "下一条")
+            XCTAssertEqual(restored.outbox.first?.canRetry, index < 2)
+        }
+        XCTAssertEqual(transport.recordedRequests.map(\.httpMethod), ["GET", "GET", "GET", "POST"])
+    }
+
+    func testFirstComponentPageCannotHideTrimmedHistory() async throws {
+        let store = TokenStore(backend: InMemoryTokenStorageBackend())
+        let pending = try await store.beginSession(accessToken: "app")
+        let viewer = try await store.completeSession(pending, userId: 42, username: "viewer")
+        let transport = StubWebTransport { request, _, _ in
+            let json = #"[{"db_id":12,"uid":7,"timestamp":501,"message":"最新"}]"#
+            return (Data(json.utf8), StubWebTransport.response(url: request.url!, status: 200))
+        }
+        let room = makeRepository(store, transport)
+        let site = DollarsHistory().merging((1...500).map {
+            DollarsMessage(id: String($0), uid: 7, nickname: "", avatar: nil, timestamp: Int64($0), body: "消息", mine: false)
+        })
+        let first = try await room.timeline(site, session: viewer, component: true)
+        XCTAssertEqual(first.valueOrNil?.oldestReached, false)
+        let empty = try await room.timeline(DollarsHistory(), session: viewer, component: true)
+        XCTAssertEqual(empty.valueOrNil?.oldestReached, true)
+    }
+
+    func testNeverForwardsApplicationCredentialsEvenIfExchangeReturnsOne() async throws {
+        let store = TokenStore(backend: InMemoryTokenStorageBackend())
+        let pending = try await store.beginSession(accessToken: "app")
+        let viewer = try await store.completeSession(pending, userId: 42, username: "viewer")
+        let transport = StubWebTransport { request, _, _ in
+            XCTAssertEqual(request.url?.lastPathComponent, "token-login")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            let json = #"{"status":true,"user":{"id":42},"token":"app"}"#
+            return (Data(json.utf8), StubWebTransport.response(url: request.url!, status: 200))
+        }
+        let room = makeRepository(store, transport)
+        for (value, oauth) in [("app", true), ("app", false), ("a b", false), ("popup", true)] {
+            let outcome = try await room.authorize(value, oauth: oauth, session: viewer)
+            XCTAssertEqual(outcome.failureOrNil, .badResponse)
+        }
+        XCTAssertEqual(transport.recordedRequests.count, 1)
+    }
+
+    func testSessionChangeDuringExchangeStopsBeforeMeRequest() async throws {
+        let store = TokenStore(backend: InMemoryTokenStorageBackend())
+        let pending = try await store.beginSession(accessToken: "first")
+        let viewer = try await store.completeSession(pending, userId: 42, username: "viewer")
+        let transport = StubWebTransport { request, _, _ in
+            _ = try await store.beginSession(accessToken: "next")
+            let json = #"{"status":true,"user":{"id":42},"token":"component"}"#
+            return (Data(json.utf8), StubWebTransport.response(url: request.url!, status: 200))
+        }
+        let outcome = try await makeRepository(store, transport).authorize("popup", oauth: true, session: viewer)
+        XCTAssertEqual(outcome.failureOrNil, .sessionChanged)
+        XCTAssertEqual(transport.recordedRequests.map { $0.url?.lastPathComponent }, ["token-login"])
+    }
+
+    func testRevisionIsBoundToTheVerifiedSessionAndAuthor() async throws {
+        let store = TokenStore(backend: InMemoryTokenStorageBackend())
+        let pending = try await store.beginSession(accessToken: "app")
+        let viewer = try await store.completeSession(pending, userId: 42, username: "viewer")
+        let transport = StubWebTransport { request, follow, _ in
+            XCTAssertFalse(follow)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer component")
+            XCTAssertNil(request.value(forHTTPHeaderField: "Cookie"))
+            let json = #"{"status":true,"user":{"id":42}}"#
+            return (Data(json.utf8), StubWebTransport.response(url: request.url!, status: 200))
+        }
+        let room = makeRepository(store, transport)
+        let result = try await room.authorize("component", oauth: false, session: viewer)
+        let identity = try XCTUnwrap(result.valueOrNil)
+        let other = DollarsMessage(id: "a", uid: 7, nickname: "", avatar: nil, timestamp: 1, body: "甲", mine: true, roomID: 8)
+        let denied = try await room.revise(other, replacement: nil, identity: identity, expectedSession: viewer)
+        XCTAssertEqual(denied.failureOrNil, .badResponse)
+        let own = DollarsMessage(id: "b", uid: 42, nickname: "", avatar: nil, timestamp: 2, body: "乙", mine: true, roomID: 9)
+        let edit = try await room.revise(own, replacement: "丙", identity: identity, expectedSession: viewer)
+        let edited = try XCTUnwrap(edit.valueOrNil)
+        XCTAssertTrue(edited.edited)
+        let withdrawn = try await room.revise(edited, replacement: nil, identity: identity, expectedSession: viewer)
+        XCTAssertEqual(withdrawn.valueOrNil?.removed, true)
+        let next = try await store.beginSession(accessToken: "new")
+        let renewed = try await store.completeSession(next, userId: 42, username: "viewer")
+        let stale = try await room.revise(own, replacement: "丁", identity: identity, expectedSession: renewed)
+        XCTAssertEqual(stale.failureOrNil, .sessionChanged)
+        let staleReaction = try await room.react(id: 9, emoji: "(bgm1)", identity: identity, expectedSession: renewed)
+        XCTAssertEqual(staleReaction.failureOrNil, .sessionChanged)
+        let staleUpload = try await room.upload(Data([1]), audio: false, identity: identity, session: renewed)
+        XCTAssertEqual(staleUpload.failureOrNil, .sessionChanged)
+        XCTAssertEqual(transport.recordedRequests.map(\.httpMethod), ["GET", "PUT", "DELETE"])
+    }
+}
+
 final class WebSessionRepositoryAndFallbackTests: XCTestCase {
     func testKeychainCookieCipherSealOpenAndCorruptHandling() {
         let key = SymmetricKey(size: .bits256)

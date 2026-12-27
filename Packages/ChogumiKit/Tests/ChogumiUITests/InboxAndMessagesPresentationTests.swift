@@ -326,4 +326,53 @@ struct InboxAndMessagesPresentationTests {
             #expect((image?.height ?? 0) >= Int((InboxLayoutMetrics.pmComposerFieldMinHeight + ChogumiSpacing.xs * 2) * 2))
         }
     }
+
+    @Test
+    func dollarsFirstDragCarriesOnlyTheScrolledDistanceAcrossLoading() {
+        let placeholder = DollarsViewport(top: 180, height: 740, contentHeight: 1100)
+        let rows = DollarsViewport(top: 0, height: 740, contentHeight: 2165)
+        #expect(placeholder.distanceFromBottom == 180)
+        #expect(rows.offsetFromBottom(placeholder.distanceFromBottom) == 1245)
+        let bounce = DollarsViewport(top: 392, height: 740, contentHeight: 1100)
+        #expect(bounce.distanceFromBottom == 0)
+        #expect(rows.offsetFromBottom(bounce.distanceFromBottom) == rows.bottom)
+        let short = DollarsViewport(top: 0, height: 740, contentHeight: 600)
+        #expect(short.offsetFromBottom(placeholder.distanceFromBottom) == 0)
+        #expect(DollarsViewport(top: -28, height: 740, contentHeight: 1100).distanceFromBottom == 360)
+    }
+
+    @Test
+    func dollarsAttachmentCollapseAndOffsetWritebackDoNotTriggerMoreScrollRequests() {
+        let preview = DollarsViewport(top: 2523, height: 438, contentHeight: 2961)
+        let pending = DollarsViewport(top: 2545, height: 502, contentHeight: 3047)
+        let writeback = DollarsViewport(top: 2605, height: 502, contentHeight: 3047)
+        #expect(pending.bottomCorrection(after: preview) == nil)
+        #expect(writeback.bottomCorrection(after: pending) == nil)
+        #expect(pending.bottomCorrection(after: writeback) == nil)
+        #expect(pending.nearBottom)
+    }
+
+    @Test
+    func dollarsImageGrowthCorrectsTheBottomOnceAndHonorsShortLists() {
+        let placeholder = DollarsViewport(top: 2736, height: 502, contentHeight: 3243)
+        let photo = DollarsViewport(top: 2736, height: 502, contentHeight: 3482)
+        let aligned = DollarsViewport(top: 2980, height: 502, contentHeight: 3482)
+        #expect(placeholder.nearBottom)
+        #expect(!photo.nearBottom)
+        #expect(photo.bottomCorrection(after: placeholder) == 2980)
+        #expect(photo.bottomCorrection(after: photo) == nil)
+        #expect(aligned.bottomCorrection(after: photo) == nil)
+        let short = DollarsViewport(top: 70, height: 502, contentHeight: 260)
+        #expect(short.bottomCorrection(after: aligned) == nil)
+    }
+
+    @Test
+    func dollarsComposerUsesTheMicrophoneOnlyWhenThereIsNothingToSend() {
+        #expect(DollarsComposerAction(text: "", hasAttachment: false, uploading: false) == .record)
+        #expect(DollarsComposerAction(text: "  \n", hasAttachment: false, uploading: false) == .record)
+        #expect(DollarsComposerAction(text: "好", hasAttachment: false, uploading: false) == .send)
+        #expect(DollarsComposerAction(text: "(musume_41)", hasAttachment: false, uploading: false) == .send)
+        #expect(DollarsComposerAction(text: "", hasAttachment: true, uploading: false) == .send)
+        #expect(DollarsComposerAction(text: "下一条", hasAttachment: true, uploading: true) == .uploading)
+    }
 }
