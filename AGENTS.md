@@ -1,6 +1,6 @@
 # 给 coding agent 的说明
 
-Chogumi iOS 是 bgm.tv（Bangumi）第三方客户端 Chogumi 的 iOS 版：原生 Swift + SwiftUI（UIKit 按需补充），只做 iPhone，不用 KMP。
+Chogumi iOS 是 bgm.tv（Bangumi）第三方客户端 Chogumi 的 iOS 版：原生 Swift + SwiftUI（UIKit 按需补充），以 iPhone 为主，iPad 全屏复用同一套布局，不用 KMP。
 这一页只是路由表，自己不写规则：做一件事之前，先读对应的那一页。
 
 | 要做的事 | 先读 / 先调 |

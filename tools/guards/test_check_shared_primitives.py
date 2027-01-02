@@ -8,6 +8,20 @@ from tools.guards.check_shared_primitives import check_file_content
 
 
 class CheckSharedPrimitivesTests(unittest.TestCase):
+    def test_ipad_tab_width_does_not_force_compact_pages(self) -> None:
+        rel = "Chogumi/Shell/NativeTabBarController.swift"
+        code = "controller.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClass(widths.tabBar)"
+        content = "host.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClass(widths.content)"
+
+        def issues(source):
+            return [hit for hit in check_file_content(rel, source) if "widths." in hit]
+
+        self.assertTrue(issues(code + "\n// " + content))
+        self.assertTrue(issues(content))
+        self.assertFalse(issues(code + "\n" + content))
+        read = "if host.traitOverrides.horizontalSizeClass != .regular {}"
+        self.assertTrue(any("未设置" in hit for hit in check_file_content(rel, read)))
+
     def test_my_topics_must_delegate_the_remote_list_inside_its_own_entry(self) -> None:
         rel = "Chogumi/Features/Community/MyTopicsScreen.swift"
         code = "func remoteTopicsList() -> some View { ChogumiPaginationFooter(list: feed) {} }"

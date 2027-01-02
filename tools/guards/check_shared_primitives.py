@@ -199,6 +199,8 @@ REQUIRED_TOKENS_BY_FILE: dict[str, list[tuple[str, str]]] = {
         ('"square.grid.3x3"', "CalendarDisplayMode.dayGrid must use compact circular SF Symbol `square.grid.3x3` so the native toolbar orb stays an exact 44x44 circle"),
     ],
     "Chogumi/Shell/NativeTabBarController.swift": [
+        ("controller.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClass(widths.tabBar)", "iPad 必须保留原生悬浮底栏"),
+        ("host.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClass(widths.content)", "内容宿主必须恢复窗口宽度"),
         ("RootDependencyKey", "tab bar controller must guard `host.rootView` replacement by `RootDependencyKey` so subpage pushes never rebuild tab `NavigationStack` hosts mid-transition"),
         ("tabRootDependencyKeys", "tab bar controller must track per-tab `tabRootDependencyKeys` before rewriting `host.rootView`"),
         ("pendingTabBarHiddenTask", "tab bar controller must defer animated `setTabBarHidden` via `pendingTabBarHiddenTask` out of synchronous `updateUIViewController` push layout"),
@@ -356,6 +358,7 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
         (re.compile(r'"rectangle\.3\.group"'), "wide `rectangle.3.group` SF Symbol stretches the native 44x44 Liquid Glass toolbar button into an oval; use `square.grid.3x3`"),
     ],
     "Chogumi/Shell/NativeTabBarController.swift": [
+        (re.compile(r"\.traitOverrides\.horizontalSizeClass\b(?!\s*=(?!=))"), "禁止读取可能未设置的宽度覆盖值，UIKit 会在冷启动时抛出异常"),
         (re.compile(r"controller\.setTabBarHidden\(\s*shouldHideTabBar\s*,\s*animated:\s*lastTabBarHidden\s*!=\s*nil"), "never invoke animated `setTabBarHidden` synchronously inside `syncTabs` (wraps newly pushed `NavigationStack` hosting controller initial sizing inside `UITabBarController`'s layout animation)"),
         (re.compile(r"\bcomposeTab\b"), "do not allocate a separate `composeTab` alongside `searchTab`; mutate a single persistent `detachedActionTab` in place"),
         (re.compile(r"\bsearchTab\b"), "do not swap a separate `searchTab` via `setTabs`; mutate a single persistent `detachedActionTab` in place"),
