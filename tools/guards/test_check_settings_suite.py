@@ -10,6 +10,20 @@ from tools.guards.check_settings_suite import check_app_icon_bundles, check_file
 
 
 class CheckSettingsSuiteTests(unittest.TestCase):
+    def test_project_keeps_ipad_and_iphone_in_both_configurations(self) -> None:
+        rel = "Chogumi.xcodeproj/project.pbxproj"
+        source = (Path(__file__).resolve().parents[2] / rel).read_text(encoding="utf-8")
+        self.assertEqual(check_file_content(rel, source), [])
+        for before, after in (
+            ('TARGETED_DEVICE_FAMILY = "1,2";', 'TARGETED_DEVICE_FAMILY = 1;'),
+            ('PRODUCT_NAME = "$(TARGET_NAME)";', 'TARGETED_DEVICE_FAMILY = 1;'),
+            ('UIInterfaceOrientationPortraitUpsideDown ', ''),
+            ('Orientations_iPhone = "UIInterfaceOrientationPortrait ', 'Orientations_iPhone = "'),
+        ):
+            with self.subTest(before=before):
+                changed = source.replace(before, after, 1)
+                self.assertTrue(check_file_content(rel, changed))
+
     def test_settings_root_forbids_web_session_ck_and_trailing_counts(self) -> None:
         bad = """
         struct SettingsScreen {
