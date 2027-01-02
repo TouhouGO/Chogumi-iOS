@@ -6,7 +6,7 @@
 
 ### 目录总览
 
-- `Chogumi.xcodeproj`：iOS App 与小组件扩展工程（`Chogumi` + `ChogumiWidgetsExtension`），仅支持 iPhone，最低 iOS 26.0，Swift 6 严格并发、告警当错误；`ChogumiNetRoute` 仅链接至主 `Chogumi` 目标，绝不接入 `ChogumiWidgetsExtension`。
+- `Chogumi.xcodeproj`：iOS App 与小组件扩展工程（`Chogumi` + `ChogumiWidgetsExtension`），主应用与小组件从项目继承 iPhone、iPad 设备支持，主应用在 iPad 上支持四个方向，最低 iOS 26.0，Swift 6 严格并发、告警当错误；`ChogumiNetRoute` 仅链接至主 `Chogumi` 目标，绝不接入 `ChogumiWidgetsExtension`。
 - `Config/`：默认留空的 OAuth 与公开仓库构建配置、`chogumi://oauth/callback` 回调定义，以及仅供 Debug 导入的本机 OAuth 模板。
 - `.github/`：GitHub Actions 持续集成与发版流水线（`ci.yml`、`release.yml`）以及 PR / Issue 模板。
 - `tools/`：静态架构与 UI 契约门禁（`tools/guards/`，经 `tools/ci/check.sh` 统一执行）、`tools/netroute/build_ech_xcframework.sh`（构建三切片 `ChogumiECHCore.xcframework`）与 `tools/release/formal_release.py`（未签名正式 IPA 归档与契约校验）。

@@ -1203,6 +1203,17 @@ public enum ChogumiNavigationTitlePolicy {
     }
 }
 
+/// iPad 只让标签栏使用紧凑样式，内容宿主恢复窗口宽度。其他设备由系统继承。
+public struct ChogumiTabWidthOverrides: Sendable {
+    public let tabBar: UserInterfaceSizeClass?
+    public let content: UserInterfaceSizeClass?
+
+    public init(isPad: Bool, windowWidth: UserInterfaceSizeClass?) {
+        tabBar = isPad ? .compact : nil
+        content = isPad ? windowWidth : nil
+    }
+}
+
 /// 原生底栏分离浮钮同步动作：将「结构性增删（`setTabs` + `setProminentTabIdentifier` 批处理）」
 /// 与「同槽位原地更新外观（零 `setTabs` 重建）」分离。
 public enum ChogumiDetachedTabUpdateKind: Sendable, Equatable, Hashable {

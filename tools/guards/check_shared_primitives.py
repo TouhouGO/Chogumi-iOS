@@ -827,6 +827,20 @@ def check_file_content(rel: str, text: str) -> list[str]:
         violations.append(f"{rel}: duplicate smiley mapping; reuse `SmileyCatalog.code(ofReaction:)`")
 
     prod_code_only = mask_swift(strip_debug_blocks(text), keep_strings=False)
+    if rel == "Chogumi/Shell/NativeTabBarController.swift":
+        for owner, field in (("controller", "tabBar"), ("host", "content")):
+            assignment = (
+                rf"\b{owner}\s*\.\s*traitOverrides\s*\.\s*horizontalSizeClass\s*=\s*"
+                rf"UIUserInterfaceSizeClass\s*\(\s*widths\s*\.\s*{field}\s*\)"
+            )
+            if not re.search(assignment, prod_code_only):
+                violations.append(f"{rel}: {owner} 应使用 widths.{field} 设置宽度类别")
+
+        aliases = re.findall(r"\b(?:let|var)\s+(\w+)\s*=\s*[\w.]+\.traitOverrides\b(?!\s*\.)", prod_code_only)
+        receivers = "|".join([r"\.\s*traitOverrides", *map(re.escape, aliases)])
+        if re.search(rf"(?:{receivers})\s*\.\s*horizontalSizeClass\b(?!\s*=(?!=))", prod_code_only):
+            violations.append(f"{rel}: 禁止读取可能未设置的宽度覆盖值，UIKit 会在冷启动时抛出异常")
+
     violations.extend(check_pagination_entries(rel, prod_code_only))
     if (
         rel.startswith("Chogumi/Features/")

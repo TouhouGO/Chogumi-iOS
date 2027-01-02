@@ -33,6 +33,7 @@ struct NativeTabBarControllerRepresentable: UIViewControllerRepresentable {
         controller.tabBar.tintColor = accentTint
         context.coordinator.syncTabs(
             on: controller,
+            windowWidth: context.environment.horizontalSizeClass,
             selectedTab: selectedTab,
             communityEnabled: communityEnabled,
             detachedAction: detachedAction,
@@ -57,6 +58,7 @@ struct NativeTabBarControllerRepresentable: UIViewControllerRepresentable {
         uiViewController.tabBar.tintColor = accentTint
         coordinator.syncTabs(
             on: uiViewController,
+            windowWidth: context.environment.horizontalSizeClass,
             selectedTab: selectedTab,
             communityEnabled: communityEnabled,
             detachedAction: detachedAction,
@@ -161,6 +163,7 @@ struct NativeTabBarControllerRepresentable: UIViewControllerRepresentable {
 
         func syncTabs(
             on controller: UITabBarController,
+            windowWidth: UserInterfaceSizeClass?,
             selectedTab: AppTab,
             communityEnabled: Bool,
             detachedAction: AppTabDetachedAction,
@@ -171,6 +174,14 @@ struct NativeTabBarControllerRepresentable: UIViewControllerRepresentable {
             bindDismissingTargetDepthProviderIfNeeded()
             isSyncingFromSwiftUI = true
             defer { isSyncingFromSwiftUI = false }
+
+            let widths = ChogumiTabWidthOverrides(
+                isPad: controller.traitCollection.userInterfaceIdiom == .pad,
+                windowWidth: windowWidth
+            )
+            if widths.tabBar != nil {
+                controller.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClass(widths.tabBar)
+            }
 
             let descriptors = router.availableTabs(communityEnabled: communityEnabled)
             let desiredTabIds = descriptors.map(\.id)
@@ -237,6 +248,13 @@ struct NativeTabBarControllerRepresentable: UIViewControllerRepresentable {
                 lastTabIds = desiredTabIds
                 lastHasDetachedTab = needsDetachedTab
                 lastDetachedAction = detachedAction
+            }
+
+            // 建好新标签后同步全部宿主，避免分屏后切回旧标签仍使用上一次的宽度。
+            if widths.content != nil {
+                for host in tabControllers.values {
+                    host.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClass(widths.content)
+                }
             }
 
             if lastSelectedTab != selectedTab || controller.selectedTab?.identifier != selectedTab.rawValue,

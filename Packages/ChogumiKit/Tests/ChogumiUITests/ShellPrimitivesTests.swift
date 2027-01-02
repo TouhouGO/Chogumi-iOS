@@ -691,6 +691,18 @@ final class ShellPrimitivesTests: XCTestCase {
             .progressiveDefocus(progress: 0.35, animatesChanges: false)
     }
 
+    func testFloatingTabBarPreservesWindowWidthForPages() {
+        for width in [UserInterfaceSizeClass.regular, .compact] {
+            let pad = ChogumiTabWidthOverrides(isPad: true, windowWidth: width)
+            XCTAssertEqual(pad.tabBar, .compact)
+            XCTAssertEqual(pad.content, width)
+
+            let phone = ChogumiTabWidthOverrides(isPad: false, windowWidth: width)
+            XCTAssertNil(phone.tabBar)
+            XCTAssertNil(phone.content)
+        }
+    }
+
     // MARK: - ChogumiNavigationTitlePolicy & ChogumiDetachedTabSyncPolicy
 
     func testNavigationTitlePolicyAlwaysYieldsNonEmptyFallback() {

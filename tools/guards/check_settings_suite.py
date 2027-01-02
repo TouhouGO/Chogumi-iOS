@@ -403,6 +403,33 @@ FORBIDDEN_PATTERNS_BY_FILE: dict[str, list[tuple[re.Pattern[str], str]]] = {
 }
 
 
+def check_device_support(project: str) -> list[str]:
+    """设备族统一由项目设置，主应用独立声明两种设备的旋转方向。"""
+    violations = []
+    phone = {"UIInterfaceOrientationPortrait", "UIInterfaceOrientationLandscapeLeft",
+             "UIInterfaceOrientationLandscapeRight"}
+    pad = phone | {"UIInterfaceOrientationPortraitUpsideDown"}
+    configs = re.findall(r"isa = XCBuildConfiguration;(.*?)\n\s*name = (Debug|Release);", project, re.S)
+    seen = set()
+    for block, name in configs:
+        settings = dict(re.findall(r'^\s*(\w+) = "?([^";\n]+)"?;', block, re.M))
+        bundle = settings.get("PRODUCT_BUNDLE_IDENTIFIER", "project")
+        seen.add((bundle, name))
+        family = settings.get("TARGETED_DEVICE_FAMILY")
+        if family != ("1,2" if bundle == "project" else None):
+            violations.append(f"{bundle} {name}: 主应用和小组件须继承项目的 iPhone、iPad 设备族")
+        if bundle == "io.github.touhougo.chogumi":
+            for device, expected in (("iPhone", phone), ("iPad", pad)):
+                key = f"INFOPLIST_KEY_UISupportedInterfaceOrientations_{device}"
+                if set(settings.get(key, "").split()) != expected:
+                    violations.append(f"{name}: {device} 旋转方向与全屏约定不符")
+    for bundle in ("project", "io.github.touhougo.chogumi", "io.github.touhougo.chogumi.widgets"):
+        for name in ("Debug", "Release"):
+            if (bundle, name) not in seen:
+                violations.append(f"缺少 {bundle} 的 {name} 配置")
+    return violations
+
+
 def check_file_content(rel: str, text: str) -> list[str]:
     violations: list[str] = []
     prod_code = (
@@ -410,6 +437,9 @@ def check_file_content(rel: str, text: str) -> list[str]:
         if rel.endswith(".plist") or rel.endswith(".pbxproj")
         else mask_swift(strip_debug_blocks(text), keep_strings=True)
     )
+
+    if rel == "Chogumi.xcodeproj/project.pbxproj":
+        violations.extend(check_device_support(text))
 
     for token, reason in REQUIRED_TOKENS_BY_FILE.get(rel, []):
         if token not in prod_code:

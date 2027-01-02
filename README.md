@@ -59,7 +59,7 @@
 
 ### 获取与安装
 
-支持 iOS 26.0 及以上的 iPhone。目前通过 [GitHub Releases](https://github.com/TouhouGO/Chogumi-iOS/releases) 提供未签名 IPA 供自签安装。
+支持 iOS 26.0 及以上的 iPhone 和 iPadOS 26.0 及以上的 iPad。iPad 可横竖屏全屏使用，沿用 iPhone 布局。目前通过 [GitHub Releases](https://github.com/TouhouGO/Chogumi-iOS/releases) 提供未签名 IPA 供自签安装。
 
 <details>
 <summary><b>关于账户安全与网页会话</b></summary>
